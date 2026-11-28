@@ -38,6 +38,38 @@ class Client(Base):
 
 
 
+class Engagement(Base):
+    """Hồ sơ trong phạm vi một khách hàng."""
+
+    __tablename__ = "engagements"
+    client_id: Mapped[str] = mapped_column(ForeignKey("clients.id"), primary_key=True)
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class UserEngagementRole(Base):
+    """Phân công quyền theo đúng cặp khách hàng và hồ sơ."""
+
+    __tablename__ = "user_engagement_roles"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["client_id", "engagement_id"], ["engagements.client_id", "engagements.code"],
+            name="fk_engagement_roles_engagement",
+        ),
+        CheckConstraint(
+            "role IN ('requester', 'reviewer', 'engagement_manager', 'administrator')",
+            name="ck_engagement_roles_role",
+        ),
+    )
+
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    engagement_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    role: Mapped[str] = mapped_column(String(32), primary_key=True)
+    granted_by: Mapped[str] = mapped_column(String(128))
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class Batch(Base):
     __tablename__ = "batches"
 
