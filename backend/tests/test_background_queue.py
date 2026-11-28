@@ -12,7 +12,7 @@ from app import main, safety
 from app.db import Base
 from app.domain_models import ExtractionRun
 from app.errors import ApiError
-from app.jobs import JobStatus
+from app.jobs import JobError, JobStatus
 from app.models import Batch, Client, Document, ProcessingJob
 from app.states import State
 from app.storage import LocalWriteOnceStore
@@ -132,7 +132,7 @@ def test_worker_processes_queued_job_and_verifies_original(tmp_path, monkeypatch
         assert doc.status == State.RECEIVED
 
 
-def test_worker_rejects_non_invoice_xml_instead_of_false_success(tmp_path, monkeypatch):
+def test_worker_rejects_non_invoice_xml_instead_of_false_success(tmp_path, monkeypatch, caplog):
     """Tờ khai thuế XML không phải hóa đơn: trước đây job vẫn SUCCEEDED (báo thành công giả); nay vào
     dead_letter với mã xml_unsupported_variant và có extraction_run trạng thái failed để truy vết."""
     SessionTesting, store, _, batch_id, user = _setup_env(tmp_path)
@@ -147,6 +147,8 @@ def test_worker_rejects_non_invoice_xml_instead_of_false_success(tmp_path, monke
             JobStatus.DEAD_LETTER, "xml_unsupported_variant", False)
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id))
         assert (run.status, run.error_code) == ("failed", "xml_unsupported_variant")
+        assert "status=dead_letter error_code=xml_unsupported_variant will_retry=False" in caplog.text
+        assert f"correlation_id={job.correlation_id}" in caplog.text
 
 
 def test_worker_moves_tampered_original_to_dead_letter(tmp_path, monkeypatch):
@@ -172,3 +174,34 @@ def test_worker_moves_tampered_original_to_dead_letter(tmp_path, monkeypatch):
         job = db.get(ProcessingJob, processed_id)
         assert job.status == JobStatus.DEAD_LETTER
         assert job.error_code == "original_tampered"
+
+
+def test_worker_logs_safe_retry_metadata(tmp_path, monkeypatch, caplog):
+    SessionTesting, store, _, batch_id, user = _setup_env(tmp_path)
+    monkeypatch.setattr(main, "store", store)
+    _accept_file(SessionTesting, batch_id, user, "to_khai.xml", SAMPLE_XML, "idem-1")
+
+    def unavailable_processor(job, data):
+        raise JobError("ocr_unavailable")
+
+    with caplog.at_level("WARNING", logger="thtax.worker"):
+        processed_id = process_one(
+            SessionTesting, store, worker_id="test-worker", processor=unavailable_processor,
+        )
+
+    with SessionTesting() as db:
+        job = db.get(ProcessingJob, processed_id)
+        retry = db.scalar(select(ProcessingJob).where(ProcessingJob.retry_of_job_id == job.id))
+        assert job.status == JobStatus.FAILED
+        assert retry is not None
+        assert retry.correlation_id == job.correlation_id
+        assert retry.attempt_no == job.attempt_no + 1
+
+        records = [r for r in caplog.records if r.name == "thtax.worker"]
+        assert len(records) == 1
+        assert records[0].getMessage() == (
+            f"job_failed job_id={job.id} document_id={job.document_id} "
+            f"correlation_id={job.correlation_id} attempt_no=1 "
+            "status=failed error_code=ocr_unavailable will_retry=True"
+        )
+        assert records[0].exc_info is None

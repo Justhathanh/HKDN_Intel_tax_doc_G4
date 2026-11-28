@@ -9,6 +9,7 @@ import os
 import signal
 import socket
 import time
+import uuid
 from collections.abc import Callable
 
 from sqlalchemy.orm import Session, sessionmaker
@@ -34,6 +35,21 @@ def default_processor(job: ProcessingJob, data: bytes) -> str:
     return extract_processor(job, data)
 
 
+def _log_job_failure(job: ProcessingJob, retry: ProcessingJob | None) -> None:
+    # Only server-generated UUIDs are emitted as identifiers.
+    try:
+        correlation_id = str(uuid.UUID(job.correlation_id))
+    except (ValueError, TypeError, AttributeError):
+        correlation_id = "redacted"
+
+    logger.warning(
+        "job_failed job_id=%s document_id=%s correlation_id=%s attempt_no=%s "
+        "status=%s error_code=%s will_retry=%s",
+        job.id, job.document_id, correlation_id, job.attempt_no,
+        job.status, jobs.safe_error(job.error_code)[0], retry is not None,
+    )
+
+
 def process_one(
     session_factory: sessionmaker[Session],
     store: LocalWriteOnceStore,
@@ -53,20 +69,21 @@ def process_one(
         job = db.get(ProcessingJob, job_id)
         if job is None:
             return None
+        retry = None
         try:
             data = jobs.read_original(store, db, job)
             version = processor(job, data)
             jobs.succeed(db, job, processor_version=version)
         except jobs.JobError as exc:
-            jobs.fail(db, job, exc.code)
-            logger.warning("job_failed job_id=%s code=%s", job_id, exc.code)
-        except Exception as exc:
+            retry = jobs.fail(db, job, exc.code)
+        except Exception:
             db.rollback()
             job = db.get(ProcessingJob, job_id)
             if job is not None:
-                jobs.fail(db, job, "internal_error")
-            logger.error("job_unexpected_error job_id=%s type=%s", job_id, type(exc).__name__)
+                retry = jobs.fail(db, job, "internal_error")
         db.commit()
+        if job is not None and job.status in (jobs.JobStatus.FAILED, jobs.JobStatus.DEAD_LETTER):
+            _log_job_failure(job, retry)
     return job_id
 
 
