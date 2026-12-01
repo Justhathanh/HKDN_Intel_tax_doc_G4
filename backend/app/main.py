@@ -11,7 +11,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import jobs, safety
-from .auth import User, current_user, require_scope
+from .auth import User, current_user
+from .authz import scoped
 from .db import get_db
 from .errors import ApiError, api_error_handler
 from .models import Batch, Client, Document, ProcessingJob, StateEvent, Submission
@@ -76,11 +77,7 @@ def clean_name(name: str | None) -> str:
 
 
 def _batch_or_404(db: Session, user: User, batch_id: str) -> Batch:
-    batch = db.get(Batch, batch_id)
-    if batch is None:
-        raise ApiError("not_found")
-    require_scope(user, batch.client_id)
-    return batch
+    return scoped(db, user, Batch, batch_id)
 
 
 def _receipt(sub: Submission, doc: Document, duplicate: bool, status_code: int) -> JSONResponse:
@@ -193,9 +190,7 @@ def create_client(body: ClientIn, db: Session = Depends(get_db), user: User = De
           responses=_errors(401, 404, 409, overrides={409: "Mã số thuế đã tồn tại trong khách hàng."},))
 def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(get_db),
                       user: User = Depends(current_user)):
-    require_scope(user, client_id)
-    if db.get(Client, client_id) is None:
-        raise ApiError("not_found")
+    scoped(db, user, Client, client_id)
     entity = TaxEntity(client_id=client_id, tax_id=body.tax_id, legal_name=body.legal_name,
                        address=body.address, representative_name=body.representative_name)
     db.add(entity)
@@ -249,10 +244,7 @@ def create_batch(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    require_scope(user, body.client_id)
-
-    if db.get(Client, body.client_id) is None:
-        raise ApiError("not_found")
+    scoped(db, user, Client, body.client_id)
 
     if body.entity_id:
         entity = db.get(TaxEntity, body.entity_id)
@@ -334,10 +326,7 @@ def upload_document(
 
 @app.get("/documents/{document_id}", response_model=DocumentOut, responses=_errors(401, 404))
 def get_document(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    doc = db.get(Document, document_id)
-    if doc is None:
-        raise ApiError("not_found")
-    require_scope(user, doc.client_id)
+    doc = scoped(db, user, Document, document_id)
     return DocumentOut(document_id=doc.id, batch_id=doc.batch_id, file_name=doc.original_name, size=doc.size,
                        sha256=doc.sha256, mime_type=doc.mime_type, page_count=doc.page_count, status=doc.status,
                        uploaded_by=doc.uploaded_by, received_at=_iso(doc.received_at))
@@ -401,10 +390,7 @@ def list_dead_letter(
 @app.get("/jobs/{job_id}", response_model=JobOut, responses=_errors(401, 404))
 def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Trạng thái một lần thử xử lý. Job của khách hàng khác trả 404 như không tồn tại."""
-    job = db.get(ProcessingJob, job_id)
-    if job is None:
-        raise ApiError("not_found")
-    require_scope(user, job.client_id)
+    job = scoped(db, user, ProcessingJob, job_id)
     return _job_out(job)
 
 
@@ -421,10 +407,7 @@ def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(cur
 )
 def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     # TODO (SEC 01): Bổ sung kiểm tra phân quyền vai trò (chỉ accountant_lead / admin được retry thủ công) theo G4T-68 mục 9.
-    job = db.get(ProcessingJob, job_id)
-    if job is None:
-        raise ApiError("not_found")
-    require_scope(user, job.client_id)
+    job = scoped(db, user, ProcessingJob, job_id)
     try:
         retried, created = jobs.retry_dead_letter(db, job)
         db.commit()
@@ -446,10 +429,7 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
 def list_document_jobs(document_id: str, job_type: str = "extract", db: Session = Depends(get_db),
                        user: User = Depends(current_user)):
     """Lịch sử các lần thử của một tài liệu, cũ trước mới sau; latest là lần thử mới nhất."""
-    doc = db.get(Document, document_id)
-    if doc is None:
-        raise ApiError("not_found")
-    require_scope(user, doc.client_id)
+    doc = scoped(db, user, Document, document_id)
     rows = db.scalars(select(ProcessingJob).where(
         ProcessingJob.document_id == doc.id, ProcessingJob.job_type == job_type)
         .order_by(ProcessingJob.attempt_no)).all()
