@@ -3,7 +3,7 @@ import React from "react";
 import { createBrowserRouter } from "react-router-dom";
 import MainLayout from "../layouts/MainLayout";
 import Dashboard from "../pages/Dashboard/Dashboard";
-
+import Clients from "../pages/Clients/Clients";
 function TemporaryPage({ title, description }) {
   return (
     <section>
@@ -29,16 +29,11 @@ const router = createBrowserRouter([
         index: true,
         element: <Dashboard />,
       },
-      {
-        path: "clients",
-        element: (
-          <TemporaryPage
-            title="Khách hàng"
-            description="Quản lý danh sách khách hàng Pilot."
-          />
-        ),
-      },
-      {
+     {
+  path: "clients",
+  element: <Clients />,
+},
+{
         path: "tax-batches",
         element: (
           <TemporaryPage
