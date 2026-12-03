@@ -1,4 +1,5 @@
 import hashlib
+import os
 import unicodedata
 from datetime import datetime, timezone
 from typing import Annotated
@@ -35,8 +36,21 @@ from .schemas import (
 )
 from .states import State
 from .storage import LocalWriteOnceStore, OriginalExists
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+    if origin.strip()
+]
+_cors_origin_regex = os.getenv("CORS_ORIGIN_REGEX") or None
+
 app = FastAPI(title="THTax Intelligent Tax Document Ingestion", version="0.2.0")
-app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173"], allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=_cors_origins,
+    allow_origin_regex=_cors_origin_regex,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 app.add_exception_handler(ApiError, api_error_handler)
 store = LocalWriteOnceStore()
 

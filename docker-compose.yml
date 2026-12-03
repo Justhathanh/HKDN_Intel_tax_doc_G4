@@ -6,6 +6,11 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_only_change_me}
       POSTGRES_DB: thtax
     volumes: [dbdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thtax -d thtax"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   api:
     build: ./backend
@@ -14,7 +19,9 @@ services:
       ORIGINALS_DIR: /data/originals
     volumes: [originals:/data/originals]
     ports: ["8000:8000"]
-    depends_on: [db]
+    depends_on:
+      db:
+        condition: service_healthy
 
   worker:
     build: ./backend
@@ -25,8 +32,19 @@ services:
       QUEUE_POLL_INTERVAL: "1.0"
     volumes:
       - originals:/data/originals:ro
-    depends_on: [db, api]
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started
     restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    environment:
+      VITE_API: ${VITE_API:-http://localhost:8000}
+    ports: ["5173:5173"]
+    depends_on: [api]
 
 volumes:
   dbdata:
