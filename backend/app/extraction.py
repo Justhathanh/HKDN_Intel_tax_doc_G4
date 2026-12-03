@@ -1,10 +1,22 @@
 """Bộ xử lý thật cho job `extract` của worker (G4T-61, G4T-46, G4T-90).
 
+Sửa nhận xét P0 của trưởng nhóm "worker báo thành công giả": trước đây bộ xử lý mặc định chỉ đọc bản gốc
+rồi báo SUCCEEDED mà không trích xuất gì. Nay:
+
 - XML hóa đơn: parse bằng `xml_parser.parse_invoice_xml`, lưu kết quả vào `extraction_runs`,
-  `extracted_fields` và `document_validations`, gắn `document_id` + `job_id`.
-- PDF (G4T-62 + G4T-90): đọc lớp chữ theo từng trang (`extraction_method='pdf_text'`). Trang không có chữ
-  (scan) được render trong RAM và chạy OCR (`extraction_method='ocr'`, giữ nguyên `page_number`).
-- Ảnh JPG/PNG (G4T-90): chạy OCR qua `ocr_handler.run_ocr_on_image_bytes` (`extraction_method='ocr'`).
+  `extracted_fields` (lớp đánh giá theo TRƯỜNG) và `document_validations` (lớp đánh giá theo CẢ TÀI LIỆU),
+  tất cả gắn `document_id` + `job_id`. Chỉ khi đó job mới SUCCEEDED.
+- XML không parse được: job lỗi với mã cố định (xml_*), không thử lại, vào `dead_letter`; vẫn lưu một
+  `extraction_runs` trạng thái failed để truy vết.
+- PDF (G4T-62 + G4T-90): đọc lớp chữ theo từng trang, mỗi trang một `extracted_fields` (`page_text`,
+  `extraction_method='pdf_text'`, neo `page_number`). Khi bật OCR (`OCR_ENABLED=1` hoặc truyền `ocr_backend`),
+  các trang không có chữ được render trong RAM và chạy OCR (`extraction_method='ocr'`); khi chưa bật OCR,
+  run giữ trạng thái `needs_ocr`, không lưu chuỗi rỗng như thể đã đọc được.
+- Ảnh JPG/PNG (G4T-90): khi bật OCR thì chạy qua `ocr_handler.run_ocr_on_image_bytes`; khi chưa bật OCR thì
+  báo lỗi `unsupported_document`, KHÔNG báo thành công giả.
+
+Hàm dùng chung session của worker (lấy qua `object_session(job)`), nên kết quả và trạng thái job được
+commit cùng một transaction: không có job SUCCEEDED mà thiếu kết quả, hoặc ngược lại.
 """
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -15,15 +27,15 @@ from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, Ta
 from .jobs import JobError
 from .models import Client, Document, ProcessingJob
 from .ocr_handler import (
-    LOW_CONFIDENCE_THRESHOLD,
     OCR_ENGINE_NAME,
     OCR_ENGINE_VERSION,
     OcrBackendFn,
     OcrError,
     OcrPageResult,
     default_ocr_backend,
-    is_ocr_available,
-    render_pdf_pages_to_png,
+    is_ocr_enabled,
+    low_confidence_threshold,
+    ocr_pdf_pages,
     run_ocr_on_image_bytes,
 )
 from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_VERSION
@@ -40,6 +52,7 @@ def _now() -> datetime:
 
 
 def _client_tax_id(db: Session, document: Document) -> str:
+    """MST dùng để xác định hướng hóa đơn: pháp nhân của tài liệu nếu có, không thì MST khách hàng."""
     entity_id = getattr(document, "entity_id", None)
     if entity_id:
         entity = db.get(TaxEntity, entity_id)
@@ -59,6 +72,11 @@ def _decimal(value: str | None) -> Decimal | None:
 
 
 def document_findings(result: XmlParseResult) -> list[dict]:
+    """Lớp đánh giá theo CẢ TÀI LIỆU, tách riêng khỏi trạng thái từng trường (nhận xét P0 "hai lớp đánh giá").
+
+    Một tài liệu có thể có mọi trường riêng lẻ đều `present` mà vẫn sai ở mức tài liệu (ví dụ tổng tiền không
+    khớp). Các quy tắc ở đây không đổi `field_status` của trường nào.
+    """
     by_name = {f.field_name: f for f in result.fields}
     findings = [
         {"rule_code": "required_fields_present",
@@ -69,6 +87,7 @@ def document_findings(result: XmlParseResult) -> list[dict]:
          "details": {"conflicts": result.schema_check.conflicts}},
     ]
 
+    # EXT 07: tiền trước thuế + tiền thuế = tổng thanh toán (số thập phân chính xác, không làm tròn).
     net, tax, gross = (_decimal(by_name[n].normalized_value) for n in ("net_total", "tax_total", "gross_total"))
     if None in (net, tax, gross):
         findings.append({"rule_code": "totals_consistent", "status": "skipped",
@@ -77,6 +96,7 @@ def document_findings(result: XmlParseResult) -> list[dict]:
         findings.append({"rule_code": "totals_consistent", "status": "passed" if net + tax == gross else "failed",
                          "details": {"net_total": str(net), "tax_total": str(tax), "gross_total": str(gross)}})
 
+    # Tổng tiền thuế theo từng thuế suất phải bằng tổng tiền thuế của hóa đơn (khi XML có bảng tổng hợp).
     rows = [f for f in result.fields if f.field_name.startswith("tax_breakdown[") and f.field_name.endswith(".tax_amount")]
     amounts = [_decimal(f.normalized_value) for f in rows]
     if not rows or tax is None or None in amounts:
@@ -87,11 +107,12 @@ def document_findings(result: XmlParseResult) -> list[dict]:
         findings.append({"rule_code": "tax_breakdown_consistent", "status": "passed" if total == tax else "failed",
                          "details": {"sum_breakdown": str(total), "tax_total": str(tax)}})
 
+    # Ngày: hóa đơn thay thế/điều chỉnh không thể có ngày lập trước hóa đơn gốc mà nó tham chiếu (EXT 03, VN 02).
     issued, related = by_name["issue_date"].normalized_value, by_name["related_invoice_date"].normalized_value
     if issued is None or related is None:
         findings.append({"rule_code": "related_invoice_date_not_after_issue", "status": "skipped",
                          "details": {"reason": "không có tham chiếu hóa đơn liên quan hoặc thiếu ngày"}})
-    else:
+    else:  # đã chuẩn hóa YYYY-MM-DD nên so chuỗi là so ngày
         findings.append({"rule_code": "related_invoice_date_not_after_issue",
                          "status": "passed" if related <= issued else "failed",
                          "details": {"issue_date": issued, "related_invoice_date": related}})
@@ -116,6 +137,7 @@ def save_xml_result(db: Session, job: ProcessingJob, document: Document, result:
             extraction_run_id=run.id, field_name=field.field_name, raw_value=field.raw_value,
             normalized_value=field.normalized_value, field_status=field.field_status,
             extraction_method=field.extraction_method,
+            # XML đọc theo quy tắc cố định, không có điểm tin cậy kiểu mô hình (DAT 03: "confidence if available")
             confidence=None,
             source_anchor={"xml_path": field.xml_path} if field.xml_path else None))
     for finding in document_findings(result):
@@ -133,8 +155,9 @@ def save_pdf_text_result(
     result: PdfTextResult,
     ocr_results: dict[int, OcrPageResult] | None = None,
 ) -> ExtractionRun:
-    """Lưu chữ từng trang (kết hợp text-layer và OCR cho trang scan), gắn document_id + job_id."""
+    """Lưu chữ từng trang. Gắn document_id + job_id qua extraction_run; page_number nằm trong source_anchor."""
     ocr_results = ocr_results or {}
+    threshold = low_confidence_threshold()
     unreadable_pages: list[int] = []
     low_conf_pages: list[int] = []
 
@@ -144,7 +167,7 @@ def save_pdf_text_result(
         ocr_page = ocr_results.get(page.page_number)
         if ocr_page is None or not ocr_page.has_text:
             unreadable_pages.append(page.page_number)
-        elif ocr_page.confidence is not None and ocr_page.confidence < LOW_CONFIDENCE_THRESHOLD:
+        elif ocr_page.confidence is not None and ocr_page.confidence < threshold:
             low_conf_pages.append(page.page_number)
 
     if not ocr_results:
@@ -193,9 +216,9 @@ def save_pdf_text_result(
                 extraction_run_id=run.id, field_name="page_text",
                 raw_value=ocr_page.raw_text if extracted_ok else None,
                 normalized_value=ocr_page.text if extracted_ok else None,
+                # Trang cần OCR: không có giá trị, KHÔNG phải chuỗi rỗng "đọc được".
                 field_status="present" if extracted_ok else "missing",
-                extraction_method="ocr",
-                confidence=ocr_page.confidence,
+                extraction_method="ocr", confidence=ocr_page.confidence,
                 source_anchor={
                     "page_number": page.page_number,
                     "char_count": ocr_page.char_count,
@@ -207,6 +230,7 @@ def save_pdf_text_result(
             db.add(ExtractedField(
                 extraction_run_id=run.id, field_name="page_text",
                 raw_value=None, normalized_value=None,
+                # Trang cần OCR: không có giá trị, KHÔNG phải chuỗi rỗng "đọc được".
                 field_status="missing", extraction_method="pdf_text", confidence=None,
                 source_anchor={
                     "page_number": page.page_number,
@@ -235,6 +259,14 @@ def save_pdf_text_result(
     return run
 
 
+def _resolve_ocr_backend(ocr_backend: OcrBackendFn | None) -> OcrBackendFn | None:
+    if ocr_backend is not None:
+        return ocr_backend
+    if is_ocr_enabled():
+        return default_ocr_backend
+    return None
+
+
 def _process_pdf(
     db: Session,
     job: ProcessingJob,
@@ -251,15 +283,11 @@ def _process_pdf(
         db.flush()
         raise JobError(err.code) from err
 
-    active_backend = ocr_backend or (default_ocr_backend if is_ocr_available() else None)
+    active_backend = _resolve_ocr_backend(ocr_backend)
     ocr_results: dict[int, OcrPageResult] = {}
     if result.ocr_pages and active_backend is not None:
         try:
-            rendered_pages = render_pdf_pages_to_png(data, result.ocr_pages)
-            for page_no in result.ocr_pages:
-                ocr_results[page_no] = run_ocr_on_image_bytes(
-                    rendered_pages[page_no], page_number=page_no, backend=active_backend
-                )
+            ocr_results = ocr_pdf_pages(data, result.ocr_pages, backend=active_backend)
         except OcrError as err:
             db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
                                  extractor_name=f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}", extractor_version=PDF_VERSION,
@@ -280,7 +308,7 @@ def _process_image(
     data: bytes,
     ocr_backend: OcrBackendFn | None = None,
 ) -> str:
-    active_backend = ocr_backend or (default_ocr_backend if is_ocr_available() else None)
+    active_backend = _resolve_ocr_backend(ocr_backend)
     if active_backend is None:
         raise JobError("unsupported_document")
 
@@ -300,7 +328,8 @@ def _process_image(
         db.flush()
         raise JobError("parser_error")
 
-    needs_review = ocr_page.confidence is not None and ocr_page.confidence < LOW_CONFIDENCE_THRESHOLD
+    threshold = low_confidence_threshold()
+    needs_review = ocr_page.confidence is not None and ocr_page.confidence < threshold
     run = ExtractionRun(
         client_id=document.client_id, document_id=document.id, job_id=job.id,
         extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION,
@@ -333,18 +362,12 @@ def extract_processor(
     """Bộ xử lý mặc định của worker. Trả phiên bản bộ xử lý; lỗi thì ném JobError với mã an toàn."""
     db = object_session(job)
     document = db.get(Document, job.document_id)
-    if document is None:
-        raise JobError("original_missing")
-
     if document.mime_type == PDF_MIME:
         return _process_pdf(db, job, document, data, ocr_backend=ocr_backend)
-
     if document.mime_type in IMAGE_MIMES:
         return _process_image(db, job, document, data, ocr_backend=ocr_backend)
-
     if document.mime_type != XML_MIME:
         raise JobError("unsupported_document")
-
     try:
         result = parse_invoice_xml(data, _client_tax_id(db, document), document_id=document.id, job_id=job.id)
     except XmlParseError as err:
@@ -353,7 +376,6 @@ def extract_processor(
                              finished_at=_now(), error_code=err.code))
         db.flush()
         raise JobError(err.code) from err
-
     save_xml_result(db, job, document, result)
     return f"{PARSER_NAME} {PARSER_VERSION}"
     
