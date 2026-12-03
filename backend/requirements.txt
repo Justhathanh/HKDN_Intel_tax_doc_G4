@@ -11,3 +11,5 @@ alembic==1.13.3
 Pillow==10.4.0
 PyYAML==6.0.2
 reportlab==5.1.0
+pypdfium2==4.30.0
+pytesseract==0.3.13
