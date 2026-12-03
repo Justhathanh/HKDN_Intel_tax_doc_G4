@@ -711,7 +711,7 @@ components:
         file:
           anyOf:
           - type: string
-            contentMediaType: application/octet-stream
+            format: binary
           - type: 'null'
           title: File
           description: Một file PDF, JPG, PNG hoặc XML, tối đa 20 MiB
@@ -1209,11 +1209,6 @@ components:
         type:
           type: string
           title: Error Type
-        input:
-          title: Input
-        ctx:
-          type: object
-          title: Context
       type: object
       required:
       - loc
