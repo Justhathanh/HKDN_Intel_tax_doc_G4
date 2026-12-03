@@ -78,6 +78,7 @@ def live_stack():
         **os.environ,
         "DATABASE_URL": db_url,
         "ORIGINALS_DIR": str(originals_dir),
+        "CORS_ORIGINS": fe_url,
     }
 
     # Tạo bảng DB trước khi khởi động API & Worker

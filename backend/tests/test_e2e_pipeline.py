@@ -11,7 +11,7 @@ Bao phủ:
 - Ảnh scan (`invoice_scan_clean.png`) -> chưa hỗ trợ OCR trên main (`unsupported_document`), không báo thành công giả.
 - Negative cases: file hỏng/XML lỗi cú pháp, OCR failure (retry -> DLQ), unauthorized & cross-tenant access.
 """
-import os
+import json
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +28,9 @@ from app.worker import process_one
 
 FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures"
 TEST_FILES_DIR = Path(__file__).resolve().parents[2] / "docs" / "test" / "files"
+GROUND_TRUTH = json.loads((FIXTURES_DIR / "ground_truth.json").read_text(encoding="utf-8"))
+CLIENT_A_TAX_ID = GROUND_TRUTH["default_client_tax_id"]
+CLIENT_B_TAX_ID = GROUND_TRUTH["files"]["tct_hdon_02_vat8_multi_rate.xml"]["client_tax_id"]
 
 
 def _create_client_and_batch(api, name="Cty E2E THTax", tax_id="0108877665", engagement="ENG-E2E-2026"):
@@ -264,7 +267,6 @@ def test_e2e_negative_ocr_failure_retry_and_dead_letter(api):
     assert j1["error"]["code"] == "ocr_timeout"
 
     # Đưa attempt 2 & 3 đến hạn và tiếp tục lỗi ocr_timeout -> chạm ngưỡng -> dead_letter
-    future = datetime.now(timezone.utc) + timedelta(hours=1)
     for attempt in (2, 3):
         with SessionLocal() as db:
             job = db.scalar(
@@ -283,14 +285,13 @@ def test_e2e_negative_ocr_failure_retry_and_dead_letter(api):
     assert hist["latest"]["status"] == "dead_letter"
     assert hist["latest"]["will_retry"] is False
     assert hist["latest"]["error"]["code"] == "ocr_timeout"
-    _ = future
 
 
 def test_e2e_negative_unauthorized_and_cross_tenant_isolation(api):
     """Negative 3: Không có user (401) và truy cập chéo tenant (404) bị chặn trên mọi endpoint."""
     xml_bytes = (FIXTURES_DIR / "xml" / "tct_hdon_01_vat10_standard.xml").read_bytes()
-    client_a, batch_a, headers_a = _create_client_and_batch(api, name="Client A", tax_id="0101111111")
-    _, _, headers_b = _create_client_and_batch(api, name="Client B", tax_id="0102222222")
+    client_a, batch_a, headers_a = _create_client_and_batch(api, name="Client A", tax_id=CLIENT_A_TAX_ID)
+    _, _, headers_b = _create_client_and_batch(api, name="Client B", tax_id=CLIENT_B_TAX_ID)
 
     up_res = _upload_file(api, batch_a, headers_a, "tenant_a.xml", xml_bytes)
     assert up_res.status_code == 201
@@ -302,9 +303,13 @@ def test_e2e_negative_unauthorized_and_cross_tenant_isolation(api):
     assert api.get(f"/documents/{doc_a}/jobs").status_code == 401
     assert api.get(f"/batches/{batch_a}/manifest").status_code == 401
 
-    # 2. Client B truy cập dữ liệu của Client A -> 404 (ẩn sự tồn tại)
+    # 2. Client B truy cập hoặc tạo batch cho Client A -> 404 (ẩn sự tồn tại)
     assert api.get(f"/jobs/{job_a}", headers=headers_b).status_code == 404
     assert api.get(f"/documents/{doc_a}/jobs", headers=headers_b).status_code == 404
     assert api.get(f"/documents/{doc_a}", headers=headers_b).status_code == 404
     assert api.get(f"/batches/{batch_a}/manifest", headers=headers_b).status_code == 404
-    assert api.get(f"/clients/{client_a}/batches", headers=headers_b).status_code == 404
+    assert api.post(
+        "/batches",
+        json={"client_id": client_a, "engagement_id": "ENG-CROSS-TENANT"},
+        headers=headers_b,
+    ).status_code == 404
