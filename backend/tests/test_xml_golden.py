@@ -125,16 +125,18 @@ def test_worker_saves_field_and_document_results(api):
     assert api.get(f"/jobs/{job_id}", headers=head).json()["display_status"] == "SUCCEEDED"
 
 
-def test_worker_does_not_report_success_for_unsupported_image(api):
-    """Ảnh chưa có bộ xử lý (chờ OCR G4T-23): job lỗi unsupported_document thay vì SUCCEEDED giả.
-    PDF nay đã có bộ đọc lớp chữ (G4T-62, tests/test_pdf_text_layer.py)."""
+def test_worker_preprocesses_image_and_marks_needs_ocr(api):
+    """ Ảnh đầu vào được tiền xử lý (working copy), lưu metadata và đánh dấu needs_ocr."""
     image = (FIXTURES / GROUND_TRUTH["invoice_vat10_retail.jpg"]["relative_path"]).read_bytes()
     _upload(api, "hoa_don.jpg", image, "KH-IMG")
     job_id = process_one(SessionLocal, main.store, worker_id="w-golden")
     with SessionLocal() as db:
         job = db.get(ProcessingJob, job_id)
-        assert (job.status, job.error_code) == (JobStatus.DEAD_LETTER, "unsupported_document")
-        assert db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id)) is None
+        assert (job.status, job.error_code) == (JobStatus.SUCCEEDED, None)
+        run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id))
+        assert run is not None
+        assert run.status == "needs_ocr"
+        assert run.metadata_json["working_file_id"]
 
 
 # ---------- Trường thiếu, trùng, ngày: sửa MỘT giá trị trong mẫu chính thức ----------
