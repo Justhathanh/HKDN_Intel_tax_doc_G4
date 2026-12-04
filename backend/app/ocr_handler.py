@@ -6,6 +6,7 @@ Tuân thủ:
 - Không ghi nội dung văn bản tài liệu ra log hay exception (SEC 04).
 - Tổng thời gian OCR cho một tài liệu bị giới hạn dưới thời hạn lease của job (`DEFAULT_LEASE = 10 phút`).
 """
+from curses import raw
 import io
 import os
 import shutil
@@ -14,7 +15,10 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PIL import Image, ImageOps, UnidentifiedImageError
+from PIL import Image
+
+from .jobs import JobError
+from .ocr_preprocessing import preprocess_image_bytes
 
 OCR_ENGINE_NAME = "tesseract-ocr"
 OCR_ENGINE_VERSION = "0.1.0"
@@ -38,6 +42,7 @@ class OcrPageResult:
     confidence: float | None
     has_text: bool
     reason: str | None = None
+    preprocess_metadata: dict | None = None
 
 
 OcrBackendFn = Callable[[Image.Image], tuple[str, float | None]]
@@ -68,17 +73,8 @@ def is_ocr_available() -> bool:
 
 
 def _normalize_text(text: str) -> str:
-    text = unicodedata.normalize("NFC", text)
-    lines = (" ".join(line.split()) for line in text.splitlines())
-    return "\n".join(line for line in lines if line)
-
-
-def _preprocess_working_copy(image: Image.Image) -> Image.Image:
-    """Tiền xử lý trên bản sao làm việc trong bộ nhớ: chuẩn hóa hướng EXIF và thang xám."""
-    working = ImageOps.exif_transpose(image)
-    if working.mode != "L":
-        working = working.convert("L")
-    return working
+    text = unicodedata.normalize("NFC", raw or "")
+    return "\n".join(line for line in lines if line).strip()
 
 
 def default_ocr_backend(image: Image.Image) -> tuple[str, float | None]:
@@ -126,13 +122,11 @@ def run_ocr_on_image_bytes(
     if not image_bytes:
         raise OcrError("parser_error")
     try:
-        with Image.open(io.BytesIO(image_bytes)) as img:
-            img.load()
-            working = _preprocess_working_copy(img)
-    except (UnidentifiedImageError, OSError, ValueError) as exc:
-        raise OcrError("parser_error") from exc
+        prep = preprocess_image_bytes(image_bytes, page_number=page_number)
+    except JobError as exc:
+        raise OcrError(exc.code) from exc
 
-    raw_text, confidence = backend(working)
+    raw_text, confidence = backend(prep.working_image)
     text = _normalize_text(raw_text)
     char_count = len([c for c in text if not c.isspace()])
     conf_threshold = low_confidence_threshold() if threshold is None else threshold
@@ -145,6 +139,7 @@ def run_ocr_on_image_bytes(
             confidence=confidence,
             has_text=False,
             reason="ocr_empty_text",
+            preprocess_metadata=prep.to_metadata(),
         )
     return OcrPageResult(
         page_number=page_number,
@@ -154,6 +149,7 @@ def run_ocr_on_image_bytes(
         confidence=confidence,
         has_text=True,
         reason="low_confidence" if (confidence is not None and confidence < conf_threshold) else None,
+        preprocess_metadata=prep.to_metadata(),
     )
 
 

@@ -38,13 +38,14 @@ from .ocr_handler import (
     ocr_pdf_pages,
     run_ocr_on_image_bytes,
 )
+from .ocr_preprocessing import SUPPORTED_IMAGE_MIMES
 from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_VERSION
 from .pdf_text import PdfTextError, PdfTextResult, extract_pdf_text
 from .xml_parser import PARSER_NAME, PARSER_VERSION, XmlParseError, XmlParseResult, parse_invoice_xml
 
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
-IMAGE_MIMES = frozenset({"image/jpeg", "image/jpg", "image/png"})
+IMAGE_MIMES = SUPPORTED_IMAGE_MIMES
 
 
 def _now() -> datetime:
@@ -78,23 +79,46 @@ def document_findings(result: XmlParseResult) -> list[dict]:
     khớp). Các quy tắc ở đây không đổi `field_status` của trường nào.
     """
     by_name = {f.field_name: f for f in result.fields}
-    findings = [
-        {"rule_code": "required_fields_present",
-         "status": "passed" if not result.schema_check.missing_required else "failed",
-         "details": {"missing": result.schema_check.missing_required}},
-        {"rule_code": "no_field_conflicts",
-         "status": "passed" if not result.schema_check.conflicts else "failed",
-         "details": {"conflicts": result.schema_check.conflicts}},
+    findings: list[dict] = []
+
+    required = [
+        "seller_tax_id",
+        "buyer_tax_id",
+        "invoice_number",
+        "issue_date",
+        "currency",
+        "net_total",
+        "tax_total",
+        "gross_total",
     ]
+    missing = [name for name in required if by_name[name].field_status != "present"]
+    findings.append(
+        {
+            "rule_code": "required_fields_present",
+            "status": "passed" if not missing else "failed",
+            "details": {"missing_fields": missing},
+        }
+    )
+
+    conflicts = [f.field_name for f in result.fields if f.field_status == "conflict"]
+    findings.append(
+        {
+            "rule_code": "no_field_conflicts",
+            "status": "passed" if not conflicts else "failed",
+            "details": {"conflicting_fields": conflicts},
+        }
+    )
 
     # EXT 07: tiền trước thuế + tiền thuế = tổng thanh toán (số thập phân chính xác, không làm tròn).
     net, tax, gross = (_decimal(by_name[n].normalized_value) for n in ("net_total", "tax_total", "gross_total"))
     if None in (net, tax, gross):
-        findings.append({"rule_code": "totals_consistent", "status": "skipped",
+        findings.append({"rule_code": "totals_consistent", 
+                         "status": "skipped",
                          "details": {"reason": "thiếu tổng tiền hoặc thuế; không suy ra giá trị thiếu (EXT 06)"}})
     else:
-        findings.append({"rule_code": "totals_consistent", "status": "passed" if net + tax == gross else "failed",
-                         "details": {"net_total": str(net), "tax_total": str(tax), "gross_total": str(gross)}})
+        findings.append({"rule_code": "totals_consistent",
+                         "status": "passed" if net + tax == gross else "failed",
+                         "details": {"net_total": str(net), "tax_total": str(tax),"gross_total": str(gross)}})
 
     # Tổng tiền thuế theo từng thuế suất phải bằng tổng tiền thuế của hóa đơn (khi XML có bảng tổng hợp).
     rows = [f for f in result.fields if f.field_name.startswith("tax_breakdown[") and f.field_name.endswith(".tax_amount")]
@@ -104,13 +128,15 @@ def document_findings(result: XmlParseResult) -> list[dict]:
                          "details": {"reason": "không có bảng thuế suất đầy đủ hoặc thiếu tổng thuế"}})
     else:
         total = sum(amounts, Decimal(0))
-        findings.append({"rule_code": "tax_breakdown_consistent", "status": "passed" if total == tax else "failed",
+        findings.append({"rule_code": "tax_breakdown_consistent",
+                         "status": "passed" if total == tax else "failed",
                          "details": {"sum_breakdown": str(total), "tax_total": str(tax)}})
 
     # Ngày: hóa đơn thay thế/điều chỉnh không thể có ngày lập trước hóa đơn gốc mà nó tham chiếu (EXT 03, VN 02).
     issued, related = by_name["issue_date"].normalized_value, by_name["related_invoice_date"].normalized_value
     if issued is None or related is None:
-        findings.append({"rule_code": "related_invoice_date_not_after_issue", "status": "skipped",
+        findings.append({"rule_code": "related_invoice_date_not_after_issue",
+                         "status": "skipped",
                          "details": {"reason": "không có tham chiếu hóa đơn liên quan hoặc thiếu ngày"}})
     else:  # đã chuẩn hóa YYYY-MM-DD nên so chuỗi là so ngày
         findings.append({"rule_code": "related_invoice_date_not_after_issue",
@@ -125,24 +151,32 @@ def document_findings(result: XmlParseResult) -> list[dict]:
 
 
 def save_xml_result(db: Session, job: ProcessingJob, document: Document, result: XmlParseResult) -> ExtractionRun:
-    run = ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                        extractor_name=PARSER_NAME, extractor_version=PARSER_VERSION, status="succeeded",
+    run = ExtractionRun(client_id=document.client_id,
+                        document_id=document.id,
+                        job_id=job.id,
+                        extractor_name=PARSER_NAME,
+                        extractor_version=PARSER_VERSION,
+                        status="succeeded",
                         finished_at=_now(),
-                        metadata_json={"mapping_version": result.mapping_version,
-                                       "schema_passed": result.schema_check.passed})
+                        metadata_json={"mapping_version": result.mapping_version, "schema_passed": result.schema_check.passed})
     db.add(run)
     db.flush()
     for field in result.fields:
         db.add(ExtractedField(
-            extraction_run_id=run.id, field_name=field.field_name, raw_value=field.raw_value,
-            normalized_value=field.normalized_value, field_status=field.field_status,
+            extraction_run_id=run.id,
+            field_name=field.field_name,
+            raw_value=field.raw_value,
+            normalized_value=field.normalized_value,
+            field_status=field.field_status,
             extraction_method=field.extraction_method,
             # XML đọc theo quy tắc cố định, không có điểm tin cậy kiểu mô hình (DAT 03: "confidence if available")
             confidence=None,
             source_anchor={"xml_path": field.xml_path} if field.xml_path else None))
     for finding in document_findings(result):
-        db.add(DocumentValidation(document_id=document.id, validation_scope="whole_document",
-                                  rule_code=finding["rule_code"], status=finding["status"],
+        db.add(DocumentValidation(document_id=document.id,
+                                  validation_scope="whole_document",
+                                  rule_code=finding["rule_code"],
+                                  status=finding["status"],
                                   details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id}))
     db.flush()
     return run
@@ -185,8 +219,11 @@ def save_pdf_text_result(
 
     extractor_name = f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}" if ocr_results else PDF_EXTRACTOR
     run = ExtractionRun(
-        client_id=document.client_id, document_id=document.id, job_id=job.id,
-        extractor_name=extractor_name, extractor_version=PDF_VERSION,
+        client_id=document.client_id,
+        document_id=document.id,
+        job_id=job.id,
+        extractor_name=extractor_name,
+        extractor_version=PDF_VERSION,
         status=run_status,
         finished_at=_now(),
         metadata_json={
@@ -204,9 +241,13 @@ def save_pdf_text_result(
     for page in result.pages:
         if page.has_text_layer:
             db.add(ExtractedField(
-                extraction_run_id=run.id, field_name="page_text",
-                raw_value=page.raw_text, normalized_value=page.text,
-                field_status="present", extraction_method="pdf_text", confidence=None,
+                extraction_run_id=run.id,
+                field_name="page_text",
+                raw_value=page.raw_text,
+                normalized_value=page.text,
+                field_status="present",
+                extraction_method="pdf_text",
+                confidence=None,
                 source_anchor={"page_number": page.page_number, "char_count": page.char_count, "needs_ocr": False},
             ))
         elif page.page_number in ocr_results:
@@ -289,9 +330,33 @@ def _process_pdf(
         try:
             ocr_results = ocr_pdf_pages(data, result.ocr_pages, backend=active_backend)
         except OcrError as err:
-            db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                                 extractor_name=f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}", extractor_version=PDF_VERSION,
+            db.add(ExtractionRun(client_id=document.client_id,
+                                 document_id=document.id,
+                                 job_id=job.id,
+                                 extractor_name=f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}",
+                                 extractor_version=PDF_VERSION,
                                  status="failed", finished_at=_now(), error_code=err.code))
+            db.flush()
+            raise JobError(err.code) from err
+
+    active_backend = _resolve_ocr_backend(ocr_backend)
+    ocr_results: dict[int, OcrPageResult] = {}
+    if result.ocr_pages and active_backend is not None:
+        try:
+            ocr_results = ocr_pdf_pages(data, result.ocr_pages, backend=active_backend)
+        except OcrError as err:
+            db.add(
+                ExtractionRun(
+                    client_id=document.client_id,
+                    document_id=document.id,
+                    job_id=job.id,
+                    extractor_name=f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}",
+                    extractor_version=PDF_VERSION,
+                    status="failed",
+                    finished_at=_now(),
+                    error_code=err.code,
+                )
+            )
             db.flush()
             raise JobError(err.code) from err
 
@@ -312,44 +377,89 @@ def _process_image(
     if active_backend is None:
         raise JobError("unsupported_document")
 
-    try:
+   try:
         ocr_page = run_ocr_on_image_bytes(data, page_number=1, backend=active_backend)
     except OcrError as err:
-        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                             extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION, status="failed",
-                             finished_at=_now(), error_code=err.code))
+        db.add(
+            ExtractionRun(
+                client_id=document.client_id,
+                document_id=document.id,
+                job_id=job.id,
+                extractor_name=OCR_ENGINE_NAME,
+                extractor_version=OCR_ENGINE_VERSION,
+                status="failed",
+                finished_at=_now(),
+                error_code=err.code,
+            )
+        )
         db.flush()
         raise JobError(err.code) from err
 
     if not ocr_page.has_text:
-        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                             extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION, status="failed",
-                             finished_at=_now(), error_code="parser_error"))
+        db.add(
+            ExtractionRun(
+                client_id=document.client_id,
+                document_id=document.id,
+                job_id=job.id,
+                extractor_name=OCR_ENGINE_NAME,
+                extractor_version=OCR_ENGINE_VERSION,
+                status="failed",
+                finished_at=_now(),
+                error_code="parser_error",
+            )
+        )
         db.flush()
         raise JobError("parser_error")
 
+    prep_meta = ocr_page.preprocess_metadata or {}
+    is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
-    needs_review = ocr_page.confidence is not None and ocr_page.confidence < threshold
+    needs_review = (ocr_page.confidence is not None and ocr_page.confidence < threshold) or is_blurry
+
     run = ExtractionRun(
-        client_id=document.client_id, document_id=document.id, job_id=job.id,
-        extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION,
+        client_id=document.client_id,
+        document_id=document.id,
+        job_id=job.id,
+        extractor_name=OCR_ENGINE_NAME,
+        extractor_version=OCR_ENGINE_VERSION,
         status="needs_review" if needs_review else "succeeded",
         finished_at=_now(),
-        metadata_json={"page_count": 1, "ocr_pages": [1], "needs_review": needs_review},
+        metadata_json={
+            "page_count": 1,
+            "ocr_pages": [1],
+            "needs_review": needs_review,
+            "preprocessing": prep_meta,
+        },
     )
     db.add(run)
     db.flush()
-    db.add(ExtractedField(
-        extraction_run_id=run.id, field_name="page_text",
-        raw_value=ocr_page.raw_text, normalized_value=ocr_page.text,
-        field_status="present", extraction_method="ocr", confidence=ocr_page.confidence,
-        source_anchor={"page_number": 1, "char_count": ocr_page.char_count, "reason": ocr_page.reason},
-    ))
-    db.add(DocumentValidation(
-        document_id=document.id, validation_scope="whole_document", rule_code="ocr_text_extracted",
-        status="failed" if needs_review else "passed",
-        details={"page_count": 1, "confidence": ocr_page.confidence, "extraction_run_id": run.id, "job_id": job.id},
-    ))
+    db.add(
+        ExtractedField(
+            extraction_run_id=run.id,
+            field_name="page_text",
+            raw_value=ocr_page.raw_text,
+            normalized_value=ocr_page.text,
+            field_status="present",
+            extraction_method="ocr",
+            confidence=ocr_page.confidence,
+            source_anchor={"page_number": 1, "char_count": ocr_page.char_count, "reason": ocr_page.reason},
+        )
+    )
+    db.add(
+        DocumentValidation(
+            document_id=document.id,
+            validation_scope="whole_document",
+            rule_code="ocr_text_extracted",
+            status="failed" if needs_review else "passed",
+            details={
+                "page_count": 1,
+                "confidence": ocr_page.confidence,
+                "is_blurry": is_blurry,
+                "extraction_run_id": run.id,
+                "job_id": job.id,
+            },
+        )
+    )
     db.flush()
     return f"{OCR_ENGINE_NAME} {OCR_ENGINE_VERSION}"
 
@@ -371,11 +481,19 @@ def extract_processor(
     try:
         result = parse_invoice_xml(data, _client_tax_id(db, document), document_id=document.id, job_id=job.id)
     except XmlParseError as err:
-        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                             extractor_name=PARSER_NAME, extractor_version=PARSER_VERSION, status="failed",
-                             finished_at=_now(), error_code=err.code))
+        db.add(
+            ExtractionRun(
+                client_id=document.client_id,
+                document_id=document.id,
+                job_id=job.id,
+                extractor_name=PARSER_NAME,
+                extractor_version=PARSER_VERSION,
+                status="failed",
+                finished_at=_now(),
+                error_code=err.code,
+            )
+        )
         db.flush()
         raise JobError(err.code) from err
     save_xml_result(db, job, document, result)
     return f"{PARSER_NAME} {PARSER_VERSION}"
-    
