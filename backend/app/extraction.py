@@ -27,6 +27,13 @@ from .models import Client, Document, ProcessingJob
 from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_VERSION
 from .pdf_text import PdfTextError, PdfTextResult, extract_pdf_text
 from .xml_parser import PARSER_NAME, PARSER_VERSION, XmlParseError, XmlParseResult, parse_invoice_xml
+from .ocr_preprocessing import (
+    PREPROCESSOR_NAME,
+    PREPROCESSOR_VERSION,
+    SUPPORTED_IMAGE_MIMES,
+    preprocess_image_bytes,
+    record_working_artifact,
+)
 
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
@@ -174,6 +181,63 @@ def _process_pdf(db: Session, job: ProcessingJob, document: Document, data: byte
     save_pdf_text_result(db, job, document, result)
     return f"{PDF_EXTRACTOR} {PDF_VERSION}"
 
+def _process_image(db: Session, job: ProcessingJob, document: Document, data: bytes) -> str:
+    """Tiền xử lý ảnh đầu vào (ST09 / G4T-63): tạo working copy, lưu metadata và đánh dấu needs_ocr."""
+    try:
+        result = preprocess_image_bytes(data, document_id=document.id)
+    except JobError as err:
+        db.add(
+            ExtractionRun(
+                client_id=document.client_id,
+                document_id=document.id,
+                job_id=job.id,
+                extractor_name=PREPROCESSOR_NAME,
+                extractor_version=PREPROCESSOR_VERSION,
+                status="failed",
+                finished_at=_now(),
+                error_code=err.code,
+            )
+        )
+        db.flush()
+        raise
+
+    artifact = record_working_artifact(db, document, result)
+    run = ExtractionRun(
+        client_id=document.client_id,
+        document_id=document.id,
+        job_id=job.id,
+        extractor_name=PREPROCESSOR_NAME,
+        extractor_version=PREPROCESSOR_VERSION,
+        status="needs_ocr",
+        finished_at=_now(),
+        metadata_json={
+            **result.to_metadata(),
+            "working_file_id": artifact.id,
+            "working_storage_key": artifact.storage_key,
+        },
+    )
+    db.add(run)
+    db.flush()
+
+    db.add(
+        DocumentValidation(
+            document_id=document.id,
+            validation_scope="whole_document",
+            rule_code="ocr_image_preprocessed",
+            status="warning" if result.is_blurry else "passed",
+            message="Ảnh mờ/chất lượng thấp, cần kiểm tra kỹ khi OCR." if result.is_blurry else None,
+            details={
+                "sharpness_score": result.sharpness_score,
+                "is_blurry": result.is_blurry,
+                "warnings": result.warnings,
+                "working_file_id": artifact.id,
+                "extraction_run_id": run.id,
+                "job_id": job.id,
+            },
+        )
+    )
+    db.flush()
+    return f"{PREPROCESSOR_NAME} {PREPROCESSOR_VERSION}"
 
 def extract_processor(job: ProcessingJob, data: bytes) -> str:
     """Bộ xử lý mặc định của worker. Trả phiên bản bộ xử lý; lỗi thì ném JobError với mã an toàn."""
@@ -181,6 +245,8 @@ def extract_processor(job: ProcessingJob, data: bytes) -> str:
     document = db.get(Document, job.document_id)
     if document.mime_type == PDF_MIME:
         return _process_pdf(db, job, document, data)
+    if document.mime_type in SUPPORTED_IMAGE_MIMES:
+        return _process_image(db, job, document, data)
     if document.mime_type != XML_MIME:
         raise JobError("unsupported_document")  # ảnh: chờ OCR (G4T-23), không báo thành công giả
     try:
