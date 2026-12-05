@@ -75,7 +75,7 @@ class UserEngagementRole(Base):
             name="fk_engagement_roles_engagement",
         ),
         CheckConstraint(
-            "role IN ('requester', 'reviewer', 'engagement_manager', 'administrator')",
+            "role IN ('requester', 'reviewer', 'engagement_manager')",
             name="ck_engagement_roles_role",
         ),
     )
@@ -89,6 +89,27 @@ class UserEngagementRole(Base):
     granted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now
     )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserSystemRole(Base):
+    """System-wide grants for administrative operations."""
+
+    __tablename__ = "user_system_roles"
+    __table_args__ = (
+        CheckConstraint("role = 'administrator'", name="ck_system_roles_role"),
+        Index(
+            "uq_system_role_active", "user_id", "role", unique=True,
+            sqlite_where=text("revoked_at IS NULL"),
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(128))
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

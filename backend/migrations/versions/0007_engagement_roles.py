@@ -34,7 +34,7 @@ def upgrade() -> None:
             name="fk_engagement_roles_engagement",
         ),
         sa.CheckConstraint(
-            "role IN ('requester', 'reviewer', 'engagement_manager', 'administrator')",
+            "role IN ('requester', 'reviewer', 'engagement_manager')",
             name="ck_engagement_roles_role",
         ),
     )
@@ -48,6 +48,25 @@ def upgrade() -> None:
     )
 
 
+    op.create_table(
+        "user_system_roles",
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("user_id", sa.String(128), nullable=False),
+        sa.Column("role", sa.String(32), nullable=False),
+        sa.Column("granted_by", sa.String(128), nullable=False),
+        sa.Column("granted_at", sa.DateTime(timezone=True), nullable=False),
+        sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
+        sa.CheckConstraint("role = 'administrator'", name="ck_system_roles_role"),
+    )
+    op.create_index(
+        "uq_system_role_active", "user_system_roles", ["user_id", "role"],
+        unique=True,
+        sqlite_where=sa.text("revoked_at IS NULL"),
+        postgresql_where=sa.text("revoked_at IS NULL"),
+    )
+
+
 def downgrade() -> None:
+    op.drop_table("user_system_roles")
     op.drop_table("user_engagement_roles")
     op.drop_table("engagements")
