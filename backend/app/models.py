@@ -1,4 +1,8 @@
-"""Mô hình dữ liệu tiếp nhận (DAT 01, một phần DAT 02). Thiết kế: docs/G4T-10-thiet-ke-api-upload.md"""
+"""Mô hình dữ liệu tiếp nhận (DAT 01, một phần DAT 02).
+
+Thiết kế: docs/G4T-10-thiet-ke-api-upload.md
+"""
+
 import uuid
 from datetime import datetime, timezone
 
@@ -14,14 +18,15 @@ from sqlalchemy import (
     JSON,
     Numeric,
     String,
-    text,
     Text,
     UniqueConstraint,
+    text,
 )
-
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base
+
+
 def _id() -> str:
     return str(uuid.uuid4())
 
@@ -32,15 +37,84 @@ def _now() -> datetime:
 
 class Client(Base):
     __tablename__ = "clients"
+
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
     name: Mapped[str] = mapped_column(String(255))
-    tax_id: Mapped[str] = mapped_column(String(20))  # luôn là chuỗi, giữ số 0 đầu
+    tax_id: Mapped[str] = mapped_column(String(20))  # Giữ số 0 đầu.
 
+
+class Engagement(Base):
+    """Hồ sơ trong phạm vi một khách hàng."""
+
+    __tablename__ = "engagements"
+
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("clients.id"), primary_key=True
+    )
+    code: Mapped[str] = mapped_column(String(64), primary_key=True)
+
+
+class UserEngagementRole(Base):
+    """Phân công quyền theo đúng cặp khách hàng và hồ sơ."""
+
+    __tablename__ = "user_engagement_roles"
+    __table_args__ = (
+        Index(
+            "uq_engagement_role_active",
+            "user_id",
+            "client_id",
+            "engagement_id",
+            "role",
+            unique=True,
+            sqlite_where=text("revoked_at IS NULL"),
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+        ForeignKeyConstraint(
+            ["client_id", "engagement_id"],
+            ["engagements.client_id", "engagements.code"],
+            name="fk_engagement_roles_engagement",
+        ),
+        CheckConstraint(
+            "role IN ('requester', 'reviewer', 'engagement_manager')",
+            name="ck_engagement_roles_role",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    client_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    engagement_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(128))
+    granted_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now
+    )
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class UserSystemRole(Base):
+    """System-wide grants for administrative operations."""
+
+    __tablename__ = "user_system_roles"
+    __table_args__ = (
+        CheckConstraint("role = 'administrator'", name="ck_system_roles_role"),
+        Index(
+            "uq_system_role_active", "user_id", "role", unique=True,
+            sqlite_where=text("revoked_at IS NULL"),
+            postgresql_where=text("revoked_at IS NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    granted_by: Mapped[str] = mapped_column(String(128))
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Batch(Base):
     __tablename__ = "batches"
-
     __table_args__ = (
         UniqueConstraint(
             "id", "client_id",
@@ -57,15 +131,11 @@ class Batch(Base):
         ),
     )
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=_id
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
     client_id: Mapped[str] = mapped_column(
         ForeignKey("clients.id"), nullable=False, index=True
     )
-    entity_id: Mapped[str | None] = mapped_column(
-        String(36), index=True
-    )
+    entity_id: Mapped[str | None] = mapped_column(String(36), index=True)
     engagement_id: Mapped[str] = mapped_column(String(64))
     created_by: Mapped[str] = mapped_column(String(128))
     created_at: Mapped[datetime] = mapped_column(
@@ -80,31 +150,31 @@ class Document(Base):
     __table_args__ = (
         UniqueConstraint(
             "client_id", "sha256",
-            name="uq_documents_client_sha256"
+            name="uq_documents_client_sha256",
         ),
         UniqueConstraint(
             "id", "client_id",
-            name="uq_documents_id_client"
+            name="uq_documents_id_client",
         ),
         UniqueConstraint(
             "id", "client_id", "entity_id",
-            name="uq_documents_id_client_entity"
+            name="uq_documents_id_client_entity",
         ),
         ForeignKeyConstraint(
             ["entity_id", "client_id"],
             ["tax_entities.id", "tax_entities.client_id"],
-            name="fk_documents_entity_client"
+            name="fk_documents_entity_client",
         ),
         ForeignKeyConstraint(
             ["batch_id", "client_id", "entity_id"],
             ["batches.id", "batches.client_id", "batches.entity_id"],
-            name="fk_documents_batch_client_entity"
+            name="fk_documents_batch_client_entity",
         ),
         ForeignKeyConstraint(
             ["batch_id", "client_id"],
             ["batches.id", "batches.client_id"],
-            name="fk_documents_batch_client"
-),
+            name="fk_documents_batch_client",
+        ),
         Index("ix_documents_status", "status"),
     )
 
@@ -134,32 +204,32 @@ class Submission(Base):
     __table_args__ = (
         UniqueConstraint(
             "client_id", "idempotency_key",
-            name="uq_submissions_client_key"
+            name="uq_submissions_client_key",
         ),
         ForeignKeyConstraint(
             ["entity_id", "client_id"],
             ["tax_entities.id", "tax_entities.client_id"],
-            name="fk_submissions_entity_client"
+            name="fk_submissions_entity_client",
         ),
         ForeignKeyConstraint(
             ["batch_id", "client_id"],
             ["batches.id", "batches.client_id"],
-            name="fk_submissions_batch_client"
+            name="fk_submissions_batch_client",
         ),
         ForeignKeyConstraint(
             ["batch_id", "client_id", "entity_id"],
             ["batches.id", "batches.client_id", "batches.entity_id"],
-            name="fk_submissions_batch_client_entity"
+            name="fk_submissions_batch_client_entity",
         ),
         ForeignKeyConstraint(
             ["document_id", "client_id"],
             ["documents.id", "documents.client_id"],
-            name="fk_submissions_document_client"
+            name="fk_submissions_document_client",
         ),
         ForeignKeyConstraint(
             ["document_id", "client_id", "entity_id"],
             ["documents.id", "documents.client_id", "documents.entity_id"],
-            name="fk_submissions_document_client_entity"
+            name="fk_submissions_document_client_entity",
         ),
     )
 
@@ -185,6 +255,7 @@ class Submission(Base):
 
 class StateEvent(Base):
     __tablename__ = "state_events"
+
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
     document_id: Mapped[str] = mapped_column(ForeignKey("documents.id"), index=True)
     from_state: Mapped[str | None] = mapped_column(String(32))
@@ -201,51 +272,48 @@ class ProcessingJob(Base):
     __table_args__ = (
         UniqueConstraint(
             "document_id", "job_type", "attempt_no",
-            name="uq_jobs_document_type_attempt"
+            name="uq_jobs_document_type_attempt",
         ),
         ForeignKeyConstraint(
             ["document_id", "client_id"],
             ["documents.id", "documents.client_id"],
-            name="fk_processing_jobs_document_client"
+            name="fk_processing_jobs_document_client",
         ),
         ForeignKeyConstraint(
             ["document_id", "client_id", "entity_id"],
             ["documents.id", "documents.client_id", "documents.entity_id"],
-            name="fk_processing_jobs_document_client_entity"
+            name="fk_processing_jobs_document_client_entity",
         ),
         ForeignKeyConstraint(
             ["entity_id", "client_id"],
             ["tax_entities.id", "tax_entities.client_id"],
-            name="fk_processing_jobs_entity_client"
+            name="fk_processing_jobs_entity_client",
         ),
         CheckConstraint(
             "status IN ('queued', 'running', 'succeeded', 'failed', 'dead_letter')",
-            name="ck_jobs_status"
+            name="ck_jobs_status",
         ),
         CheckConstraint(
             "attempt_no >= 1 AND attempt_no <= max_attempts",
-            name="ck_jobs_attempt_range"
+            name="ck_jobs_attempt_range",
         ),
         Index("ix_jobs_status_next_attempt", "status", "next_attempt_at"),
         Index(
             "uq_jobs_one_active",
-            "document_id", "job_type",
+            "document_id",
+            "job_type",
             unique=True,
             postgresql_where=text("status IN ('queued', 'running')"),
-            sqlite_where=text("status IN ('queued', 'running')")
+            sqlite_where=text("status IN ('queued', 'running')"),
         ),
     )
 
-    id: Mapped[str] = mapped_column(
-        String(36), primary_key=True, default=_id
-    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
     client_id: Mapped[str] = mapped_column(
         ForeignKey("clients.id"), nullable=False, index=True
     )
     entity_id: Mapped[str | None] = mapped_column(String(36), index=True)
-    document_id: Mapped[str] = mapped_column(
-        String(36), nullable=False, index=True
-    )
+    document_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     job_type: Mapped[str] = mapped_column(String(32))
     status: Mapped[str] = mapped_column(String(16))
     attempt_no: Mapped[int] = mapped_column(Integer)
@@ -272,6 +340,7 @@ class ProcessingJob(Base):
     error_code: Mapped[str | None] = mapped_column(String(64))
     error_message: Mapped[str | None] = mapped_column(String(300))
     error_retryable: Mapped[bool | None] = mapped_column(Boolean)
+
 
 # Register downstream tax-domain models in shared SQLAlchemy metadata.
 from . import domain_models as _domain_models  # noqa: E402,F401
