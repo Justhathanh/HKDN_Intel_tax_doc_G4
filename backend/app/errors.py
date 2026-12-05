@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 ERRORS: dict[str, tuple[int, str]] = {
     "duplicate_tax_id": (409, "Mã số thuế đã tồn tại trong khách hàng."),
     "unauthenticated": (401, "Bạn chưa đăng nhập."),
+    "forbidden": (403, "Bạn không có quyền thực hiện thao tác này."),
     "not_found": (404, "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập."),
     "entity_selection_required": (400, "Khách hàng có nhiều pháp nhân; cần chỉ định entity_id khi tạo batch."),
     "empty_file": (400, "Chưa có file hoặc file rỗng."),
