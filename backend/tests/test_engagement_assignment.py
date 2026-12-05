@@ -29,3 +29,19 @@ def test_active_assignment_and_revocation(api):
         with pytest.raises(ApiError) as error:
             require_engagement_assignment(db, grant.user_id, client.id, "E1")
         assert error.value.code == "not_found"
+
+        new_grant = UserEngagementRole(
+            user_id=grant.user_id,
+            client_id=client.id,
+            engagement_id="E1",
+            role="reviewer",
+            granted_by="test-administrator",
+        )
+        db.add(new_grant)
+        db.flush()
+
+        require_engagement_assignment(db, grant.user_id, client.id, "E1")
+        db.refresh(grant)
+        db.refresh(new_grant)
+        assert grant.revoked_at is not None
+        assert new_grant.revoked_at is None

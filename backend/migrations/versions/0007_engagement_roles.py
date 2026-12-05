@@ -21,10 +21,11 @@ def upgrade() -> None:
     ))
     op.create_table(
         "user_engagement_roles",
-        sa.Column("user_id", sa.String(128), primary_key=True),
-        sa.Column("client_id", sa.String(36), primary_key=True),
-        sa.Column("engagement_id", sa.String(64), primary_key=True),
-        sa.Column("role", sa.String(32), primary_key=True),
+        sa.Column("id", sa.Integer(), primary_key=True),
+        sa.Column("user_id", sa.String(128), nullable=False),
+        sa.Column("client_id", sa.String(36), nullable=False),
+        sa.Column("engagement_id", sa.String(64), nullable=False),
+        sa.Column("role", sa.String(32), nullable=False),
         sa.Column("granted_by", sa.String(128), nullable=False),
         sa.Column("granted_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("revoked_at", sa.DateTime(timezone=True), nullable=True),
@@ -36,6 +37,14 @@ def upgrade() -> None:
             "role IN ('requester', 'reviewer', 'engagement_manager', 'administrator')",
             name="ck_engagement_roles_role",
         ),
+    )
+    op.create_index(
+        "uq_engagement_role_active",
+        "user_engagement_roles",
+        ["user_id", "client_id", "engagement_id", "role"],
+        unique=True,
+        sqlite_where=sa.text("revoked_at IS NULL"),
+        postgresql_where=sa.text("revoked_at IS NULL"),
     )
 
 
