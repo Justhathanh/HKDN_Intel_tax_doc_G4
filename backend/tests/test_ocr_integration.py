@@ -195,6 +195,7 @@ def test_ocr_transient_error_and_budget_timeout_trigger_retry(api, monkeypatch):
 def test_real_tesseract_ocr_on_official_dataset(api, monkeypatch, fixture_name):
     """Chạy Tesseract OCR thật trên file dataset chính thức G4T-42 khi máy có cài Tesseract."""
     monkeypatch.setenv("OCR_ENABLED", "1")
+    meta = GROUND_TRUTH[fixture_name]
     doc_id = _upload(api, fixture_name, _official(fixture_name), _tax_id(fixture_name))
 
     job_id = worker.process_one(SessionLocal, main.store, worker_id="test-worker")
@@ -206,4 +207,6 @@ def test_real_tesseract_ocr_on_official_dataset(api, monkeypatch, fixture_name):
         field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id))
         assert field.extraction_method == "ocr"
         assert field.normalized_value
+        expected_values = [str(v) for v in meta.get("fields", {}).values() if v]
+        assert any(val in field.normalized_value for val in expected_values)
         
