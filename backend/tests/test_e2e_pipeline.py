@@ -7,8 +7,8 @@ Mục tiêu: Kiểm chứng luồng nghiệp vụ xuyên suốt thật (không d
 Bao phủ:
 - XML hóa đơn chuẩn (`tct_hdon_01_vat10_standard.xml`) -> SUCCEEDED + trích xuất trường + validation.
 - PDF điện tử có text-layer (`invoice_digital_text_layer.pdf`) -> SUCCEEDED + `page_text` (`pdf_text`).
-- PDF scan không có text-layer (`invoice_scanned_no_text.pdf`) -> đánh dấu `needs_ocr` (chờ G4T-90).
-- Ảnh scan (`invoice_scan_clean.png`) -> chưa hỗ trợ OCR trên main (`unsupported_document`), không báo thành công giả.
+- PDF scan không có text-layer (`invoice_scanned_no_text.pdf`) -> đánh dấu `needs_ocr` khi tắt OCR.
+- Ảnh scan (`invoice_scan_clean.png`) -> trả về `unsupported_document` khi tắt OCR (`OCR_ENABLED=0`), không báo thành công giả.
 - Negative cases: file hỏng/XML lỗi cú pháp, OCR failure (retry -> DLQ), unauthorized & cross-tenant access.
 """
 import json
@@ -152,8 +152,9 @@ def test_e2e_digital_pdf_text_layer_extraction(api):
         assert rule.status == "passed"
 
 
-def test_e2e_scanned_pdf_routes_to_needs_ocr(api):
-    """E2E 3: Upload PDF scan không có text-layer -> Worker đánh dấu needs_ocr (chờ G4T-90 OCR)."""
+def test_e2e_scanned_pdf_routes_to_needs_ocr(api, monkeypatch):
+    """E2E 3: Upload PDF scan không có text-layer -> Worker đánh dấu needs_ocr khi tắt OCR (OCR_ENABLED=0)."""
+    monkeypatch.setenv("OCR_ENABLED", "0")
     scan_pdf = (FIXTURES_DIR / "pdf" / "invoice_scanned_no_text.pdf").read_bytes()
     _, batch_id, headers = _create_client_and_batch(api, tax_id="0108877665")
 
@@ -184,8 +185,9 @@ def test_e2e_scanned_pdf_routes_to_needs_ocr(api):
         assert rule.status == "failed"
 
 
-def test_e2e_image_ocr_currently_unsupported_pending_g4t90(api):
-    """E2E 4 (Case chưa hỗ trợ trên main): Ảnh PNG/JPG chờ G4T-90 tích hợp OCR, không báo thành công giả."""
+def test_e2e_image_ocr_unsupported_when_ocr_disabled(api, monkeypatch):
+    """E2E 4 (Case tắt OCR): Ảnh PNG/JPG trả về unsupported_document khi OCR_ENABLED=0, không báo thành công giả."""
+    monkeypatch.setenv("OCR_ENABLED", "0")
     png_bytes = (FIXTURES_DIR / "images" / "invoice_scan_clean.png").read_bytes()
     _, batch_id, headers = _create_client_and_batch(api, tax_id="0108877665")
 
@@ -313,3 +315,4 @@ def test_e2e_negative_unauthorized_and_cross_tenant_isolation(api):
         json={"client_id": client_a, "engagement_id": "ENG-CROSS-TENANT"},
         headers=headers_b,
     ).status_code == 404
+    
