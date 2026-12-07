@@ -115,14 +115,17 @@ docker compose exec api python -m scripts.grant_system_admin admin.dev --granted
   thành token thật + role engagement_manager. Lớp này chỉ có trong test.
 - Dữ liệu: dataset chính thức G4T-42 và XML trung tính `<kiem-tra/>`.
 
-## 6. Còn mở
+## 6. Quyết định PO (Mạnh Hùng, 07/12) và việc còn lại
 
-1. **Keycloak / MFA:** backend đã nhận token RS256 qua `AUTH_JWKS_URL`, nhưng chưa dựng Keycloak. Tới lúc đó
-   `AUTH_DEV_LOGIN` phải tắt.
-2. **Audit log** cho cấp/thu hồi quyền, tạo khách hàng, retry: thuộc G4T-95 (Đô). Các API quản trị ở đây là chỗ cần ghi.
-3. **Reviewer "yêu cầu retry"**, sửa field, approve/reject: chưa có API; sẽ thêm quyền tương ứng vào `ROLE_PERMISSIONS`.
-4. **Truy cập khẩn cấp của administrator** (có lý do, giới hạn thời gian, audit): chưa làm; hiện administrator muốn
-   xem hồ sơ phải tự cấp role engagement qua API quản trị (có lưu `granted_by`).
-5. **Thêm pháp nhân:** đang chỉ administrator; cần PO xác nhận engagement_manager có được làm không.
+1. **Keycloak / MFA:** môi trường dev dùng `POST /auth/dev-token`. **Production bắt buộc tích hợp Keycloak và bật MFA
+   trước khi dùng dữ liệu khách hàng thật.** Backend đã nhận token RS256 qua `AUTH_JWKS_URL`; khi lên production phải
+   tắt `AUTH_DEV_LOGIN` và bỏ `AUTH_JWT_SECRET`. Cần task riêng để dựng Keycloak + MFA.
+2. **Reviewer yêu cầu retry:** reviewer gửi yêu cầu retry kèm lý do, **không tự retry**; engagement_manager quyết định và
+   retry trong engagement được giao. Hiện reviewer gọi retry nhận 403 (đúng). Cần thêm API yêu cầu retry (lưu lý do,
+   người yêu cầu, trạng thái chờ duyệt) ở task sau.
+3. **Administrator:** không mặc định xem hồ sơ (đã làm). **Chưa làm** truy cập khẩn cấp; nếu cần thì phải giới hạn thời
+   gian, có lý do và ghi audit.
+4. **Thêm pháp nhân:** chỉ administrator (đã làm); engagement_manager chưa có quyền.
+5. **Audit log** cho cấp/thu hồi quyền, tạo khách hàng, engagement, retry: thuộc G4T-95 (Đô).
 6. `tests/test_e2e_frontend_playwright.py` điều khiển giao diện cũ (`LegacyApp`) đã thay ở PR #30 và gửi header cũ;
    cần cập nhật khi frontend dùng `/auth` + `/me` (bị skip trên CI).
