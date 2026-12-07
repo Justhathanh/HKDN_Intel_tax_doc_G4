@@ -300,14 +300,16 @@ def retry_dead_letter(db: Session, job: ProcessingJob, correlation_id: str | Non
     return retry, True
 
 
-def list_dead_letter_jobs(db: Session, client_ids: set[str], unresolved_only: bool = True,
+def list_dead_letter_jobs(db: Session, visible_document_ids, unresolved_only: bool = True,
                           limit: int = 50, offset: int = 0) -> tuple[list[ProcessingJob], int]:
-    """Lấy danh sách job nằm trong Dead Letter Queue thuộc phạm vi client_ids được cấp quyền (G4T-75)."""
-    if not client_ids:
-        return [], 0
+    """Danh sách job trong Dead Letter Queue của các tài liệu người dùng được xem (G4T-75, G4T-94).
+
+    `visible_document_ids`: câu SELECT các document_id trong phạm vi quyền (authz.visible_document_ids). Lọc trước
+    khi đếm `total` và phân trang để không lộ số lượng dữ liệu ngoài phạm vi.
+    """
     newer = aliased(ProcessingJob)
     stmt = select(ProcessingJob).where(
-        ProcessingJob.client_id.in_(client_ids),
+        ProcessingJob.document_id.in_(visible_document_ids),
         ProcessingJob.status == JobStatus.DEAD_LETTER,
     )
     if unresolved_only:

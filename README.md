@@ -25,7 +25,7 @@ Mở http://localhost:5173. Không đặt `DATABASE_URL` thì dùng SQLite; `doc
 
 | Hạng mục | Hiện tại | Sprint |
 | --- | --- | --- |
-| Đăng nhập, MFA, 4 vai trò (SEC 01) | Header giả `X-User`, `X-Client-Ids` | 1 |
+| Đăng nhập, MFA, 4 vai trò (SEC 01) | Bearer token (JWT) + phân quyền 4 role theo engagement trong DB (G4T-94); chưa nối Keycloak/MFA | 1 |
 | Row Level Security | Có `backend/sql/rls.sql`, chưa áp dụng và chưa test | 1 |
 | Quét mã độc, sandbox (ING 03) | Chưa có | 1 |
 | Kho có object lock | Thư mục cục bộ ghi một lần | 1 |

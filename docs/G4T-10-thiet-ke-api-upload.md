@@ -22,7 +22,7 @@ Phạm vi: story ST01. Người thực hiện: Lương Quốc An. Cần review: 
 
 - Body: `multipart/form-data`, trường `file`.
 - Header: `Idempotency-Key` (bắt buộc, tối đa 128 ký tự). Frontend sinh một UUID cho mỗi file được chọn và dùng lại đúng UUID đó khi thử lại.
-- Xác thực: tạm dùng `X-User` và `X-Client-Ids`; sẽ thay bằng Keycloak.
+- Xác thực: Bearer token và phân quyền theo engagement (G4T-94, `docs/G4T-94-cach-ly-khach-hang.md`).
 
 | HTTP | Khi nào |
 | --- | --- |

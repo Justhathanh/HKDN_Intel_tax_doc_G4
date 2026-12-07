@@ -24,6 +24,9 @@ ERRORS: dict[str, tuple[int, str]] = {
     "unsafe_xml": (422, "XML có cấu trúc không an toàn; file đã được cách ly."),
     "quarantined": (422, "File này đang bị cách ly."),
     "no_tax_entity": (409, "Khách hàng chưa có pháp nhân đang hoạt động để tạo batch."),
+    "engagement_exists": (409, "Engagement này đã tồn tại trong khách hàng."),
+    "role_already_granted": (409, "Người dùng đã có role này trong engagement."),
+    "invalid_role": (400, "Role không hợp lệ. Chỉ nhận requester, reviewer, engagement_manager."),
 }
 
 

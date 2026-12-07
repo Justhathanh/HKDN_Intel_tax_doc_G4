@@ -3,6 +3,221 @@ info:
   title: THTax Intelligent Tax Document Ingestion
   version: 0.2.0
 paths:
+  /auth/dev-token:
+    post:
+      tags:
+      - auth
+      summary: Dev Token
+      description: Cấp token cho môi trường phát triển. Production dùng token của
+        máy chủ xác thực (Keycloak).
+      operationId: dev_token_auth_dev_token_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DevTokenIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /me:
+    get:
+      tags:
+      - auth
+      summary: Me
+      operationId: me_me_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MeOut'
+      security:
+      - HTTPBearer: []
+  /clients:
+    get:
+      tags:
+      - clients
+      summary: List Clients
+      operationId: list_clients_clients_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ClientWithEngagementsOut'
+                type: array
+                title: Response List Clients Clients Get
+      security:
+      - HTTPBearer: []
+    post:
+      summary: Create Client
+      description: Chỉ administrator được tạo khách hàng (quyết định PO).
+      operationId: create_client_clients_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ClientIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ClientOut'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '403':
+          description: Không có quyền thực hiện thao tác
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /admin/engagements:
+    post:
+      tags:
+      - admin
+      summary: Create Engagement
+      operationId: create_engagement_admin_engagements_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngagementIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementCreatedOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /admin/engagement-roles:
+    get:
+      tags:
+      - admin
+      summary: List Grants
+      operationId: list_grants_admin_engagement_roles_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+      - name: include_revoked
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Include Revoked
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/GrantOut'
+                title: Response List Grants Admin Engagement Roles Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - admin
+      summary: Grant Role
+      operationId: grant_role_admin_engagement_roles_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /admin/engagement-roles/{grant_id}:
+    delete:
+      tags:
+      - admin
+      summary: Revoke Role
+      description: 'Thu hồi: ghi `revoked_at`, giữ lại lịch sử cấp quyền.'
+      operationId: revoke_role_admin_engagement_roles__grant_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Grant Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /health:
     get:
       summary: Health
@@ -20,22 +235,6 @@ paths:
     get:
       summary: Get Retry Policy
       operationId: get_retry_policy_retry_policy_get
-      parameters:
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       responses:
         '200':
           description: Successful Response
@@ -49,61 +248,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-  /clients:
-    post:
-      summary: Create Client
-      operationId: create_client_clients_post
-      parameters:
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/ClientIn'
-      responses:
-        '201':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ClientOut'
-        '401':
-          description: Chưa xác thực
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorBody'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /clients/{client_id}/entities:
     post:
       summary: Create Tax Entity
       operationId: create_tax_entity_clients__client_id__entities_post
+      security:
+      - HTTPBearer: []
       parameters:
       - name: client_id
         in: path
@@ -111,21 +263,6 @@ paths:
         schema:
           type: string
           title: Client Id
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       requestBody:
         required: true
         content:
@@ -141,6 +278,12 @@ paths:
                 $ref: '#/components/schemas/TaxEntityOut'
         '401':
           description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '403':
+          description: Không có quyền thực hiện thao tác
           content:
             application/json:
               schema:
@@ -167,28 +310,12 @@ paths:
     post:
       summary: Create Batch
       operationId: create_batch_batches_post
-      parameters:
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       requestBody:
-        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/BatchIn'
+        required: true
       responses:
         '201':
           description: Successful Response
@@ -205,6 +332,12 @@ paths:
                 $ref: '#/components/schemas/ErrorBody'
         '401':
           description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '403':
+          description: Không có quyền thực hiện thao tác
           content:
             application/json:
               schema:
@@ -227,10 +360,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /batches/{batch_id}/documents:
     post:
       summary: Upload Document
       operationId: upload_document_batches__batch_id__documents_post
+      security:
+      - HTTPBearer: []
       parameters:
       - name: batch_id
         in: path
@@ -248,21 +385,6 @@ paths:
           description: Bắt buộc; UUID sinh cho mỗi lần chọn file
           title: Idempotency-Key
         description: Bắt buộc; UUID sinh cho mỗi lần chọn file
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       requestBody:
         content:
           multipart/form-data:
@@ -289,6 +411,12 @@ paths:
                 $ref: '#/components/schemas/ErrorBody'
         '401':
           description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '403':
+          description: Không có quyền thực hiện thao tác
           content:
             application/json:
               schema:
@@ -327,6 +455,8 @@ paths:
     get:
       summary: Get Document
       operationId: get_document_documents__document_id__get
+      security:
+      - HTTPBearer: []
       parameters:
       - name: document_id
         in: path
@@ -334,21 +464,6 @@ paths:
         schema:
           type: string
           title: Document Id
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       responses:
         '200':
           description: Successful Response
@@ -378,6 +493,8 @@ paths:
     get:
       summary: Manifest
       operationId: manifest_batches__batch_id__manifest_get
+      security:
+      - HTTPBearer: []
       parameters:
       - name: batch_id
         in: path
@@ -385,21 +502,6 @@ paths:
         schema:
           type: string
           title: Batch Id
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       responses:
         '200':
           description: Successful Response
@@ -429,6 +531,8 @@ paths:
     get:
       summary: List Dead Letter
       operationId: list_dead_letter_jobs_dead_letter_get
+      security:
+      - HTTPBearer: []
       parameters:
       - name: unresolved_only
         in: query
@@ -454,21 +558,6 @@ paths:
           minimum: 0
           default: 0
           title: Offset
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       responses:
         '200':
           description: Successful Response
@@ -494,6 +583,8 @@ paths:
       description: Trạng thái một lần thử xử lý. Job của khách hàng khác trả 404 như
         không tồn tại.
       operationId: get_job_jobs__job_id__get
+      security:
+      - HTTPBearer: []
       parameters:
       - name: job_id
         in: path
@@ -501,21 +592,6 @@ paths:
         schema:
           type: string
           title: Job Id
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       responses:
         '200':
           description: Successful Response
@@ -544,7 +620,15 @@ paths:
   /jobs/{job_id}/retry:
     post:
       summary: Retry Job
+      description: 'Retry thủ công: chỉ engagement_manager của engagement chứa hồ
+        sơ (ma trận quyền PO 06/12).
+
+
+        Người xem được hồ sơ nhưng không có quyền retry (requester, reviewer) nhận
+        403.'
       operationId: retry_job_jobs__job_id__retry_post
+      security:
+      - HTTPBearer: []
       parameters:
       - name: job_id
         in: path
@@ -552,21 +636,6 @@ paths:
         schema:
           type: string
           title: Job Id
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       responses:
         '201':
           description: Successful Response
@@ -582,6 +651,12 @@ paths:
                 $ref: '#/components/schemas/JobOut'
         '401':
           description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '403':
+          description: Không có quyền thực hiện thao tác
           content:
             application/json:
               schema:
@@ -610,6 +685,8 @@ paths:
       description: Lịch sử các lần thử của một tài liệu, cũ trước mới sau; latest
         là lần thử mới nhất.
       operationId: list_document_jobs_documents__document_id__jobs_get
+      security:
+      - HTTPBearer: []
       parameters:
       - name: document_id
         in: path
@@ -624,21 +701,6 @@ paths:
           type: string
           default: extract
           title: Job Type
-      - name: x-user
-        in: header
-        required: false
-        schema:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: X-User
-      - name: x-client-ids
-        in: header
-        required: false
-        schema:
-          type: string
-          default: ''
-          title: X-Client-Ids
       responses:
         '200':
           description: Successful Response
@@ -747,6 +809,29 @@ components:
       - name
       - tax_id
       title: ClientOut
+    ClientWithEngagementsOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        name:
+          type: string
+          title: Name
+        tax_id:
+          type: string
+          title: Tax Id
+        engagements:
+          items:
+            $ref: '#/components/schemas/EngagementOut'
+          type: array
+          title: Engagements
+      type: object
+      required:
+      - id
+      - name
+      - tax_id
+      - engagements
+      title: ClientWithEngagementsOut
     DeadLetterListOut:
       properties:
         total:
@@ -762,6 +847,17 @@ components:
       - total
       - items
       title: DeadLetterListOut
+    DevTokenIn:
+      properties:
+        user_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: User Id
+      type: object
+      required:
+      - user_id
+      title: DevTokenIn
     DocumentOut:
       properties:
         document_id:
@@ -868,6 +964,78 @@ components:
       - duplicate
       - received_at
       title: DocumentReceipt
+    EngagementAccessOut:
+      properties:
+        client_id:
+          type: string
+          title: Client Id
+        client_name:
+          type: string
+          title: Client Name
+        engagement_id:
+          type: string
+          title: Engagement Id
+        roles:
+          items:
+            type: string
+          type: array
+          title: Roles
+        permissions:
+          items:
+            type: string
+          type: array
+          title: Permissions
+      type: object
+      required:
+      - client_id
+      - client_name
+      - engagement_id
+      - roles
+      - permissions
+      title: EngagementAccessOut
+    EngagementCreatedOut:
+      properties:
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+      type: object
+      required:
+      - client_id
+      - engagement_id
+      title: EngagementCreatedOut
+    EngagementIn:
+      properties:
+        client_id:
+          type: string
+          title: Client Id
+        code:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Code
+      type: object
+      required:
+      - client_id
+      - code
+      title: EngagementIn
+    EngagementOut:
+      properties:
+        engagement_id:
+          type: string
+          title: Engagement Id
+        my_roles:
+          items:
+            type: string
+          type: array
+          title: My Roles
+      type: object
+      required:
+      - engagement_id
+      - my_roles
+      title: EngagementOut
     ErrorBody:
       properties:
         error_code:
@@ -891,6 +1059,68 @@ components:
       - error_code
       - message
       title: ErrorBody
+    GrantIn:
+      properties:
+        user_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: User Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        role:
+          type: string
+          title: Role
+      type: object
+      required:
+      - user_id
+      - client_id
+      - engagement_id
+      - role
+      title: GrantIn
+    GrantOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        user_id:
+          type: string
+          title: User Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        role:
+          type: string
+          title: Role
+        granted_by:
+          type: string
+          title: Granted By
+        granted_at:
+          type: string
+          title: Granted At
+        revoked_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Revoked At
+      type: object
+      required:
+      - id
+      - user_id
+      - client_id
+      - engagement_id
+      - role
+      - granted_by
+      - granted_at
+      - revoked_at
+      title: GrantOut
     HTTPValidationError:
       properties:
         detail:
@@ -1103,6 +1333,33 @@ components:
       - uploaded_by
       - received_at
       title: ManifestItem
+    MeOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        system_roles:
+          items:
+            type: string
+          type: array
+          title: System Roles
+        system_permissions:
+          items:
+            type: string
+          type: array
+          title: System Permissions
+        engagements:
+          items:
+            $ref: '#/components/schemas/EngagementAccessOut'
+          type: array
+          title: Engagements
+      type: object
+      required:
+      - user_id
+      - system_roles
+      - system_permissions
+      - engagements
+      title: MeOut
     RetryPolicyOut:
       properties:
         default_max_attempts:
@@ -1194,6 +1451,23 @@ components:
       - legal_name
       - is_active
       title: TaxEntityOut
+    TokenOut:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        token_type:
+          type: string
+          title: Token Type
+          default: Bearer
+        expires_in:
+          type: integer
+          title: Expires In
+      type: object
+      required:
+      - access_token
+      - expires_in
+      title: TokenOut
     ValidationError:
       properties:
         loc:
@@ -1215,3 +1489,8 @@ components:
       - msg
       - type
       title: ValidationError
+  securitySchemes:
+    HTTPBearer:
+      type: http
+      description: Access token (JWT). Môi trường dev lấy ở POST /auth/dev-token.
+      scheme: bearer

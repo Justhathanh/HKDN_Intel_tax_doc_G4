@@ -1,42 +1,171 @@
-"""Kiểm tra quyền truy cập theo tài nguyên, dùng chung cho mọi API (G4T-94, RFP SEC 01).
+"""Phân quyền theo khách hàng, engagement và role cho mọi API (G4T-94, G4T-65, RFP SEC 01).
+
+Ma trận quyền theo PO (Mạnh Hùng, 06/12):
+- requester: gửi và theo dõi hồ sơ/job do CHÍNH MÌNH gửi trong engagement được giao; không duyệt.
+- reviewer: xem hồ sơ trong engagement được giao (sửa field, approve/reject sẽ thêm khi có API review).
+- engagement_manager: quản lý hồ sơ, retry thủ công trong engagement được giao.
+- administrator (cấp hệ thống): quản lý khách hàng, engagement, phân quyền. KHÔNG mặc nhiên xem nội dung
+  chứng từ; muốn xem phải được cấp role trong engagement.
 
 Nguyên tắc:
-- Phạm vi lấy từ CHÍNH tài nguyên trong database (client_id của batch, document, job), không lấy từ giá trị
-  người gọi gửi trong URL hay body.
-- Tài nguyên không tồn tại và tài nguyên của khách hàng khác trả CÙNG một lỗi 404 `not_found`, cùng nội dung,
-  để không lộ dữ liệu của khách hàng khác có tồn tại hay không (chống IDOR).
-- 401 `unauthenticated`: chưa đăng nhập. 403 `forbidden`: đã thấy được tài nguyên nhưng không có quyền làm
-  thao tác đó; dành cho kiểm tra role khi có bảng phân quyền (G4T-65), hiện chưa API nào dùng.
-
-Giới hạn hiện tại: `user.client_ids` vẫn lấy từ header `X-Client-Ids` do người gọi tự khai (auth.py). Khi có
-bảng gán quyền theo client/engagement (PR #27, G4T-65), chỉ cần đổi nguồn của `user.client_ids` và thêm kiểm tra
-engagement ở đây; các API đã đi qua module này không phải sửa lại.
+- Phạm vi lấy từ CHÍNH tài nguyên trong database, không từ giá trị người gọi gửi.
+- Tài liệu dùng chung theo `client_id + sha256` (file trùng giữa hai engagement chỉ có một dòng `documents`),
+  nên phạm vi engagement của tài liệu đi qua `submissions` → `batches.engagement_id`, người gửi là
+  `submissions.actor`. Không kiểm engagement trên bảng `documents`.
+- Không có quyền đọc → 404 `not_found`, giống hệt tài nguyên không tồn tại (chống dò ID).
+  Đọc được nhưng thiếu quyền thao tác → 403 `forbidden`.
+- API quản trị hệ thống: không phải administrator → 403 (không có dữ liệu khách hàng nào bị lộ qua 403).
 """
 from typing import TypeVar
 
+from sqlalchemy import and_, false, or_, select
 from sqlalchemy.orm import Session
 
 from .auth import User
 from .errors import ApiError
-from .models import Client
+from .models import Batch, Client, Document, ProcessingJob, Submission
 
 T = TypeVar("T")
 
+# Quyền trong một engagement
+BATCH_CREATE = "batch.create"
+DOCUMENT_UPLOAD = "document.upload"
+DOCUMENT_READ = "document.read"          # mọi hồ sơ trong engagement
+DOCUMENT_READ_OWN = "document.read_own"  # chỉ hồ sơ do mình gửi
+JOB_RETRY = "job.retry"
 
-def require_client(user: User, client_id: str | None) -> None:
-    """Người dùng phải có quyền trên khách hàng này; không thì 404 như không tồn tại."""
-    if not client_id or client_id not in user.client_ids:
+# Quyền cấp hệ thống
+CLIENT_CREATE = "client.create"
+CLIENT_LIST_ALL = "client.list_all"
+ENTITY_MANAGE = "entity.manage"
+ENGAGEMENT_MANAGE = "engagement.manage"
+ROLE_GRANT = "role.grant"
+
+ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
+    "requester": frozenset({BATCH_CREATE, DOCUMENT_UPLOAD, DOCUMENT_READ_OWN}),
+    "reviewer": frozenset({DOCUMENT_READ}),
+    "engagement_manager": frozenset({BATCH_CREATE, DOCUMENT_UPLOAD, DOCUMENT_READ, JOB_RETRY}),
+}
+SYSTEM_PERMISSIONS: dict[str, frozenset[str]] = {
+    "administrator": frozenset({CLIENT_CREATE, CLIENT_LIST_ALL, ENTITY_MANAGE, ENGAGEMENT_MANAGE, ROLE_GRANT}),
+}
+ENGAGEMENT_ROLES = tuple(ROLE_PERMISSIONS)
+
+
+def engagement_permissions(user: User, client_id: str, engagement_id: str) -> set[str]:
+    perms: set[str] = set()
+    for role in user.engagement_roles.get((client_id, engagement_id), ()):
+        perms |= ROLE_PERMISSIONS.get(role, frozenset())
+    return perms
+
+
+def system_permissions(user: User) -> set[str]:
+    perms: set[str] = set()
+    for role in user.system_roles:
+        perms |= SYSTEM_PERMISSIONS.get(role, frozenset())
+    return perms
+
+
+def require_system(user: User, permission: str) -> None:
+    if permission not in system_permissions(user):
+        raise ApiError("forbidden")
+
+
+def client_ids_with_access(user: User) -> set[str]:
+    return {client_id for client_id, _ in user.engagement_roles}
+
+
+def require_engagement(user: User, client_id: str, engagement_id: str, permission: str) -> set[str]:
+    """Quyền trong đúng engagement: không có role nào → 404, có role nhưng thiếu quyền → 403."""
+    perms = engagement_permissions(user, client_id, engagement_id)
+    if not perms:
         raise ApiError("not_found")
+    if permission not in perms:
+        raise ApiError("forbidden")
+    return perms
 
 
-def scoped(db: Session, user: User, model: type[T], resource_id: str) -> T:
-    """Đọc một tài nguyên thuộc phạm vi khách hàng của người dùng, hoặc 404.
+def client_for(db: Session, user: User, client_id: str, permission: str) -> Client:
+    """Thao tác cấp khách hàng (vd. thêm pháp nhân) chỉ dành cho quyền hệ thống."""
+    client = db.get(Client, client_id)
+    if client is None:
+        raise ApiError("not_found")
+    if permission in system_permissions(user):
+        return client
+    if client_id in client_ids_with_access(user):
+        raise ApiError("forbidden")
+    raise ApiError("not_found")
 
-    Mọi API nhận ID trong URL (batch, document, job, client) phải lấy tài nguyên qua hàm này.
+
+def batch_for(db: Session, user: User, batch_id: str, permission: str | None = None) -> tuple[Batch, set[str]]:
+    """Lô hồ sơ trong engagement người dùng được giao. `permission` = quyền thao tác cần có thêm."""
+    batch = db.get(Batch, batch_id)
+    if batch is None:
+        raise ApiError("not_found")
+    perms = engagement_permissions(user, batch.client_id, batch.engagement_id)
+    if not perms:
+        raise ApiError("not_found")
+    if permission is not None and permission not in perms:
+        raise ApiError("forbidden")
+    return batch, perms
+
+
+def can_read_all(perms: set[str]) -> bool:
+    return DOCUMENT_READ in perms
+
+
+def _visible_engagement_perms(db: Session, user: User, document_id: str) -> set[str] | None:
+    """Gộp quyền ở các engagement mà người dùng THẤY được tài liệu này; None nếu không thấy ở đâu."""
+    rows = db.execute(
+        select(Batch.client_id, Batch.engagement_id, Submission.actor)
+        .join(Batch, Batch.id == Submission.batch_id)
+        .where(Submission.document_id == document_id)
+    ).all()
+    visible: set[str] | None = None
+    for client_id, engagement_id, actor in rows:
+        perms = engagement_permissions(user, client_id, engagement_id)
+        if DOCUMENT_READ in perms or (DOCUMENT_READ_OWN in perms and actor == user.name):
+            visible = (visible or set()) | perms
+    return visible
+
+
+def document_for(db: Session, user: User, document_id: str, permission: str | None = None) -> Document:
+    document = db.get(Document, document_id)
+    if document is None:
+        raise ApiError("not_found")
+    perms = _visible_engagement_perms(db, user, document.id)
+    if perms is None:
+        raise ApiError("not_found")
+    if permission is not None and permission not in perms:
+        raise ApiError("forbidden")
+    return document
+
+
+def job_for(db: Session, user: User, job_id: str, permission: str | None = None) -> ProcessingJob:
+    job = db.get(ProcessingJob, job_id)
+    if job is None:
+        raise ApiError("not_found")
+    document_for(db, user, job.document_id, permission)
+    return job
+
+
+def visible_documents_condition(user: User):
+    """Điều kiện SQL trên `Submission` (đã join `Batch`) cho các hồ sơ người dùng được xem.
+
+    Dùng để lọc danh sách TRƯỚC khi đếm `total` và phân trang.
     """
-    obj = db.get(model, resource_id)
-    if obj is None:
-        raise ApiError("not_found")
-    client_id = obj.id if model is Client else getattr(obj, "client_id", None)
-    require_client(user, client_id)
-    return obj
+    clauses = []
+    for (client_id, engagement_id) in user.engagement_roles:
+        perms = engagement_permissions(user, client_id, engagement_id)
+        same_engagement = and_(Batch.client_id == client_id, Batch.engagement_id == engagement_id)
+        if DOCUMENT_READ in perms:
+            clauses.append(same_engagement)
+        elif DOCUMENT_READ_OWN in perms:
+            clauses.append(and_(same_engagement, Submission.actor == user.name))
+    return or_(*clauses) if clauses else false()
+
+
+def visible_document_ids(user: User):
+    return (select(Submission.document_id)
+            .join(Batch, Batch.id == Submission.batch_id)
+            .where(Submission.document_id.is_not(None), visible_documents_condition(user)))

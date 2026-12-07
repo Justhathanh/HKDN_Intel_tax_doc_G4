@@ -57,8 +57,8 @@ Kết quả xử lý (G4T-61 XML, G4T-62 PDF) **phải** mang cả `document_id`
 ## 3. Quy ước chung
 
 - JSON UTF-8. Thời gian là ISO 8601 theo UTC, kết thúc bằng `Z`, ví dụ `2026-11-20T01:00:40Z`.
-- Xác thực tạm (môi trường phát triển): header `X-User` và `X-Client-Ids` (danh sách `client_id`, phân tách bằng dấu phẩy).
-  Sẽ thay bằng Keycloak ở Sprint sau (SEC 01); hợp đồng response không đổi.
+- Xác thực: header `Authorization: Bearer <token>` (G4T-94, xem `docs/G4T-94-cach-ly-khach-hang.md`). Header cũ
+  `X-User` / `X-Client-Ids` không còn tác dụng. Quyền theo khách hàng, engagement và role đọc từ database.
 - Dữ liệu của khách hàng khác trả **404 `not_found`**, giống như không tồn tại, để không lộ thông tin.
 - Không bao giờ trả nội dung tài liệu, đường dẫn lưu trữ, tên worker, hạn giữ việc hay nội dung exception.
 

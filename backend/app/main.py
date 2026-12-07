@@ -13,7 +13,22 @@ from sqlalchemy.orm import Session
 
 from . import jobs, safety
 from .auth import User, current_user
-from .authz import scoped
+from .access_api import router as access_router
+from .authz import (
+    BATCH_CREATE,
+    CLIENT_CREATE,
+    DOCUMENT_UPLOAD,
+    ENTITY_MANAGE,
+    JOB_RETRY,
+    batch_for,
+    can_read_all,
+    client_for,
+    document_for,
+    job_for,
+    require_engagement,
+    require_system,
+    visible_document_ids,
+)
 from .db import get_db
 from .errors import ApiError, api_error_handler
 from .models import Batch, Client, Document, ProcessingJob, StateEvent, Submission
@@ -53,11 +68,12 @@ app.add_middleware(
     allow_headers=["*"],
 )
 app.add_exception_handler(ApiError, api_error_handler)
+app.include_router(access_router)
 store = LocalWriteOnceStore()
 
 # Mô tả viết tường minh để đặc tả không đổi theo phiên bản Python
 _ERROR_DESCRIPTIONS = {
-    400: "Yêu cầu không hợp lệ", 401: "Chưa xác thực", 404: "Không tìm thấy hoặc không có quyền",
+    400: "Yêu cầu không hợp lệ", 401: "Chưa xác thực", 403: "Không có quyền thực hiện thao tác", 404: "Không tìm thấy hoặc không có quyền",
     409: "Idempotency-Key đã dùng cho file khác", 413: "File quá lớn", 415: "Định dạng không được hỗ trợ",
     422: "File không xử lý được",
 }
@@ -74,7 +90,7 @@ def _errors(*codes: int, overrides: dict[int, str] | None = None) -> dict:
     }
 
 
-UPLOAD_ERRORS = _errors(400, 401, 404, 409, 413, 415, 422)
+UPLOAD_ERRORS = _errors(400, 401, 403, 404, 409, 413, 415, 422)
 
 
 def _iso(value: datetime) -> str:
@@ -90,8 +106,8 @@ def clean_name(name: str | None) -> str:
     return base[-255:] or "unnamed"
 
 
-def _batch_or_404(db: Session, user: User, batch_id: str) -> Batch:
-    return scoped(db, user, Batch, batch_id)
+def _batch_or_404(db: Session, user: User, batch_id: str, permission: str | None = None) -> Batch:
+    return batch_for(db, user, batch_id, permission)[0]
 
 
 def _receipt(sub: Submission, doc: Document, duplicate: bool, status_code: int) -> JSONResponse:
@@ -190,8 +206,10 @@ def get_retry_policy(_: User = Depends(current_user)) -> RetryPolicyOut:
     return RetryPolicyOut(**jobs.retry_policy())
 
 
-@app.post("/clients", status_code=201, response_model=ClientOut, responses=_errors(401))
+@app.post("/clients", status_code=201, response_model=ClientOut, responses=_errors(401, 403))
 def create_client(body: ClientIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Chỉ administrator được tạo khách hàng (quyết định PO)."""
+    require_system(user, CLIENT_CREATE)
     client = Client(name=body.name, tax_id=body.tax_id)
     db.add(client)
     db.flush()
@@ -201,10 +219,10 @@ def create_client(body: ClientIn, db: Session = Depends(get_db), user: User = De
 
 
 @app.post("/clients/{client_id}/entities", status_code=201, response_model=TaxEntityOut,
-          responses=_errors(401, 404, 409, overrides={409: "Mã số thuế đã tồn tại trong khách hàng."},))
+          responses=_errors(401, 403, 404, 409, overrides={409: "Mã số thuế đã tồn tại trong khách hàng."},))
 def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(get_db),
                       user: User = Depends(current_user)):
-    scoped(db, user, Client, client_id)
+    client_for(db, user, client_id, ENTITY_MANAGE)
     entity = TaxEntity(client_id=client_id, tax_id=body.tax_id, legal_name=body.legal_name,
                        address=body.address, representative_name=body.representative_name)
     db.add(entity)
@@ -246,7 +264,7 @@ def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(g
     status_code=201,
     response_model=BatchOut,
     responses=_errors(
-        400, 401, 404, 409,
+        400, 401, 403, 404, 409,
         overrides={
             400: "Khách hàng có nhiều pháp nhân; cần chỉ định entity_id khi tạo batch.",
             409: "Khách hàng chưa có pháp nhân đang hoạt động để tạo batch.",
@@ -258,7 +276,8 @@ def create_batch(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    scoped(db, user, Client, body.client_id)
+    # Phải có role được tạo lô trong đúng engagement này (engagement do administrator tạo và phân quyền).
+    require_engagement(user, body.client_id, body.engagement_id, BATCH_CREATE)
 
     if body.entity_id:
         entity = db.get(TaxEntity, body.entity_id)
@@ -312,7 +331,7 @@ def upload_document(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    batch = _batch_or_404(db, user, batch_id)
+    batch = _batch_or_404(db, user, batch_id, DOCUMENT_UPLOAD)
     if not idempotency_key:
         raise ApiError("missing_idempotency_key")
     if len(idempotency_key) > 128:
@@ -340,7 +359,7 @@ def upload_document(
 
 @app.get("/documents/{document_id}", response_model=DocumentOut, responses=_errors(401, 404))
 def get_document(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    doc = scoped(db, user, Document, document_id)
+    doc = document_for(db, user, document_id)
     return DocumentOut(document_id=doc.id, batch_id=doc.batch_id, file_name=doc.original_name, size=doc.size,
                        sha256=doc.sha256, mime_type=doc.mime_type, page_count=doc.page_count, status=doc.status,
                        uploaded_by=doc.uploaded_by, received_at=_iso(doc.received_at))
@@ -348,11 +367,14 @@ def get_document(document_id: str, db: Session = Depends(get_db), user: User = D
 
 @app.get("/batches/{batch_id}/manifest", response_model=Manifest, responses=_errors(401, 404))
 def manifest(batch_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    batch = _batch_or_404(db, user, batch_id)
+    batch, perms = batch_for(db, user, batch_id)
+    in_scope = [Submission.batch_id == batch.id]
+    if not can_read_all(perms):  # requester: chỉ các file do chính mình gửi
+        in_scope.append(Submission.actor == user.name)
     rows = db.execute(select(Submission, Document.status).outerjoin(Document, Submission.document_id == Document.id)
-                      .where(Submission.batch_id == batch.id).order_by(Submission.received_at)).all()
-    counts = dict(db.execute(select(Submission.outcome, func.count()).where(
-        Submission.batch_id == batch.id).group_by(Submission.outcome)).all())
+                      .where(*in_scope).order_by(Submission.received_at)).all()
+    counts = dict(db.execute(select(Submission.outcome, func.count()).where(*in_scope)
+                             .group_by(Submission.outcome)).all())
     return Manifest(batch_id=batch.id, submissions=len(rows), by_outcome=counts, items=[{
         "submission_id": s.id, "file_name": s.file_name, "size": s.size, "sha256": s.sha256, "outcome": s.outcome,
         "reason": s.reason, "document_id": s.document_id, "status": status, "uploaded_by": s.actor,
@@ -396,7 +418,7 @@ def list_dead_letter(
     user: User = Depends(current_user),
 ):
     rows, total = jobs.list_dead_letter_jobs(
-        db, user.client_ids, unresolved_only=unresolved_only, limit=limit, offset=offset
+        db, visible_document_ids(user), unresolved_only=unresolved_only, limit=limit, offset=offset
     )
     return DeadLetterListOut(total=total, items=[_job_out(j) for j in rows])
 
@@ -404,7 +426,7 @@ def list_dead_letter(
 @app.get("/jobs/{job_id}", response_model=JobOut, responses=_errors(401, 404))
 def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Trạng thái một lần thử xử lý. Job của khách hàng khác trả 404 như không tồn tại."""
-    job = scoped(db, user, ProcessingJob, job_id)
+    job = job_for(db, user, job_id)
     return _job_out(job)
 
 
@@ -414,14 +436,17 @@ def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(cur
     response_model=JobOut,
     responses={
         200: {"model": JobOut, "description": "Job đang chờ hoặc đang chạy"},
-        **_errors(401, 404),
+        **_errors(401, 403, 404),
         409: {"model": ErrorBody, "description": "Job không ở trạng thái có thể thử lại"},
         **_errors(422),
     },
 )
 def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    # TODO (SEC 01): Bổ sung kiểm tra phân quyền vai trò (chỉ accountant_lead / admin được retry thủ công) theo G4T-68 mục 9.
-    job = scoped(db, user, ProcessingJob, job_id)
+    """Retry thủ công: chỉ engagement_manager của engagement chứa hồ sơ (ma trận quyền PO 06/12).
+
+    Người xem được hồ sơ nhưng không có quyền retry (requester, reviewer) nhận 403.
+    """
+    job = job_for(db, user, job_id, JOB_RETRY)
     try:
         retried, created = jobs.retry_dead_letter(db, job)
         db.commit()
@@ -443,7 +468,7 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
 def list_document_jobs(document_id: str, job_type: str = "extract", db: Session = Depends(get_db),
                        user: User = Depends(current_user)):
     """Lịch sử các lần thử của một tài liệu, cũ trước mới sau; latest là lần thử mới nhất."""
-    doc = scoped(db, user, Document, document_id)
+    doc = document_for(db, user, document_id)
     rows = db.scalars(select(ProcessingJob).where(
         ProcessingJob.document_id == doc.id, ProcessingJob.job_type == job_type)
         .order_by(ProcessingJob.attempt_no)).all()

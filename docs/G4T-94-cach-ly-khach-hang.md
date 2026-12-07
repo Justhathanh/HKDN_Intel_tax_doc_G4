@@ -1,34 +1,128 @@
-# G4T-94 – Cách ly dữ liệu giữa khách hàng ở các API xử lý tài liệu
+# G4T-94 – Xác thực và phân quyền theo khách hàng, engagement, role
 
-RFP: SEC 01 (phân quyền theo khách hàng/engagement), mục 5 (bảo mật dữ liệu).
+RFP: SEC 01 (phân quyền theo khách hàng/engagement), mục 5 (bảo mật dữ liệu). Ma trận quyền: PO Mạnh Hùng, 06/12.
+Schema phân quyền: G4T-65 (PR #27, Đô).
 
-## Phần đã làm (PR này)
+- Phần 1 (PR #28): một chỗ kiểm tra phạm vi dùng chung cho mọi API, test chống đổi ID.
+- Phần 2 (PR này): danh tính đã xác thực, quyền đọc từ `user_engagement_roles` / `user_system_roles`, kiểm theo
+  client + engagement + role; API cho frontend (đăng nhập dev, `/me`, `/clients`) và API quản trị phân quyền.
 
-- `backend/app/authz.py`: một chỗ kiểm tra phạm vi dùng chung cho mọi API.
-  - `scoped(db, user, Model, id)` đọc tài nguyên từ DB, lấy `client_id` **từ chính tài nguyên** (không tin `client_id` người gọi gửi lên), rồi kiểm tra người dùng có phạm vi khách hàng đó.
-  - Không tồn tại và khác khách hàng trả về **cùng một** 404 `not_found` (cùng body), nên không dò được ID của khách hàng khác.
-- `main.py`: mọi API nhận ID (`client_id`, `batch_id`, `document_id`, `job_id`) đều đi qua `scoped()`.
-- `errors.py`: thêm mã 403 `forbidden`, dành cho kiểm tra role (chưa dùng, chờ phần phân quyền).
+## 1. Xác thực
+
+Mọi API trừ `/health` cần header:
+
+```
+Authorization: Bearer <access_token>
+```
+
+Backend kiểm chữ ký, `iss`, `aud`, `exp`; danh tính là claim `sub`. Header `X-User` / `X-Client-Ids` **không còn tác
+dụng**. Quyền không nằm trong token: mỗi request đọc lại database, nên thu hồi quyền có hiệu lực ngay.
+
+| Biến môi trường | Ý nghĩa |
+|---|---|
+| `AUTH_JWKS_URL` | Khi có Keycloak: URL JWKS, token ký RS256. Có biến này thì không dùng khóa HS256. |
+| `AUTH_JWT_SECRET` | Môi trường dev/test: khóa HS256, tối thiểu 32 ký tự. |
+| `AUTH_ISSUER` / `AUTH_AUDIENCE` | Mặc định `thtax-dev` / `thtax-api`; đặt theo realm/client của Keycloak. |
+| `AUTH_DEV_LOGIN` | `1` thì bật `POST /auth/dev-token`. Chỉ bật ở dev (docker-compose đang bật). |
+
+Không cấu hình khóa nào thì mọi request bị 401 (không có chế độ mở mặc định).
+
+## 2. Ma trận quyền
+
+| Quyền | requester | reviewer | engagement_manager | administrator (hệ thống) |
+|---|:-:|:-:|:-:|:-:|
+| Tạo lô, upload trong engagement được giao | ✔ | | ✔ | |
+| Xem hồ sơ / job / manifest | chỉ hồ sơ **mình gửi** | cả engagement | cả engagement | **không** (phải được cấp role engagement) |
+| Retry thủ công job dead letter | 403 | 403 | ✔ | |
+| Tạo khách hàng, thêm pháp nhân | | | | ✔ |
+| Tạo engagement, cấp/thu hồi role engagement | | | | ✔ |
+| Xem danh sách mọi khách hàng | chỉ khách hàng được giao | chỉ khách hàng được giao | chỉ khách hàng được giao | ✔ |
+
+Quy tắc kiểm tra (`backend/app/authz.py`):
+- Phạm vi lấy từ tài nguyên trong DB. Tài liệu dùng chung theo `client_id + sha256`, nên engagement của tài liệu đi qua
+  `submissions → batches.engagement_id`, người gửi là `submissions.actor`. File trùng giữa hai engagement: dùng chung
+  bản lưu, mỗi engagement chỉ thấy lô và hồ sơ của mình.
+- Danh sách (`/jobs/dead-letter`, manifest) lọc theo quyền **trước** khi đếm `total` và phân trang.
 
 | Tình huống | Mã |
 |---|---|
-| Chưa đăng nhập (thiếu `X-User`) | 401 `unauthenticated` |
-| ID không tồn tại, hoặc thuộc khách hàng khác | 404 `not_found` (giống hệt nhau) |
-| Đúng khách hàng nhưng role không đủ quyền | 403 `forbidden` (sau khi có bảng gán quyền) |
+| Thiếu token, token sai chữ ký / hết hạn / sai `iss`, `aud` | 401 `unauthenticated` |
+| Không có quyền đọc tài nguyên (khác khách hàng, khác engagement, hồ sơ của requester khác), hoặc không tồn tại | 404 `not_found` (giống hệt nhau) |
+| Đọc được nhưng thiếu quyền thao tác (vd. reviewer retry), hoặc không phải administrator gọi API quản trị | 403 `forbidden` |
 
-## Test (`backend/tests/test_tenant_isolation.py`)
+## 3. Hợp đồng cho frontend (Tâm, G4T-64)
 
-Hai khách hàng A, B, dùng hóa đơn XML chính thức của dataset G4T-42.
+**Đăng nhập (dev).** Thay ô chọn role bằng ô nhập tài khoản:
 
-- B dùng ID của A ở **mọi** API có ID, và ở `POST /batches` (đổi `client_id` trong body) → 404, body giống ID không tồn tại, không lộ ID nào của A.
-- A dùng ID của mình → thành công (luồng upload/xử lý hợp lệ không bị ảnh hưởng).
-- Người dùng chưa được cấp khách hàng nào → 404. Thiếu đăng nhập → 401.
-- Danh sách dead letter và manifest chỉ chứa dữ liệu của mình.
-- **Phủ route:** API mới chưa được xếp vào bảng kiểm tra thì CI đỏ.
-- Đã thử bỏ dòng kiểm tra trong `authz.py`: 23 test đỏ. Thử thêm route có ID mà không khai báo: test phủ route đỏ.
+```
+POST /auth/dev-token        {"user_id": "<tài khoản>"}
+→ 200 {"access_token": "...", "token_type": "Bearer", "expires_in": 3600}
+```
 
-## Phần chờ (phụ thuộc)
+Khi có Keycloak, frontend lấy token bằng OIDC Authorization Code + PKCE; các API bên dưới không đổi.
 
-1. **Phạm vi tự khai:** `X-Client-Ids` hiện do người gọi tự gửi. Test `test_self_declared_client_scope_is_not_trusted` đang `xfail` (strict) để ghi lại lỗ hổng này. Sửa khi phạm vi lấy từ bảng gán quyền (PR #27 của Đô, G4T-65); khi đó test tự chuyển sang đỏ và phải bỏ `xfail`.
-2. **Role và engagement:** quyết định PO (30/11): người dùng engagement này không được thấy hồ sơ của engagement khác, kể cả khi file trùng hash dùng chung bản lưu. Cần bảng gán quyền theo engagement + ma trận quyền 4 role (requester, reviewer, engagement_manager, administrator). Làm sau khi PR #27 merge và ma trận được chốt.
-3. **Audit và che dữ liệu nhạy cảm:** không thuộc task này (G4T-95 và task che dữ liệu sẽ tạo).
+**Thông tin người dùng** để chọn menu/giao diện (frontend chỉ ẩn/hiện, backend vẫn kiểm lại ở từng API):
+
+```
+GET /me
+→ {"user_id": "...", "system_roles": ["administrator"], "system_permissions": ["client.create", ...],
+   "engagements": [{"client_id": "...", "client_name": "...", "engagement_id": "E1",
+                    "roles": ["requester"], "permissions": ["batch.create", "document.read_own", "document.upload"]}]}
+```
+
+Gợi ý chọn giao diện: có `administrator` → giao diện Quản trị; có `engagement_manager` → Quản lý dịch vụ; có
+`reviewer` → Kiểm duyệt; chỉ `requester` → Gửi chứng từ. Một người có thể có nhiều role ở nhiều engagement.
+
+**Danh sách khách hàng** (thay dữ liệu mẫu trong `Clients.jsx`):
+
+```
+GET /clients
+→ [{"id": "...", "name": "...", "tax_id": "...", "engagements": [{"engagement_id": "E1", "my_roles": ["reviewer"]}]}]
+```
+
+**Quản trị** (màn hình Phân quyền của administrator):
+
+| API | Mô tả |
+|---|---|
+| `POST /clients` | Tạo khách hàng (đã có, giờ chỉ administrator) |
+| `POST /admin/engagements` `{"client_id","code"}` | Tạo engagement; 409 `engagement_exists` |
+| `GET /admin/engagement-roles?client_id=&include_revoked=` | Danh sách phân công |
+| `POST /admin/engagement-roles` `{"user_id","client_id","engagement_id","role"}` | Cấp role; 400 `invalid_role`, 409 `role_already_granted` |
+| `DELETE /admin/engagement-roles/{id}` | Thu hồi (giữ lịch sử, ghi `revoked_at`) |
+
+Role administrator không cấp qua API (tránh tự nâng quyền); người vận hành chạy trên server:
+
+```bash
+python -m scripts.grant_system_admin <user_id> --granted-by <người_thực_hiện>
+```
+
+## 4. Chạy thử với docker-compose
+
+```bash
+docker compose up --build
+docker compose exec api python -m scripts.grant_system_admin admin.dev --granted-by setup
+# Lấy token, tạo khách hàng, engagement, cấp role qua Swagger http://localhost:8000/docs (nút Authorize)
+```
+
+## 5. Test
+
+- `tests/test_tenant_isolation.py`: khác khách hàng ở mọi API có ID → 404 giống hệt ID không tồn tại; header cũ không
+  còn tác dụng; test phủ route (API mới chưa xếp nhóm thì CI đỏ).
+- `tests/test_role_permissions.py`: từng role trong cùng khách hàng (requester chỉ thấy hồ sơ mình gửi, reviewer không
+  retry, engagement khác cùng khách hàng không thấy, file trùng giữa engagement, administrator không xem nội dung,
+  cấp/thu hồi có hiệu lực ngay), token sai/hết hạn/không ký.
+- Các test viết trước G4T-94 vẫn gửi `X-User` / `X-Client-Ids`; `tests/conftest.py` (`LegacyHeaderClient`) đổi chúng
+  thành token thật + role engagement_manager. Lớp này chỉ có trong test.
+- Dữ liệu: dataset chính thức G4T-42 và XML trung tính `<kiem-tra/>`.
+
+## 6. Còn mở
+
+1. **Keycloak / MFA:** backend đã nhận token RS256 qua `AUTH_JWKS_URL`, nhưng chưa dựng Keycloak. Tới lúc đó
+   `AUTH_DEV_LOGIN` phải tắt.
+2. **Audit log** cho cấp/thu hồi quyền, tạo khách hàng, retry: thuộc G4T-95 (Đô). Các API quản trị ở đây là chỗ cần ghi.
+3. **Reviewer "yêu cầu retry"**, sửa field, approve/reject: chưa có API; sẽ thêm quyền tương ứng vào `ROLE_PERMISSIONS`.
+4. **Truy cập khẩn cấp của administrator** (có lý do, giới hạn thời gian, audit): chưa làm; hiện administrator muốn
+   xem hồ sơ phải tự cấp role engagement qua API quản trị (có lưu `granted_by`).
+5. **Thêm pháp nhân:** đang chỉ administrator; cần PO xác nhận engagement_manager có được làm không.
+6. `tests/test_e2e_frontend_playwright.py` điều khiển giao diện cũ (`LegacyApp`) đã thay ở PR #30 và gửi header cũ;
+   cần cập nhật khi frontend dùng `/auth` + `/me` (bị skip trên CI).

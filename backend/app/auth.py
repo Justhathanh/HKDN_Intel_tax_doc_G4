@@ -1,42 +1,132 @@
-"""Xác thực tạm cho môi trường phát triển.
+"""Xác thực người dùng bằng Bearer token theo chuẩn OIDC (G4T-94, RFP SEC 01).
 
-KHÔNG dùng với dữ liệu thật: Sprint 1 thay bằng Keycloak, MFA và phân quyền 4 vai trò (SEC 01).
+- Mọi API (trừ /health) đòi header `Authorization: Bearer <token>`. Backend kiểm chữ ký, `iss`, `aud`, `exp`;
+  danh tính là claim `sub`. Không còn tin header `X-User` / `X-Client-Ids` do người gọi tự gửi.
+- Quyền KHÔNG nằm trong token: mỗi request đọc lại bảng `user_system_roles` và `user_engagement_roles`, nên
+  thu hồi quyền có hiệu lực ngay, không phải chờ token hết hạn.
+- Khóa ký:
+  * `AUTH_JWKS_URL` (RS256, ví dụ JWKS của Keycloak) khi có máy chủ xác thực thật;
+  * không có thì dùng `AUTH_JWT_SECRET` (HS256), chỉ cho môi trường phát triển và test.
+  Không cấu hình gì thì mọi request bị từ chối 401 (không có chế độ "mở" mặc định).
+- `issue_dev_token` + API `POST /auth/dev-token` chỉ dùng khi `AUTH_DEV_LOGIN=1` (docker-compose dev).
 """
-from dataclasses import dataclass
+import os
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 
-from fastapi import Header
+import jwt
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .db import get_db
 from .errors import ApiError
-from .models import UserEngagementRole
+from .models import UserEngagementRole, UserSystemRole
+
+DEV_SECRET_MIN_LENGTH = 32
+
+
+def _issuer() -> str:
+    return os.getenv("AUTH_ISSUER", "thtax-dev")
+
+
+def _audience() -> str:
+    return os.getenv("AUTH_AUDIENCE", "thtax-api")
+
+
+def dev_login_enabled() -> bool:
+    return os.getenv("AUTH_DEV_LOGIN", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _dev_secret() -> str | None:
+    secret = os.getenv("AUTH_JWT_SECRET", "")
+    return secret if len(secret) >= DEV_SECRET_MIN_LENGTH else None
+
+
+_jwks_client: jwt.PyJWKClient | None = None
+
+
+def _signing_key(token: str):
+    global _jwks_client
+    jwks_url = os.getenv("AUTH_JWKS_URL")
+    if jwks_url:
+        if _jwks_client is None or _jwks_client.uri != jwks_url:
+            _jwks_client = jwt.PyJWKClient(jwks_url)
+        return _jwks_client.get_signing_key_from_jwt(token).key, ["RS256"]
+    secret = _dev_secret()
+    if secret is None:
+        raise ApiError("unauthenticated")
+    return secret, ["HS256"]
+
+
+def verify_token(token: str) -> str:
+    """Trả `sub` của token hợp lệ; mọi lỗi (chữ ký, hết hạn, sai iss/aud, thiếu sub) đều là 401."""
+    try:
+        key, algorithms = _signing_key(token)
+        claims = jwt.decode(token, key, algorithms=algorithms, audience=_audience(), issuer=_issuer(),
+                            options={"require": ["exp", "sub", "iss", "aud"]})
+    except ApiError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - không lộ lý do cụ thể cho người gọi
+        raise ApiError("unauthenticated") from exc
+    sub = claims.get("sub")
+    if not isinstance(sub, str) or not sub.strip() or len(sub) > 128:
+        raise ApiError("unauthenticated")
+    return sub
+
+
+def issue_dev_token(user_id: str, ttl_minutes: int = 60) -> str:
+    """Ký token HS256 cho môi trường phát triển/test. Không dùng khi đã cấu hình AUTH_JWKS_URL."""
+    secret = _dev_secret()
+    if secret is None or os.getenv("AUTH_JWKS_URL"):
+        raise RuntimeError("Chưa cấu hình AUTH_JWT_SECRET (>= 32 ký tự) cho môi trường phát triển")
+    now = datetime.now(timezone.utc)
+    return jwt.encode({"sub": user_id, "iss": _issuer(), "aud": _audience(), "iat": now,
+                       "exp": now + timedelta(minutes=ttl_minutes)}, secret, algorithm="HS256")
 
 
 @dataclass
 class User:
-    name: str
-    client_ids: set[str]
+    """Người dùng đã xác thực, kèm quyền đang hiệu lực đọc từ database ở request này."""
+
+    name: str  # user_id (claim `sub`); giữ tên `name` vì đã dùng làm `actor` trong lịch sử tài liệu
+    system_roles: set[str] = field(default_factory=set)
+    # (client_id, engagement_id) -> các role đang hiệu lực
+    engagement_roles: dict[tuple[str, str], set[str]] = field(default_factory=dict)
+
+    @property
+    def is_admin(self) -> bool:
+        return "administrator" in self.system_roles
 
 
-def current_user(x_user: str | None = Header(None), x_client_ids: str = Header("")) -> User:
-    if not x_user:
+def load_user(db: Session, user_id: str) -> User:
+    user = User(user_id)
+    user.system_roles = set(db.scalars(select(UserSystemRole.role).where(
+        UserSystemRole.user_id == user_id, UserSystemRole.revoked_at.is_(None))))
+    for client_id, engagement_id, role in db.execute(
+            select(UserEngagementRole.client_id, UserEngagementRole.engagement_id, UserEngagementRole.role)
+            .where(UserEngagementRole.user_id == user_id, UserEngagementRole.revoked_at.is_(None))):
+        user.engagement_roles.setdefault((client_id, engagement_id), set()).add(role)
+    return user
+
+
+_bearer = HTTPBearer(auto_error=False, description="Access token (JWT). Môi trường dev lấy ở POST /auth/dev-token.")
+
+
+def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+                 db: Session = Depends(get_db)) -> User:
+    if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials.strip():
         raise ApiError("unauthenticated")
-    return User(x_user, {c.strip() for c in x_client_ids.split(",") if c.strip()})
-
-
-def require_scope(user: User, client_id: str) -> None:
-    if client_id not in user.client_ids:
-        # 404 để không tiết lộ sự tồn tại của dữ liệu khách hàng khác
-        raise ApiError("not_found")
+    return load_user(db, verify_token(credentials.credentials.strip()))
 
 
 def require_engagement_assignment(
     db: Session, authenticated_user_id: str, client_id: str, engagement_id: str,
 ) -> None:
-    """Require an active database grant for an already authenticated principal.
+    """Có ít nhất một phân công còn hiệu lực đúng cặp client + engagement (G4T-65), không thì 404.
 
-    Draft: callers must supply a trusted identity from the authentication layer.
-    Header values must never establish grants.
+    Kiểm tra theo quyền cụ thể của từng thao tác nằm ở `authz.py`.
     """
     grant = db.scalar(
         select(UserEngagementRole.user_id).where(
