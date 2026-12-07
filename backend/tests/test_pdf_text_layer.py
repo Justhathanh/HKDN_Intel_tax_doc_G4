@@ -151,7 +151,8 @@ def test_worker_saves_digital_pdf_text_by_page(api):
     assert api.get(f"/jobs/{job_id}", headers=head).json()["display_status"] == "SUCCEEDED"
 
 
-def test_worker_marks_scanned_pdf_for_ocr(api):
+def test_worker_marks_scanned_pdf_for_ocr(api, monkeypatch):
+    monkeypatch.setenv("OCR_ENABLED", "0")
     doc_id, _ = _upload(api, "hoa_don_scan.pdf", _official(SCANNED))
     job_id = process_one(SessionLocal, main.store, worker_id="w-pdf")
     with SessionLocal() as db:
@@ -185,3 +186,4 @@ def test_unreadable_pdf_fails_with_traceable_run(api):
         assert err.value.code == "pdf_unreadable"
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id))
         assert (run.status, run.error_code, run.document_id) == ("failed", "pdf_unreadable", job.document_id)
+        

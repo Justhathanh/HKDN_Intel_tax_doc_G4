@@ -125,9 +125,10 @@ def test_worker_saves_field_and_document_results(api):
     assert api.get(f"/jobs/{job_id}", headers=head).json()["display_status"] == "SUCCEEDED"
 
 
-def test_worker_does_not_report_success_for_unsupported_image(api):
-    """Ảnh chưa có bộ xử lý (chờ OCR G4T-23): job lỗi unsupported_document thay vì SUCCEEDED giả.
+def test_worker_does_not_report_success_for_unsupported_image(api, monkeypatch):
+    """Ảnh chưa bật OCR (OCR_ENABLED=0): job lỗi unsupported_document thay vì SUCCEEDED giả.
     PDF nay đã có bộ đọc lớp chữ (G4T-62, tests/test_pdf_text_layer.py)."""
+    monkeypatch.setenv("OCR_ENABLED", "0")
     image = (FIXTURES / GROUND_TRUTH["invoice_vat10_retail.jpg"]["relative_path"]).read_bytes()
     _upload(api, "hoa_don.jpg", image, "KH-IMG")
     job_id = process_one(SessionLocal, main.store, worker_id="w-golden")
@@ -191,3 +192,4 @@ def test_replacement_invoice_date_rule():
     assert result.field("related_invoice_date").field_status == "present"           # lớp trường: hợp lệ
     bad = {f["rule_code"]: f["status"] for f in document_findings(result)}
     assert bad["related_invoice_date_not_after_issue"] == "failed"                  # lớp tài liệu: sai
+    

@@ -1,4 +1,4 @@
-"""Bộ xử lý thật cho job `extract` của worker (G4T-61, G4T-46).
+"""Bộ xử lý thật cho job `extract` của worker (G4T-61, G4T-46, G4T-90).
 
 Sửa nhận xét P0 của trưởng nhóm "worker báo thành công giả": trước đây bộ xử lý mặc định chỉ đọc bản gốc
 rồi báo SUCCEEDED mà không trích xuất gì. Nay:
@@ -8,10 +8,12 @@ rồi báo SUCCEEDED mà không trích xuất gì. Nay:
   tất cả gắn `document_id` + `job_id`. Chỉ khi đó job mới SUCCEEDED.
 - XML không parse được: job lỗi với mã cố định (xml_*), không thử lại, vào `dead_letter`; vẫn lưu một
   `extraction_runs` trạng thái failed để truy vết.
-- PDF (G4T-62): đọc lớp chữ theo từng trang, mỗi trang một `extracted_fields` (`page_text`,
-  `extraction_method='pdf_text'`, neo `page_number`). Trang không có chữ được đánh dấu cần OCR: run có
-  trạng thái `needs_ocr`, không lưu chuỗi rỗng như thể đã đọc được.
-- Loại chưa có bộ xử lý (ảnh: chờ OCR G4T-23): lỗi `unsupported_document`, KHÔNG báo thành công.
+- PDF (G4T-62 + G4T-90): đọc lớp chữ theo từng trang, mỗi trang một `extracted_fields` (`page_text`,
+  `extraction_method='pdf_text'`, neo `page_number`). Khi bật OCR (`OCR_ENABLED=1` hoặc truyền `ocr_backend`),
+  các trang không có chữ được render trong RAM và chạy OCR (`extraction_method='ocr'`); khi chưa bật OCR,
+  run giữ trạng thái `needs_ocr`, không lưu chuỗi rỗng như thể đã đọc được.
+- Ảnh JPG/PNG (G4T-90): khi bật OCR thì chạy qua `ocr_handler.run_ocr_on_image_bytes`; khi chưa bật OCR thì
+  báo lỗi `unsupported_document`, KHÔNG báo thành công giả.
 
 Hàm dùng chung session của worker (lấy qua `object_session(job)`), nên kết quả và trạng thái job được
 commit cùng một transaction: không có job SUCCEEDED mà thiếu kết quả, hoặc ngược lại.
@@ -24,12 +26,25 @@ from sqlalchemy.orm import Session, object_session
 from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, TaxEntity
 from .jobs import JobError
 from .models import Client, Document, ProcessingJob
+from .ocr_handler import (
+    OCR_ENGINE_NAME,
+    OCR_ENGINE_VERSION,
+    OcrBackendFn,
+    OcrError,
+    OcrPageResult,
+    default_ocr_backend,
+    is_ocr_enabled,
+    low_confidence_threshold,
+    ocr_pdf_pages,
+    run_ocr_on_image_bytes,
+)
 from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_VERSION
 from .pdf_text import PdfTextError, PdfTextResult, extract_pdf_text
 from .xml_parser import PARSER_NAME, PARSER_VERSION, XmlParseError, XmlParseResult, parse_invoice_xml
 
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
+IMAGE_MIMES = frozenset({"image/jpeg", "image/jpg", "image/png"})
 
 
 def _now() -> datetime:
@@ -133,36 +148,132 @@ def save_xml_result(db: Session, job: ProcessingJob, document: Document, result:
     return run
 
 
-def save_pdf_text_result(db: Session, job: ProcessingJob, document: Document, result: PdfTextResult) -> ExtractionRun:
+def save_pdf_text_result(
+    db: Session,
+    job: ProcessingJob,
+    document: Document,
+    result: PdfTextResult,
+    ocr_results: dict[int, OcrPageResult] | None = None,
+) -> ExtractionRun:
     """Lưu chữ từng trang. Gắn document_id + job_id qua extraction_run; page_number nằm trong source_anchor."""
-    run = ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                        extractor_name=PDF_EXTRACTOR, extractor_version=PDF_VERSION,
-                        status="succeeded" if result.outcome == "parsed" else "needs_ocr",
-                        finished_at=_now(),
-                        metadata_json={"outcome": result.outcome, "page_count": result.page_count,
-                                       "text_pages": result.text_pages, "ocr_pages": result.ocr_pages})
+    ocr_results = ocr_results or {}
+    threshold = low_confidence_threshold()
+    unreadable_pages: list[int] = []
+    low_conf_pages: list[int] = []
+
+    for page in result.pages:
+        if page.has_text_layer:
+            continue
+        ocr_page = ocr_results.get(page.page_number)
+        if ocr_page is None or not ocr_page.has_text:
+            unreadable_pages.append(page.page_number)
+        elif ocr_page.confidence is not None and ocr_page.confidence < threshold:
+            low_conf_pages.append(page.page_number)
+
+    if not ocr_results:
+        run_status = "succeeded" if result.outcome == "parsed" else "needs_ocr"
+        outcome = result.outcome
+    elif len(unreadable_pages) == result.page_count:
+        run_status = "failed"
+        outcome = "unreadable"
+    elif unreadable_pages or low_conf_pages:
+        run_status = "needs_review"
+        outcome = "partial_ocr"
+    else:
+        run_status = "succeeded"
+        outcome = "parsed"
+
+    extractor_name = f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}" if ocr_results else PDF_EXTRACTOR
+    run = ExtractionRun(
+        client_id=document.client_id, document_id=document.id, job_id=job.id,
+        extractor_name=extractor_name, extractor_version=PDF_VERSION,
+        status=run_status,
+        finished_at=_now(),
+        metadata_json={
+            "outcome": outcome,
+            "page_count": result.page_count,
+            "text_pages": result.text_pages,
+            "ocr_pages": result.ocr_pages,
+            "unreadable_pages": unreadable_pages,
+            "low_confidence_pages": low_conf_pages,
+        },
+    )
     db.add(run)
     db.flush()
+
     for page in result.pages:
-        db.add(ExtractedField(
-            extraction_run_id=run.id, field_name="page_text",
-            raw_value=page.raw_text if page.has_text_layer else None,
-            normalized_value=page.text if page.has_text_layer else None,
-            # Trang cần OCR: không có giá trị, KHÔNG phải chuỗi rỗng "đọc được".
-            field_status="present" if page.has_text_layer else "missing",
-            extraction_method="pdf_text", confidence=None,
-            source_anchor={"page_number": page.page_number, "char_count": page.char_count,
-                           "needs_ocr": not page.has_text_layer, "reason": page.reason}))
+        if page.has_text_layer:
+            db.add(ExtractedField(
+                extraction_run_id=run.id, field_name="page_text",
+                raw_value=page.raw_text, normalized_value=page.text,
+                field_status="present", extraction_method="pdf_text", confidence=None,
+                source_anchor={"page_number": page.page_number, "char_count": page.char_count, "needs_ocr": False},
+            ))
+        elif page.page_number in ocr_results:
+            ocr_page = ocr_results[page.page_number]
+            extracted_ok = ocr_page.has_text
+            db.add(ExtractedField(
+                extraction_run_id=run.id, field_name="page_text",
+                raw_value=ocr_page.raw_text if extracted_ok else None,
+                normalized_value=ocr_page.text if extracted_ok else None,
+                # Trang cần OCR: không có giá trị, KHÔNG phải chuỗi rỗng "đọc được".
+                field_status="present" if extracted_ok else "missing",
+                extraction_method="ocr", confidence=ocr_page.confidence,
+                source_anchor={
+                    "page_number": page.page_number,
+                    "char_count": ocr_page.char_count,
+                    "needs_ocr": True,
+                    "reason": ocr_page.reason,
+                },
+            ))
+        else:
+            db.add(ExtractedField(
+                extraction_run_id=run.id, field_name="page_text",
+                raw_value=None, normalized_value=None,
+                # Trang cần OCR: không có giá trị, KHÔNG phải chuỗi rỗng "đọc được".
+                field_status="missing", extraction_method="pdf_text", confidence=None,
+                source_anchor={
+                    "page_number": page.page_number,
+                    "char_count": page.char_count,
+                    "needs_ocr": True,
+                    "reason": page.reason,
+                },
+            ))
+
     db.add(DocumentValidation(
         document_id=document.id, validation_scope="whole_document", rule_code="pdf_text_layer_available",
-        status="passed" if result.outcome == "parsed" else "failed",
-        details={"page_count": result.page_count, "ocr_pages": result.ocr_pages,
-                 "extraction_run_id": run.id, "job_id": job.id}))
+        status="passed" if (not unreadable_pages and not low_conf_pages) else "failed",
+        details={
+            "page_count": result.page_count,
+            "ocr_pages": result.ocr_pages,
+            "unreadable_pages": unreadable_pages,
+            "low_confidence_pages": low_conf_pages,
+            "extraction_run_id": run.id,
+            "job_id": job.id,
+        },
+    ))
     db.flush()
+
+    if ocr_results and len(unreadable_pages) == result.page_count:
+        raise JobError("parser_error")
     return run
 
 
-def _process_pdf(db: Session, job: ProcessingJob, document: Document, data: bytes) -> str:
+def _resolve_ocr_backend(ocr_backend: OcrBackendFn | None) -> OcrBackendFn | None:
+    if ocr_backend is not None:
+        return ocr_backend
+    if is_ocr_enabled():
+        return default_ocr_backend
+    return None
+
+
+def _process_pdf(
+    db: Session,
+    job: ProcessingJob,
+    document: Document,
+    data: bytes,
+    ocr_backend: OcrBackendFn | None = None,
+) -> str:
     try:
         result = extract_pdf_text(data)
     except PdfTextError as err:
@@ -171,18 +282,92 @@ def _process_pdf(db: Session, job: ProcessingJob, document: Document, data: byte
                              finished_at=_now(), error_code=err.code))
         db.flush()
         raise JobError(err.code) from err
-    save_pdf_text_result(db, job, document, result)
+
+    active_backend = _resolve_ocr_backend(ocr_backend)
+    ocr_results: dict[int, OcrPageResult] = {}
+    if result.ocr_pages and active_backend is not None:
+        try:
+            ocr_results = ocr_pdf_pages(data, result.ocr_pages, backend=active_backend)
+        except OcrError as err:
+            db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
+                                 extractor_name=f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}", extractor_version=PDF_VERSION,
+                                 status="failed", finished_at=_now(), error_code=err.code))
+            db.flush()
+            raise JobError(err.code) from err
+
+    save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
+    if ocr_results:
+        return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}"
     return f"{PDF_EXTRACTOR} {PDF_VERSION}"
 
 
-def extract_processor(job: ProcessingJob, data: bytes) -> str:
+def _process_image(
+    db: Session,
+    job: ProcessingJob,
+    document: Document,
+    data: bytes,
+    ocr_backend: OcrBackendFn | None = None,
+) -> str:
+    active_backend = _resolve_ocr_backend(ocr_backend)
+    if active_backend is None:
+        raise JobError("unsupported_document")
+
+    try:
+        ocr_page = run_ocr_on_image_bytes(data, page_number=1, backend=active_backend)
+    except OcrError as err:
+        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
+                             extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION, status="failed",
+                             finished_at=_now(), error_code=err.code))
+        db.flush()
+        raise JobError(err.code) from err
+
+    if not ocr_page.has_text:
+        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
+                             extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION, status="failed",
+                             finished_at=_now(), error_code="parser_error"))
+        db.flush()
+        raise JobError("parser_error")
+
+    threshold = low_confidence_threshold()
+    needs_review = ocr_page.confidence is not None and ocr_page.confidence < threshold
+    run = ExtractionRun(
+        client_id=document.client_id, document_id=document.id, job_id=job.id,
+        extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION,
+        status="needs_review" if needs_review else "succeeded",
+        finished_at=_now(),
+        metadata_json={"page_count": 1, "ocr_pages": [1], "needs_review": needs_review},
+    )
+    db.add(run)
+    db.flush()
+    db.add(ExtractedField(
+        extraction_run_id=run.id, field_name="page_text",
+        raw_value=ocr_page.raw_text, normalized_value=ocr_page.text,
+        field_status="present", extraction_method="ocr", confidence=ocr_page.confidence,
+        source_anchor={"page_number": 1, "char_count": ocr_page.char_count, "reason": ocr_page.reason},
+    ))
+    db.add(DocumentValidation(
+        document_id=document.id, validation_scope="whole_document", rule_code="ocr_text_extracted",
+        status="failed" if needs_review else "passed",
+        details={"page_count": 1, "confidence": ocr_page.confidence, "extraction_run_id": run.id, "job_id": job.id},
+    ))
+    db.flush()
+    return f"{OCR_ENGINE_NAME} {OCR_ENGINE_VERSION}"
+
+
+def extract_processor(
+    job: ProcessingJob,
+    data: bytes,
+    ocr_backend: OcrBackendFn | None = None,
+) -> str:
     """Bộ xử lý mặc định của worker. Trả phiên bản bộ xử lý; lỗi thì ném JobError với mã an toàn."""
     db = object_session(job)
     document = db.get(Document, job.document_id)
     if document.mime_type == PDF_MIME:
-        return _process_pdf(db, job, document, data)
+        return _process_pdf(db, job, document, data, ocr_backend=ocr_backend)
+    if document.mime_type in IMAGE_MIMES:
+        return _process_image(db, job, document, data, ocr_backend=ocr_backend)
     if document.mime_type != XML_MIME:
-        raise JobError("unsupported_document")  # ảnh: chờ OCR (G4T-23), không báo thành công giả
+        raise JobError("unsupported_document")
     try:
         result = parse_invoice_xml(data, _client_tax_id(db, document), document_id=document.id, job_id=job.id)
     except XmlParseError as err:
@@ -193,3 +378,4 @@ def extract_processor(job: ProcessingJob, data: bytes) -> str:
         raise JobError(err.code) from err
     save_xml_result(db, job, document, result)
     return f"{PARSER_NAME} {PARSER_VERSION}"
+    
