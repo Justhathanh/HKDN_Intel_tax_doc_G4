@@ -42,6 +42,7 @@ NO_TENANT_ROUTES = {
     ("GET", "/health"): "không có dữ liệu",
     ("GET", "/retry-policy"): "cấu hình chung",
     ("POST", "/auth/dev-token"): "chỉ bật ở môi trường dev; test ở test_role_permissions.py",
+    ("GET", "/auth/config"): "thông tin đăng nhập công khai, không có dữ liệu",
     ("GET", "/me"): "chỉ trả quyền của chính người gọi",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",

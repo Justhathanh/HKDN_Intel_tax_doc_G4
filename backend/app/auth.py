@@ -1,14 +1,16 @@
 """Xác thực người dùng bằng Bearer token theo chuẩn OIDC (G4T-94, RFP SEC 01).
 
 - Mọi API (trừ /health) đòi header `Authorization: Bearer <token>`. Backend kiểm chữ ký, `iss`, `aud`, `exp`;
-  danh tính là claim `sub`. Không còn tin header `X-User` / `X-Client-Ids` do người gọi tự gửi.
+  danh tính là claim `AUTH_USER_CLAIM` (mặc định `sub`; với Keycloak dùng `preferred_username` để mã người dùng
+  trong bảng phân quyền là tên đăng nhập). Không còn tin header `X-User` / `X-Client-Ids` do người gọi tự gửi.
 - Quyền KHÔNG nằm trong token: mỗi request đọc lại bảng `user_system_roles` và `user_engagement_roles`, nên
   thu hồi quyền có hiệu lực ngay, không phải chờ token hết hạn.
 - Khóa ký:
   * `AUTH_JWKS_URL` (RS256, ví dụ JWKS của Keycloak) khi có máy chủ xác thực thật;
   * không có thì dùng `AUTH_JWT_SECRET` (HS256), chỉ cho môi trường phát triển và test.
   Không cấu hình gì thì mọi request bị từ chối 401 (không có chế độ "mở" mặc định).
-- `issue_dev_token` + API `POST /auth/dev-token` chỉ dùng khi `AUTH_DEV_LOGIN=1` (docker-compose dev).
+- `issue_dev_token` + API `POST /auth/dev-token` chỉ dùng khi `AUTH_DEV_LOGIN=1` VÀ chưa cấu hình `AUTH_JWKS_URL`.
+  Khi đã dùng Keycloak (đăng nhập bằng tên đăng nhập + mật khẩu + MFA), API dev tự tắt.
 """
 import os
 from dataclasses import dataclass, field
@@ -35,7 +37,13 @@ def _audience() -> str:
     return os.getenv("AUTH_AUDIENCE", "thtax-api")
 
 
+def _user_claim() -> str:
+    return os.getenv("AUTH_USER_CLAIM", "sub").strip() or "sub"
+
+
 def dev_login_enabled() -> bool:
+    if os.getenv("AUTH_JWKS_URL"):
+        return False
     return os.getenv("AUTH_DEV_LOGIN", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
@@ -61,7 +69,10 @@ def _signing_key(token: str):
 
 
 def verify_token(token: str) -> str:
-    """Trả `sub` của token hợp lệ; mọi lỗi (chữ ký, hết hạn, sai iss/aud, thiếu sub) đều là 401."""
+    """Trả mã người dùng (claim `AUTH_USER_CLAIM`) của token hợp lệ.
+
+    Mọi lỗi (chữ ký, hết hạn, sai iss/aud, thiếu claim) đều là 401.
+    """
     try:
         key, algorithms = _signing_key(token)
         claims = jwt.decode(token, key, algorithms=algorithms, audience=_audience(), issuer=_issuer(),
@@ -70,10 +81,10 @@ def verify_token(token: str) -> str:
         raise
     except Exception as exc:  # noqa: BLE001 - không lộ lý do cụ thể cho người gọi
         raise ApiError("unauthenticated") from exc
-    sub = claims.get("sub")
-    if not isinstance(sub, str) or not sub.strip() or len(sub) > 128:
+    user_id = claims.get(_user_claim())
+    if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 128:
         raise ApiError("unauthenticated")
-    return sub
+    return user_id.strip()
 
 
 def issue_dev_token(user_id: str, ttl_minutes: int = 60) -> str:

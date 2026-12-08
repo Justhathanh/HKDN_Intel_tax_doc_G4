@@ -17,8 +17,13 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://thtax:${POSTGRES_PASSWORD:-dev_only_change_me}@db/thtax
       ORIGINALS_DIR: /data/originals
-      # G4T-94: xác thực Bearer token. Môi trường dev ký HS256 bằng khóa dưới đây và bật API cấp token dev.
-      # Khi có Keycloak: đặt AUTH_JWKS_URL, AUTH_ISSUER, AUTH_AUDIENCE và tắt AUTH_DEV_LOGIN.
+      # G4T-94: đăng nhập bằng tên đăng nhập + mật khẩu + MFA qua Keycloak; backend kiểm token RS256 qua JWKS.
+      # Muốn quay về token dev (không mật khẩu) thì đặt AUTH_JWKS_URL= (rỗng) trong file .env ở thư mục gốc.
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL-http://keycloak:8080/realms/thtax/protocol/openid-connect/certs}
+      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8080/realms/thtax}
+      AUTH_AUDIENCE: thtax-api
+      AUTH_USER_CLAIM: preferred_username
+      AUTH_OIDC_CLIENT_ID: thtax-web
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-dev_only_change_me_signing_key_0001}
       AUTH_DEV_LOGIN: ${AUTH_DEV_LOGIN:-1}
     volumes: [originals:/data/originals]
@@ -26,6 +31,24 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      keycloak:
+        condition: service_started
+
+  keycloak:
+    # Máy chủ đăng nhập (G4T-94). Realm `thtax` nạp từ keycloak/realm-thtax.json ở lần chạy đầu:
+    # client thtax-web (Authorization Code + PKCE), MFA TOTP bắt buộc, khóa tài khoản khi đoán sai mật khẩu.
+    # Chế độ start-dev chỉ dùng cho dev/demo; production cần HTTPS, database riêng và `start`.
+    image: quay.io/keycloak/keycloak:26.0.7
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-dev_only_change_me_Admin1}
+      KC_HOSTNAME: http://localhost:8080
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+    volumes:
+      - ./keycloak/realm-thtax.json:/opt/keycloak/data/import/realm-thtax.json:ro
+      - kcdata:/opt/keycloak/data/h2
+    ports: ["127.0.0.1:8080:8080"]
 
   worker:
     build: ./backend
@@ -53,3 +76,4 @@ services:
 volumes:
   dbdata:
   originals:
+  kcdata:

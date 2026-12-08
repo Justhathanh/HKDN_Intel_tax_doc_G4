@@ -9,23 +9,47 @@ Schema phân quyền: G4T-65 (PR #27, Đô).
 
 ## 1. Xác thực
 
-Mọi API trừ `/health` cần header:
+Người dùng **đăng nhập bằng tên đăng nhập + mật khẩu + MFA (TOTP) trên Keycloak** (phân công của Thành và quyết định
+PO 07/12). Không còn ô chọn role: role và quyền lấy từ backend qua `GET /me`.
+
+Mọi API trừ `/health` và `/auth/config` cần header:
 
 ```
 Authorization: Bearer <access_token>
 ```
 
-Backend kiểm chữ ký, `iss`, `aud`, `exp`; danh tính là claim `sub`. Header `X-User` / `X-Client-Ids` **không còn tác
-dụng**. Quyền không nằm trong token: mỗi request đọc lại database, nên thu hồi quyền có hiệu lực ngay.
+Backend kiểm chữ ký, `iss`, `aud`, `exp`; danh tính là tên đăng nhập (claim `preferred_username`, cấu hình bằng
+`AUTH_USER_CLAIM`). Header `X-User` / `X-Client-Ids` **không còn tác dụng**. Quyền không nằm trong token: mỗi request
+đọc lại database, nên thu hồi quyền có hiệu lực ngay.
 
-| Biến môi trường | Ý nghĩa |
+**Keycloak** (`keycloak/realm-thtax.json`, service `keycloak` trong docker-compose, http://localhost:8080):
+
+| Cấu hình | Giá trị |
 |---|---|
-| `AUTH_JWKS_URL` | Khi có Keycloak: URL JWKS, token ký RS256. Có biến này thì không dùng khóa HS256. |
-| `AUTH_JWT_SECRET` | Môi trường dev/test: khóa HS256, tối thiểu 32 ký tự. |
-| `AUTH_ISSUER` / `AUTH_AUDIENCE` | Mặc định `thtax-dev` / `thtax-api`; đặt theo realm/client của Keycloak. |
-| `AUTH_DEV_LOGIN` | `1` thì bật `POST /auth/dev-token`. Chỉ bật ở dev (docker-compose đang bật). |
+| Realm / client | `thtax` / `thtax-web` (client công khai, Authorization Code + PKCE S256, không cho grant mật khẩu trực tiếp) |
+| Audience | access token có `aud` chứa `thtax-api` |
+| MFA | mọi tài khoản mới **bắt buộc cài TOTP** ở lần đăng nhập đầu (Google Authenticator, Microsoft Authenticator...) |
+| Mật khẩu | tối thiểu 12 ký tự, có chữ hoa, chữ thường, chữ số, khác tên đăng nhập, không dùng lại 3 mật khẩu gần nhất |
+| Chống dò mật khẩu | sai 5 lần thì khóa tạm, tăng dần tới 15 phút |
+| Token | access token sống 15 phút; phiên đăng nhập hết sau 30 phút không hoạt động |
+| Tự đăng ký | tắt; tài khoản do người quản trị tạo |
+
+| Biến môi trường (backend) | Ý nghĩa |
+|---|---|
+| `AUTH_JWKS_URL` | URL JWKS của Keycloak (RS256). Có biến này thì API token dev tự tắt. |
+| `AUTH_ISSUER` / `AUTH_AUDIENCE` | `http://localhost:8080/realms/thtax` / `thtax-api` |
+| `AUTH_USER_CLAIM` | claim làm mã người dùng; với Keycloak là `preferred_username` |
+| `AUTH_OIDC_CLIENT_ID` | client id trả cho frontend qua `/auth/config` (`thtax-web`) |
+| `AUTH_JWT_SECRET`, `AUTH_DEV_LOGIN` | chỉ cho test tự động hoặc khi cố ý tắt Keycloak (`AUTH_JWKS_URL=` rỗng) |
 
 Không cấu hình khóa nào thì mọi request bị 401 (không có chế độ mở mặc định).
+
+**Đã chạy thử với Keycloak 26.0.7 thật** (realm nạp từ file trên):
+- Đăng nhập Authorization Code + PKCE bằng tên đăng nhập + mật khẩu, nhận token có `aud = thtax-api` và
+  `preferred_username`; gọi `/me`, `/clients`, API quản trị của backend đúng quyền.
+- Tài khoản mới bị bắt cài TOTP. Lần đăng nhập sau phải nhập mã OTP; mã sai bị từ chối, mã đúng mới nhận token.
+- Grant mật khẩu trực tiếp bị Keycloak từ chối (`unauthorized_client`). Token bị sửa → 401. `/auth/dev-token` → 404.
+- Mật khẩu yếu bị từ chối khi tạo tài khoản.
 
 ## 2. Ma trận quyền
 
@@ -52,14 +76,36 @@ Quy tắc kiểm tra (`backend/app/authz.py`):
 
 ## 3. Hợp đồng cho frontend (Tâm, G4T-64)
 
-**Đăng nhập (dev).** Thay ô chọn role bằng ô nhập tài khoản:
+**Đăng nhập.** Bỏ ô chọn role. Frontend hỏi backend cách đăng nhập:
 
 ```
-POST /auth/dev-token        {"user_id": "<tài khoản>"}
-→ 200 {"access_token": "...", "token_type": "Bearer", "expires_in": 3600}
+GET /auth/config   (không cần token)
+→ {"mode": "oidc", "issuer": "http://localhost:8080/realms/thtax", "client_id": "thtax-web", "audience": "thtax-api"}
 ```
 
-Khi có Keycloak, frontend lấy token bằng OIDC Authorization Code + PKCE; các API bên dưới không đổi.
+Với `mode = "oidc"`: dùng thư viện OIDC chuẩn (khuyên dùng `oidc-client-ts`, hoặc `keycloak-js` 26) theo luồng
+Authorization Code + PKCE. Người dùng được chuyển sang trang đăng nhập của Keycloak (tên đăng nhập, mật khẩu, mã OTP),
+xong quay về `http://localhost:5173/...` kèm `code`; thư viện đổi `code` lấy token. Frontend **không** tự làm form
+nhập mật khẩu và **không** gửi mật khẩu cho backend.
+
+```js
+import { UserManager } from "oidc-client-ts";
+const cfg = await (await fetch(`${API}/auth/config`)).json();
+const oidc = new UserManager({
+  authority: cfg.issuer, client_id: cfg.client_id,
+  redirect_uri: `${location.origin}/auth/callback`, post_logout_redirect_uri: location.origin,
+  response_type: "code", scope: "openid profile",
+});
+// Nút "Đăng nhập": await oidc.signinRedirect();
+// Trang /auth/callback: const user = await oidc.signinRedirectCallback();
+// Gọi API: headers: { Authorization: `Bearer ${user.access_token}` }
+// Đăng xuất: await oidc.signoutRedirect();
+```
+
+Xử lý lỗi: `401 unauthenticated` (token hết hạn/không hợp lệ) → đăng nhập lại (hoặc `signinSilent`); `403 forbidden`
+→ báo "không có quyền"; `404 not_found` → "không tìm thấy hoặc không có quyền".
+
+Với `mode = "dev"` (chỉ khi cố ý tắt Keycloak): `POST /auth/dev-token {"user_id": "..."}` → `{"access_token", ...}`.
 
 **Thông tin người dùng** để chọn menu/giao diện (frontend chỉ ẩn/hiện, backend vẫn kiểm lại ở từng API):
 
@@ -99,10 +145,19 @@ python -m scripts.grant_system_admin <user_id> --granted-by <người_thực_hi�
 ## 4. Chạy thử với docker-compose
 
 ```bash
-docker compose up --build
-docker compose exec api python -m scripts.grant_system_admin admin.dev --granted-by setup
-# Lấy token, tạo khách hàng, engagement, cấp role qua Swagger http://localhost:8000/docs (nút Authorize)
+docker compose up --build              # thêm service keycloak (http://localhost:8080)
+
+# Tạo tài khoản đăng nhập (script hỏi mật khẩu quản trị Keycloak và mật khẩu tài khoản mới; không lưu vào repo)
+python backend/scripts/keycloak_create_user.py an.admin --first-name An
+python backend/scripts/keycloak_create_user.py tam.requester --first-name Tam
+
+# Cấp role trong backend bằng đúng tên đăng nhập
+docker compose exec api python -m scripts.grant_system_admin an.admin --granted-by setup
+# an.admin đăng nhập trên frontend rồi tạo khách hàng, engagement, cấp role (POST /admin/engagement-roles)
 ```
+
+Mật khẩu quản trị Keycloak mặc định trong compose chỉ dùng cho dev; đổi bằng biến `KEYCLOAK_ADMIN_PASSWORD` trong file
+`.env` ở thư mục gốc. `--skip-mfa` chỉ dùng để test cục bộ, không dùng cho tài khoản demo.
 
 ## 5. Test
 
@@ -117,9 +172,9 @@ docker compose exec api python -m scripts.grant_system_admin admin.dev --granted
 
 ## 6. Quyết định PO (Mạnh Hùng, 07/12) và việc còn lại
 
-1. **Keycloak / MFA:** môi trường dev dùng `POST /auth/dev-token`. **Production bắt buộc tích hợp Keycloak và bật MFA
-   trước khi dùng dữ liệu khách hàng thật.** Backend đã nhận token RS256 qua `AUTH_JWKS_URL`; khi lên production phải
-   tắt `AUTH_DEV_LOGIN` và bỏ `AUTH_JWT_SECRET`. Cần task riêng để dựng Keycloak + MFA.
+1. **Keycloak / MFA:** **đã dựng** Keycloak + MFA bắt buộc cho dev/demo (mục 1). Trước khi dùng dữ liệu khách hàng
+   thật còn phải: chạy Keycloak chế độ `start` với HTTPS và database riêng, đổi mật khẩu quản trị, bỏ
+   `AUTH_JWT_SECRET` / `AUTH_DEV_LOGIN`, đặt `redirectUris` theo tên miền thật.
 2. **Reviewer yêu cầu retry:** reviewer gửi yêu cầu retry kèm lý do, **không tự retry**; engagement_manager quyết định và
    retry trong engagement được giao. Hiện reviewer gọi retry nhận 403 (đúng). Cần thêm API yêu cầu retry (lưu lý do,
    người yêu cầu, trạng thái chờ duyệt) ở task sau.
