@@ -17,6 +17,10 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://thtax:${POSTGRES_PASSWORD:-dev_only_change_me}@db/thtax
       ORIGINALS_DIR: /data/originals
+      # G4T-94: xác thực Bearer token. Môi trường dev ký HS256 bằng khóa dưới đây và bật API cấp token dev.
+      # Khi có Keycloak: đặt AUTH_JWKS_URL, AUTH_ISSUER, AUTH_AUDIENCE và tắt AUTH_DEV_LOGIN.
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-dev_only_change_me_signing_key_0001}
+      AUTH_DEV_LOGIN: ${AUTH_DEV_LOGIN:-1}
     volumes: [originals:/data/originals]
     ports: ["8000:8000"]
     depends_on:

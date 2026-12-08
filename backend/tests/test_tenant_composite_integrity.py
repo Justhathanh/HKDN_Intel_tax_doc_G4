@@ -3,7 +3,7 @@ import pytest
 from sqlalchemy.exc import IntegrityError
 
 from app.db import SessionLocal, engine
-from app.models import Batch, Client, Document
+from app.models import Batch, Client, Document, Engagement
 from app.domain_models import (
     ApprovalRecord,
     DocumentFile,
@@ -44,6 +44,8 @@ def tenant_data(api):
             legal_name="Entity B",
         )
         db.add_all([entity_a, entity_b])
+        # G4T-94: lô phải thuộc engagement đã đăng ký
+        db.add_all([Engagement(client_id=client_a.id, code="ENG-A"), Engagement(client_id=client_b.id, code="ENG-B")])
         db.flush()
 
         batch_a = Batch(

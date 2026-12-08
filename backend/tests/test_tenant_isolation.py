@@ -1,83 +1,61 @@
-"""Cách ly dữ liệu giữa khách hàng ở mọi API (G4T-94, RFP SEC 01): chống đổi ID (IDOR).
+"""Cách ly dữ liệu giữa khách hàng ở mọi API, dùng token thật và quyền trong database (G4T-94, RFP SEC 01).
 
-Mỗi khách hàng có một lô, một hóa đơn XML chính thức (dataset G4T-42) và một job. Khách hàng A còn có một job
-nằm trong dead letter, tạo từ file XML trống `<kiem-tra/>` (không phải dữ liệu hóa đơn).
-
-- Âm: người dùng của B dùng ID của A ở mọi API có ID → 404 `not_found`, nội dung trả về giống hệt khi ID không
-  tồn tại (không lộ dữ liệu có tồn tại hay không), và không chứa ID nào của A.
-- Dương: người dùng của A dùng ID của chính mình → không bị chặn.
-- Phủ route: mọi API có tham số ID trong URL, hoặc nhận `client_id` trong body, phải có trong bảng bên dưới.
-  API mới mà chưa thêm vào bảng thì test này đỏ.
+- Âm: engagement_manager của khách hàng B dùng ID của khách hàng A ở mọi API có ID → 404 `not_found`, nội dung
+  giống hệt ID không tồn tại, không chứa ID nào của A.
+- Dương: engagement_manager của A dùng ID của A → không bị chặn.
+- Phủ route: mọi API phải được xếp vào một nhóm bên dưới; API mới chưa xếp thì test này đỏ.
+Phân quyền theo role trong cùng khách hàng nằm ở tests/test_role_permissions.py.
 """
-import json
 import uuid
-from pathlib import Path
 
 import pytest
 from fastapi.routing import APIRoute
+from fastapi.testclient import TestClient
 
 from app import main
-from app.db import SessionLocal
-from app.worker import process_one
+from tests.authz_world import NEUTRAL_XML, bearer, build_world
 
-FIXTURES = Path(__file__).parent / "fixtures"
-GROUND_TRUTH = json.loads((FIXTURES / "ground_truth.json").read_text(encoding="utf-8"))["files"]
-INVOICE_A = "tct_hdon_01_vat10_standard.xml"
-INVOICE_B = "tct_hdon_02_vat8_multi_rate.xml"
-
-
-def _tenant(api, user: str, invoice: str) -> dict:
-    meta = GROUND_TRUTH[invoice]
-    head = {"X-User": user}
-    cid = api.post("/clients", json={"name": f"KH {user}", "tax_id": meta["client_tax_id"]}, headers=head).json()["id"]
-    head["X-Client-Ids"] = cid
-    bid = api.post("/batches", json={"client_id": cid, "engagement_id": "E1"}, headers=head).json()["id"]
-    r = api.post(f"/batches/{bid}/documents", files={"file": (invoice, (FIXTURES / meta["relative_path"]).read_bytes())},
-                 headers={**head, "Idempotency-Key": str(uuid.uuid4())})
-    assert r.status_code == 201, r.json()
-    doc = r.json()["document_id"]
-    job = api.get(f"/documents/{doc}/jobs", headers=head).json()["latest"]["job_id"]
-    return {"head": head, "client": cid, "batch": bid, "document": doc, "job": job}
-
-
-@pytest.fixture()
-def tenants(api):
-    a = _tenant(api, "user-a", INVOICE_A)
-    b = _tenant(api, "user-b", INVOICE_B)
-    # Job dead letter của A: XML không thuộc chuẩn hóa đơn nào → xml_unsupported_variant, không thử lại.
-    r = api.post(f"/batches/{a['batch']}/documents", files={"file": ("kiem_tra.xml", b"<kiem-tra/>")},
-                 headers={**a["head"], "Idempotency-Key": str(uuid.uuid4())})
-    a["dlq_document"] = r.json()["document_id"]
-    while process_one(SessionLocal, main.store, worker_id="w-tenant"):
-        pass
-    a["dlq_job"] = api.get(f"/documents/{a['dlq_document']}/jobs", headers=a["head"]).json()["latest"]["job_id"]
-    return a, b
-
-
-# Mọi API có ID trong URL: cách gọi, và ID nào trong dữ liệu của khách hàng được dùng.
+# Mọi API có ID trong URL: cách gọi, theo ID của dữ liệu khách hàng `t`.
 ID_ROUTES = {
     ("POST", "/clients/{client_id}/entities"): lambda t: ("post", f"/clients/{t['client']}/entities",
-                                                       {"json": {"tax_id": "0100000001-001", "legal_name": "Chi nhánh"}}),
+                                                       {"json": {"tax_id": "0108877665-001", "legal_name": "Chi nhanh"}}),
     ("POST", "/batches/{batch_id}/documents"): lambda t: ("post", f"/batches/{t['batch']}/documents",
-                                                       {"files": {"file": ("kiem_tra.xml", b"<kiem-tra/>")},
+                                                       {"files": {"file": ("kiem_tra.xml", NEUTRAL_XML)},
                                                         "headers": {"Idempotency-Key": str(uuid.uuid4())}}),
     ("GET", "/batches/{batch_id}/manifest"): lambda t: ("get", f"/batches/{t['batch']}/manifest", {}),
     ("GET", "/documents/{document_id}"): lambda t: ("get", f"/documents/{t['document']}", {}),
     ("GET", "/documents/{document_id}/jobs"): lambda t: ("get", f"/documents/{t['document']}/jobs", {}),
     ("GET", "/jobs/{job_id}"): lambda t: ("get", f"/jobs/{t['job']}", {}),
-    ("POST", "/jobs/{job_id}/retry"): lambda t: ("post", f"/jobs/{t.get('dlq_job', t['job'])}/retry", {}),
+    ("POST", "/jobs/{job_id}/retry"): lambda t: ("post", f"/jobs/{t['retry_job']}/retry", {}),
 }
-# API nhận client_id trong body.
+# API nhận client_id + engagement_id trong body.
 BODY_CLIENT_ROUTES = {
-    ("POST", "/batches"): lambda t: ("post", "/batches", {"json": {"client_id": t["client"], "engagement_id": "E2"}}),
+    ("POST", "/batches"): lambda t: ("post", "/batches", {"json": {"client_id": t["client"], "engagement_id": "E1"}}),
 }
-# API không gắn với dữ liệu của một khách hàng nào. Lý do ghi bên cạnh.
+# API quản trị hệ thống: chỉ administrator, người khác 403 (test ở test_role_permissions.py).
+ADMIN_ROUTES = {
+    ("POST", "/clients"), ("POST", "/admin/engagements"), ("GET", "/admin/engagement-roles"),
+    ("POST", "/admin/engagement-roles"), ("DELETE", "/admin/engagement-roles/{grant_id}"),
+}
+# API không trả dữ liệu của một khách hàng cụ thể, hoặc tự lọc theo quyền. Lý do ghi bên cạnh.
 NO_TENANT_ROUTES = {
     ("GET", "/health"): "không có dữ liệu",
     ("GET", "/retry-policy"): "cấu hình chung",
-    ("POST", "/clients"): "tạo khách hàng mới; giới hạn role chờ bảng phân quyền (G4T-65)",
-    ("GET", "/jobs/dead-letter"): "danh sách tự lọc theo phạm vi; test riêng bên dưới",
+    ("POST", "/auth/dev-token"): "chỉ bật ở môi trường dev; test ở test_role_permissions.py",
+    ("GET", "/me"): "chỉ trả quyền của chính người gọi",
+    ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
+    ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
 }
+NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
+                  "submission_id": None, "document_id": None}
+
+
+@pytest.fixture()
+def world(api):
+    w = build_world(api)
+    a = {"client": w["client"]["A"], "batch": w["batch_a1"], "document": w["doc_req_a"], "job": w["job_req_a"],
+         "retry_job": w["job_dlq"]}
+    return w, a
 
 
 def _call(api, head: dict, spec):
@@ -92,78 +70,80 @@ def _app_routes() -> set[tuple[str, str]]:
 
 
 def test_every_route_is_classified():
-    """API mới phải được xếp vào một nhóm ở trên (và có test cách ly) trước khi merge."""
-    classified = set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | set(NO_TENANT_ROUTES)
+    """API mới phải được xếp vào một nhóm ở trên (và có test phân quyền) trước khi merge."""
+    classified = set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES | set(NO_TENANT_ROUTES)
     missing = _app_routes() - classified
-    assert not missing, f"API chưa có kiểm tra cách ly khách hàng: {sorted(missing)}"
+    assert not missing, f"API chưa có kiểm tra phân quyền: {sorted(missing)}"
     assert not (classified - _app_routes()), "Bảng có API không còn tồn tại"
     assert all("{" not in path for _, path in NO_TENANT_ROUTES), "API có ID không được để ở nhóm không gắn khách hàng"
 
 
 @pytest.mark.parametrize("route", sorted(ID_ROUTES) + sorted(BODY_CLIENT_ROUTES))
-def test_other_tenant_ids_are_hidden(api, tenants, route):
-    a, b = tenants
-    spec = {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a)
-    r = _call(api, b["head"], spec)
-    assert r.status_code == 404, (route, r.status_code, r.text)
-    assert r.json() == {"error_code": "not_found",
-                        "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
-                        "submission_id": None, "document_id": None}
-    for value in (a["client"], a["batch"], a["document"], a["job"]):
+def test_other_tenant_ids_are_hidden(api, world, route):
+    w, a = world
+    r = _call(api, bearer("mgr-b"), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
+    assert (r.status_code, r.json()) == (404, NOT_FOUND_BODY), (route, r.text)
+    for value in a.values():
         assert value not in r.text
 
 
 @pytest.mark.parametrize("route", sorted(ID_ROUTES))
-def test_other_tenant_looks_like_missing(api, tenants, route):
+def test_other_tenant_looks_like_missing(api, world, route):
     """Không phân biệt được 'của khách hàng khác' với 'không tồn tại'."""
-    a, b = tenants
-    fake = {k: str(uuid.uuid4()) for k in ("client", "batch", "document", "job", "dlq_job")}
-    cross = _call(api, b["head"], ID_ROUTES[route](a))
-    missing = _call(api, b["head"], ID_ROUTES[route](fake))
+    _, a = world
+    fake = {k: str(uuid.uuid4()) for k in a}
+    cross = _call(api, bearer("mgr-b"), ID_ROUTES[route](a))
+    missing = _call(api, bearer("mgr-b"), ID_ROUTES[route](fake))
     assert (cross.status_code, cross.json()) == (missing.status_code, missing.json())
 
 
-@pytest.mark.parametrize("route", sorted(ID_ROUTES) + sorted(BODY_CLIENT_ROUTES))
-def test_own_ids_are_allowed(api, tenants, route):
-    a, _ = tenants
-    r = _call(api, a["head"], {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
+@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - {("POST", "/clients/{client_id}/entities")})
+                         + sorted(BODY_CLIENT_ROUTES))
+def test_own_ids_are_allowed(api, world, route):
+    _, a = world
+    r = _call(api, bearer("mgr-a"), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
     assert r.status_code in (200, 201), (route, r.status_code, r.text)
 
 
 @pytest.mark.parametrize("route", sorted(ID_ROUTES) + sorted(BODY_CLIENT_ROUTES))
-def test_no_client_scope_sees_nothing(api, tenants, route):
-    """Đăng nhập nhưng không được cấp khách hàng nào: không thấy gì."""
-    a, _ = tenants
-    r = _call(api, {"X-User": "user-no-scope"}, {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
-    assert r.status_code == 404
+def test_user_without_any_role_sees_nothing(api, world, route):
+    _, a = world
+    r = _call(api, bearer("user-no-role"), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
+    assert (r.status_code, r.json()) == (404, NOT_FOUND_BODY)
 
 
-@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | {("GET", "/jobs/dead-letter")}))
-def test_requires_login(api, tenants, route):
-    a, _ = tenants
-    spec = {**ID_ROUTES, **BODY_CLIENT_ROUTES}.get(route, lambda t: ("get", "/jobs/dead-letter", {}))(a)
-    r = _call(api, {}, spec)
+@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES
+                                         | {("GET", "/jobs/dead-letter"), ("GET", "/me"), ("GET", "/clients")}))
+def test_requires_login(api, world, route):
+    _, a = world
+    method, path = route
+    url = path.replace("{grant_id}", "1")
+    for key, value in (("{client_id}", a["client"]), ("{batch_id}", a["batch"]),
+                       ("{document_id}", a["document"]), ("{job_id}", a["job"])):
+        url = url.replace(key, value)
+    r = api.request(method, url)
     assert (r.status_code, r.json()["error_code"]) == (401, "unauthenticated")
 
 
-def test_dead_letter_list_is_scoped(api, tenants):
-    a, b = tenants
-    own = api.get("/jobs/dead-letter", headers=a["head"]).json()
-    assert a["dlq_job"] in {i["job_id"] for i in own["items"]}
-    other = api.get("/jobs/dead-letter", headers=b["head"]).json()
-    assert other == {"total": 0, "items": []}
-    assert api.get("/jobs/dead-letter", headers={"X-User": "user-no-scope"}).json() == {"total": 0, "items": []}
+def test_legacy_headers_no_longer_authenticate(api, world):
+    """Header tự khai X-User / X-Client-Ids không còn có tác dụng (lỗ hổng đã ghi ở PR #28)."""
+    _, a = world
+    raw = TestClient(main.app)  # gửi header nguyên văn, không qua lớp chuyển đổi của test cũ
+    head = {"X-User": "mgr-a", "X-Client-Ids": a["client"]}
+    assert raw.get(f"/documents/{a['document']}", headers=head).status_code == 401
+    forged = {**bearer("mgr-b"), "X-User": "mgr-a", "X-Client-Ids": a["client"]}
+    assert raw.get(f"/documents/{a['document']}", headers=forged).status_code == 404
 
 
-def test_manifest_only_lists_own_batch(api, tenants):
-    a, b = tenants
-    items = api.get(f"/batches/{b['batch']}/manifest", headers=b["head"]).json()["items"]
-    assert {i["document_id"] for i in items} == {b["document"]}
+def test_dead_letter_list_is_scoped(api, world):
+    w, _ = world
+    own = api.get("/jobs/dead-letter", headers=bearer("mgr-a")).json()
+    assert w["job_dlq"] in {i["job_id"] for i in own["items"]}
+    for user in ("mgr-b", "user-no-role", "admin-1"):
+        assert api.get("/jobs/dead-letter", headers=bearer(user)).json() == {"total": 0, "items": []}
 
 
-@pytest.mark.xfail(strict=True, reason="Lỗ hổng đã biết: X-Client-Ids do người gọi tự khai. "
-                                       "Sửa khi phạm vi lấy từ bảng gán quyền (PR #27, G4T-65).")
-def test_self_declared_client_scope_is_not_trusted(api, tenants):
-    a, b = tenants
-    forged = {**b["head"], "X-Client-Ids": f"{b['client']},{a['client']}"}
-    assert api.get(f"/documents/{a['document']}", headers=forged).status_code == 404
+def test_manifest_only_lists_own_batch(api, world):
+    w, _ = world
+    items = api.get(f"/batches/{w['batch_b1']}/manifest", headers=bearer("mgr-b")).json()["items"]
+    assert {i["document_id"] for i in items} == {w["doc_b"]}

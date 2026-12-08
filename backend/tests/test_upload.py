@@ -6,7 +6,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from fastapi.testclient import TestClient
+
 from PIL import Image
 from pypdf import PdfWriter
 from sqlalchemy import func, select
@@ -16,6 +16,7 @@ from app.db import SessionLocal
 from app.models import Document, StateEvent
 from app.states import IllegalTransition, State, check_transition
 from app.storage import LocalWriteOnceStore, OriginalExists
+from tests.conftest import LegacyHeaderClient
 
 XML = b'<?xml version="1.0" encoding="UTF-8"?><kiem-tra/>'  # XML an toàn trung tính, không phải hóa đơn
 
@@ -214,7 +215,7 @@ def test_retry_after_crash_before_commit(api):
 
 
 def test_corrupted_store_is_not_silently_accepted(api):
-    api_client = TestClient(main.app, raise_server_exceptions=False)
+    api_client = LegacyHeaderClient(main.app, raise_server_exceptions=False)
     bid, head = setup(api_client)
     with SessionLocal() as db:
         cid = db.scalar(select(main.Batch.client_id).where(main.Batch.id == bid))

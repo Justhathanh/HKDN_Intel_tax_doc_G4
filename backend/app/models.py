@@ -129,6 +129,11 @@ class Batch(Base):
             ["tax_entities.id", "tax_entities.client_id"],
             name="fk_batches_entity_client",
         ),
+        ForeignKeyConstraint(  # G4T-94: lô phải thuộc engagement đã đăng ký
+            ["client_id", "engagement_id"],
+            ["engagements.client_id", "engagements.code"],
+            name="fk_batches_engagement",
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)

@@ -1,0 +1,209 @@
+"""API xác thực, thông tin người dùng và quản trị phân quyền (G4T-94).
+
+- `POST /auth/dev-token`: chỉ bật khi `AUTH_DEV_LOGIN=1` (môi trường phát triển); tắt thì trả 404.
+- `GET /me`: danh tính, role và quyền theo từng engagement để frontend ẩn/hiện menu. Frontend KHÔNG tự quyết
+  quyền: backend vẫn kiểm lại ở từng API.
+- `GET /clients`: administrator thấy mọi khách hàng; người khác chỉ thấy khách hàng/engagement được giao.
+- `/admin/...`: administrator tạo engagement, cấp và thu hồi role trong engagement. Role administrator chỉ cấp
+  bằng script `python -m scripts.grant_system_admin` (không có API tự nâng quyền).
+"""
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from .auth import User, current_user, dev_login_enabled, issue_dev_token
+from .authz import (
+    CLIENT_LIST_ALL,
+    ENGAGEMENT_MANAGE,
+    ENGAGEMENT_ROLES,
+    ROLE_GRANT,
+    client_ids_with_access,
+    engagement_permissions,
+    require_system,
+    system_permissions,
+)
+from .db import get_db
+from .errors import ApiError
+from .models import Client, Engagement, UserEngagementRole
+
+router = APIRouter()
+DEV_TOKEN_TTL_MINUTES = 60
+
+
+class DevTokenIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "Bearer"
+    expires_in: int
+
+
+class EngagementAccessOut(BaseModel):
+    client_id: str
+    client_name: str
+    engagement_id: str
+    roles: list[str]
+    permissions: list[str]
+
+
+class MeOut(BaseModel):
+    user_id: str
+    system_roles: list[str]
+    system_permissions: list[str]
+    engagements: list[EngagementAccessOut]
+
+
+class EngagementOut(BaseModel):
+    engagement_id: str
+    my_roles: list[str]
+
+
+class ClientWithEngagementsOut(BaseModel):
+    id: str
+    name: str
+    tax_id: str
+    engagements: list[EngagementOut]
+
+
+class EngagementIn(BaseModel):
+    client_id: str
+    code: str = Field(min_length=1, max_length=64)
+
+
+class EngagementCreatedOut(BaseModel):
+    client_id: str
+    engagement_id: str
+
+
+class GrantIn(BaseModel):
+    user_id: str = Field(min_length=1, max_length=128)
+    client_id: str
+    engagement_id: str
+    role: str
+
+
+class GrantOut(BaseModel):
+    id: int
+    user_id: str
+    client_id: str
+    engagement_id: str
+    role: str
+    granted_by: str
+    granted_at: str
+    revoked_at: str | None
+
+
+def _iso(value: datetime | None) -> str | None:
+    if value is None:
+        return None
+    return (value if value.tzinfo else value.replace(tzinfo=timezone.utc)).isoformat()
+
+
+def _grant_out(g: UserEngagementRole) -> GrantOut:
+    return GrantOut(id=g.id, user_id=g.user_id, client_id=g.client_id, engagement_id=g.engagement_id, role=g.role,
+                    granted_by=g.granted_by, granted_at=_iso(g.granted_at), revoked_at=_iso(g.revoked_at))
+
+
+@router.post("/auth/dev-token", response_model=TokenOut, tags=["auth"])
+def dev_token(body: DevTokenIn) -> TokenOut:
+    """Cấp token cho môi trường phát triển. Production dùng token của máy chủ xác thực (Keycloak)."""
+    if not dev_login_enabled():
+        raise ApiError("not_found")
+    return TokenOut(access_token=issue_dev_token(body.user_id.strip(), DEV_TOKEN_TTL_MINUTES),
+                    expires_in=DEV_TOKEN_TTL_MINUTES * 60)
+
+
+@router.get("/me", response_model=MeOut, tags=["auth"])
+def me(db: Session = Depends(get_db), user: User = Depends(current_user)) -> MeOut:
+    names = dict(db.execute(select(Client.id, Client.name).where(
+        Client.id.in_(client_ids_with_access(user)))).all()) if user.engagement_roles else {}
+    engagements = [
+        EngagementAccessOut(client_id=c, client_name=names.get(c, ""), engagement_id=e, roles=sorted(roles),
+                            permissions=sorted(engagement_permissions(user, c, e)))
+        for (c, e), roles in sorted(user.engagement_roles.items())
+    ]
+    return MeOut(user_id=user.name, system_roles=sorted(user.system_roles),
+                 system_permissions=sorted(system_permissions(user)), engagements=engagements)
+
+
+@router.get("/clients", response_model=list[ClientWithEngagementsOut], tags=["clients"])
+def list_clients(db: Session = Depends(get_db), user: User = Depends(current_user)):
+    see_all = CLIENT_LIST_ALL in system_permissions(user)
+    stmt = select(Client).order_by(Client.name)
+    if not see_all:
+        stmt = stmt.where(Client.id.in_(client_ids_with_access(user)))
+    clients = db.scalars(stmt).all()
+    eng_rows = db.execute(select(Engagement.client_id, Engagement.code).where(
+        Engagement.client_id.in_([c.id for c in clients])).order_by(Engagement.code)).all() if clients else []
+    out = []
+    for client in clients:
+        engagements = [
+            EngagementOut(engagement_id=code, my_roles=sorted(user.engagement_roles.get((client.id, code), ())))
+            for client_id, code in eng_rows
+            if client_id == client.id and (see_all or (client.id, code) in user.engagement_roles)
+        ]
+        out.append(ClientWithEngagementsOut(id=client.id, name=client.name, tax_id=client.tax_id,
+                                            engagements=engagements))
+    return out
+
+
+@router.post("/admin/engagements", status_code=201, response_model=EngagementCreatedOut, tags=["admin"])
+def create_engagement(body: EngagementIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_system(user, ENGAGEMENT_MANAGE)
+    if db.get(Client, body.client_id) is None:
+        raise ApiError("not_found")
+    code = body.code.strip()
+    if db.get(Engagement, (body.client_id, code)) is not None:
+        raise ApiError("engagement_exists")
+    db.add(Engagement(client_id=body.client_id, code=code))
+    db.commit()
+    return EngagementCreatedOut(client_id=body.client_id, engagement_id=code)
+
+
+@router.get("/admin/engagement-roles", response_model=list[GrantOut], tags=["admin"])
+def list_grants(client_id: str | None = None, include_revoked: bool = False,
+                db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_system(user, ROLE_GRANT)
+    stmt = select(UserEngagementRole).order_by(UserEngagementRole.id)
+    if client_id:
+        stmt = stmt.where(UserEngagementRole.client_id == client_id)
+    if not include_revoked:
+        stmt = stmt.where(UserEngagementRole.revoked_at.is_(None))
+    return [_grant_out(g) for g in db.scalars(stmt)]
+
+
+@router.post("/admin/engagement-roles", status_code=201, response_model=GrantOut, tags=["admin"])
+def grant_role(body: GrantIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    require_system(user, ROLE_GRANT)
+    if body.role not in ENGAGEMENT_ROLES:
+        raise ApiError("invalid_role")
+    if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
+        raise ApiError("not_found")
+    grant = UserEngagementRole(user_id=body.user_id.strip(), client_id=body.client_id,
+                               engagement_id=body.engagement_id, role=body.role, granted_by=user.name)
+    db.add(grant)
+    try:
+        db.commit()
+    except IntegrityError as exc:  # uq_engagement_role_active: đã có phân công còn hiệu lực
+        db.rollback()
+        raise ApiError("role_already_granted") from exc
+    db.refresh(grant)
+    return _grant_out(grant)
+
+
+@router.delete("/admin/engagement-roles/{grant_id}", status_code=204, tags=["admin"])
+def revoke_role(grant_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Thu hồi: ghi `revoked_at`, giữ lại lịch sử cấp quyền."""
+    require_system(user, ROLE_GRANT)
+    grant = db.get(UserEngagementRole, grant_id)
+    if grant is None or grant.revoked_at is not None:
+        raise ApiError("not_found")
+    grant.revoked_at = datetime.now(timezone.utc)
+    db.commit()
+    return Response(status_code=204)
