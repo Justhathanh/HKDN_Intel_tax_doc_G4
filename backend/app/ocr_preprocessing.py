@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -25,14 +24,13 @@ from .models import Document
 PREPROCESSOR_NAME = "pillow_ocr_preprocessor"
 PREPROCESSOR_VERSION = "1.1.0"
 
-# Giới hạn tài nguyên an toàn cho Worker
-MAX_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MB
-MAX_IMAGE_DIMENSION = 5000  # px mỗi cạnh
-MAX_TOTAL_PIXELS = 20_000_000  # 20 megapixels
-MIN_TARGET_WIDTH = 1000  # Phóng to ảnh nhỏ hơn ngưỡng này để OCR đọc rõ
-SHARPNESS_WARNING_THRESHOLD = 1000.0  # # Ảnh nét > 2000, ảnh mờ < 1000
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+MAX_IMAGE_DIMENSION = 5000
+MAX_TOTAL_PIXELS = 20_000_000
+MIN_TARGET_WIDTH = 1000
+SHARPNESS_WARNING_THRESHOLD = 1000.0
 
-SUPPORTED_IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/jpg", "image/webp", "image/tiff"})
+SUPPORTED_IMAGE_MIMES = frozenset({"image/jpeg", "image/jpg", "image/png", "image/webp", "image/tiff"})
 
 
 @dataclass
@@ -61,24 +59,7 @@ class PreprocessResult:
         data["preprocessor"] = f"{PREPROCESSOR_NAME}:{PREPROCESSOR_VERSION}"
         return data
 
-def _compute_sharpness(gray_img: Image.Image) -> float:
-    """Ước lượng độ sắc nét bằng phương sai bộ lọc Laplacian 3x3 (không cần OpenCV)."""
-    sample = gray_img.copy()
-    sample.thumbnail((800, 800))
-    laplacian = sample.filter(
-        ImageFilter.Kernel(
-            size=(3, 3),
-            kernel=(0, 1, 0, 1, -4, 1, 0, 1, 0),
-            scale=1,
-            offset=128,
-        )
-    )
-    pixels = list(laplacian.getdata())
-    if not pixels:
-        return 0.0
-    mean = sum(pixels) / len(pixels)
-    variance = sum((p - mean) ** 2 for p in pixels) / len(pixels)
-    return round(variance, 2)
+
 def _laplacian_sharpness(gray_img: Image.Image) -> float:
     sample = gray_img.copy()
     sample.thumbnail((800, 800))
@@ -97,15 +78,14 @@ def _laplacian_sharpness(gray_img: Image.Image) -> float:
     variance = sum((p - mean) ** 2 for p in pixels) / len(pixels)
     return round(variance, 2)
 
+
 def _horizontal_projection_score(gray_img: Image.Image) -> float:
-    """Tính phương sai tổng độ tối theo từng dòng ngang; dòng chữ càng thẳng điểm càng cao."""
     w, h = gray_img.size
     if w == 0 or h == 0:
         return 0.0
-    # Đảo màu nhẹ & lấy ngưỡng chữ đậm để bỏ qua nền giấy xám
     pixels = list(gray_img.getdata())
     row_scores: list[float] = []
-    for y in range(0, h, 2):  # Lấy mẫu cách dòng để tăng tốc gấp đôi
+    for y in range(0, h, 2):
         offset = y * w
         row = pixels[offset : offset + w]
         ink = sum(255 - p for p in row if p < 200)
@@ -117,12 +97,10 @@ def _horizontal_projection_score(gray_img: Image.Image) -> float:
 
 
 def _auto_deskew(gray_img: Image.Image) -> tuple[Image.Image, float]:
-    """Tự động dựng đứng ảnh nằm ngang (90°) và nắn thẳng góc nghiêng (-12°..+12°)."""
     probe = gray_img.copy()
     probe.thumbnail((450, 450))
     total_angle = 0.0
 
-    # Bước 1: Kiểm tra xem chữ đang nằm ngang (0°) hay dựng dọc (90°)
     score_0 = _horizontal_projection_score(probe)
     probe_90 = probe.rotate(90, expand=True, fillcolor=255)
     score_90 = _horizontal_projection_score(probe_90)
@@ -131,11 +109,12 @@ def _auto_deskew(gray_img: Image.Image) -> tuple[Image.Image, float]:
         probe = probe_90
         total_angle += 90.0
 
-    # Bước 2: Tìm góc nghiêng tinh trong khoảng [-12.0, +12.0] độ
     best_angle = 0.0
     best_score = _horizontal_projection_score(probe)
-
-    if score > best_score:
+    for angle in [round(a * 1.5, 2) for a in range(-8, 9) if a != 0]:
+        rotated = probe.rotate(angle, resample=Image.Resampling.BILINEAR, expand=False, fillcolor=255)
+        score = _horizontal_projection_score(rotated)
+        if score > best_score:
             best_score = score
             best_angle = angle
 
@@ -159,19 +138,17 @@ def _auto_deskew(gray_img: Image.Image) -> tuple[Image.Image, float]:
 def preprocess_image_bytes(
     data: bytes,
     *,
-    document_id: str,
+    document_id: str | None = None,
     work_dir: str | Path | None = None,
     page_number: int = 1,
 ) -> PreprocessResult:
-    """Tạo working copy sạch từ bytes ảnh gốc mà không làm thay đổi dữ liệu gốc."""
     if not data:
         raise JobError("corrupted_image")
     if len(data) > MAX_IMAGE_BYTES:
         raise JobError("image_too_large")
-    
+
     prev_max_pixels = Image.MAX_IMAGE_PIXELS
     Image.MAX_IMAGE_PIXELS = MAX_TOTAL_PIXELS
-
     try:
         try:
             with Image.open(io.BytesIO(data)) as raw_img:
@@ -191,40 +168,35 @@ def preprocess_image_bytes(
 
         warnings: list[str] = []
 
-    # 1. Kiểm tra & chuẩn hóa hướng ảnh theo EXIF
-    transposed_img = ImageOps.exif_transpose(img)
-    exif_transposed = transposed_img.size != img.size
-    working = transposed_img.convert("L")  # Grayscale chuẩn cho OCR
+        transposed_img = ImageOps.exif_transpose(img)
+        exif_transposed = transposed_img.size != img.size
+        working = transposed_img.convert("L")
 
-    # 2. Kiểm tra độ phân giải (phóng to nếu ảnh quá nhỏ)
-    resized = False
-    w, h = working.size
-    if w < MIN_TARGET_WIDTH:
-        scale = MIN_TARGET_WIDTH / float(w)
-        new_w = int(round(w * scale))
-        new_h = int(round(h * scale))
-        if new_w <= MAX_IMAGE_DIMENSION and new_h <= MAX_IMAGE_DIMENSION:
-            working = working.resize((new_w, new_h), Image.Resampling.LANCZOS)
-            resized = True
-            warnings.append("low_resolution_upscaled")
+        resized = False
+        w, h = working.size
+        if w < MIN_TARGET_WIDTH:
+            scale = MIN_TARGET_WIDTH / float(w)
+            new_w = int(round(w * scale))
+            new_h = int(round(h * scale))
+            if new_w <= MAX_IMAGE_DIMENSION and new_h <= MAX_IMAGE_DIMENSION:
+                working = working.resize((new_w, new_h), Image.Resampling.LANCZOS)
+                resized = True
+                warnings.append("low_resolution_upscaled")
 
-    # 3. Tự động nắn thẳng góc nghiêng (auto-deskew)
         working, skew_angle = _auto_deskew(working)
         if abs(skew_angle) >= 0.5:
             warnings.append("auto_deskewed")
 
-    # 4. Đánh giá độ sắc nét (Laplacian variance)
         sharpness = _laplacian_sharpness(working)
         is_blurry = sharpness < SHARPNESS_WARNING_THRESHOLD
         if is_blurry:
             warnings.append("low_image_quality_blur")
 
-    # 5. Khử nhiễu nhẹ & cân bằng tương phản
         working = working.filter(ImageFilter.MedianFilter(size=3))
         working = ImageOps.autocontrast(working, cutoff=1)
         denoised = True
 
-    buf = io.BytesIO()
+        buf = io.BytesIO()
         working.save(buf, format="PNG", optimize=True)
         out_bytes = buf.getvalue()
 
@@ -266,7 +238,6 @@ def record_working_artifact(
     *,
     page_number: int = 1,
 ) -> DocumentFile:
-    """Lưu metadata của bản sao làm việc vào bảng document_files gắn với document_id."""
     file_role = f"ocr_working_p{page_number}"
     existing = (
         db.query(DocumentFile)

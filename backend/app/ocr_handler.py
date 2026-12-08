@@ -6,7 +6,6 @@ Tuân thủ:
 - Không ghi nội dung văn bản tài liệu ra log hay exception (SEC 04).
 - Tổng thời gian OCR cho một tài liệu bị giới hạn dưới thời hạn lease của job (`DEFAULT_LEASE = 10 phút`).
 """
-from curses import raw
 import io
 import os
 import shutil
@@ -72,8 +71,9 @@ def is_ocr_available() -> bool:
     return shutil.which("tesseract") is not None
 
 
-def _normalize_text(text: str) -> str:
+def _normalize_text(raw: str) -> str:
     text = unicodedata.normalize("NFC", raw or "")
+    lines = [" ".join(line.split()) for line in text.splitlines()]
     return "\n".join(line for line in lines if line).strip()
 
 

@@ -79,35 +79,7 @@ def document_findings(result: XmlParseResult) -> list[dict]:
     khớp). Các quy tắc ở đây không đổi `field_status` của trường nào.
     """
     by_name = {f.field_name: f for f in result.fields}
-    findings: list[dict] = []
-
-    required = [
-        "seller_tax_id",
-        "buyer_tax_id",
-        "invoice_number",
-        "issue_date",
-        "currency",
-        "net_total",
-        "tax_total",
-        "gross_total",
-    ]
-    missing = [name for name in required if by_name[name].field_status != "present"]
-    findings.append(
-        {
-            "rule_code": "required_fields_present",
-            "status": "passed" if not missing else "failed",
-            "details": {"missing_fields": missing},
-        }
-    )
-
-    conflicts = [f.field_name for f in result.fields if f.field_status == "conflict"]
-    findings.append(
-        {
-            "rule_code": "no_field_conflicts",
-            "status": "passed" if not conflicts else "failed",
-            "details": {"conflicting_fields": conflicts},
-        }
-    )
+    findings = [dict(rule_code="required_fields_present", status="passed" if not result.schema_check.missing_required else "failed", details=dict(missing=result.schema_check.missing_required)), dict(rule_code="no_field_conflicts", status="passed" if not result.schema_check.conflicts else "failed", details=dict(conflicts=result.schema_check.conflicts))]
 
     # EXT 07: tiền trước thuế + tiền thuế = tổng thanh toán (số thập phân chính xác, không làm tròn).
     net, tax, gross = (_decimal(by_name[n].normalized_value) for n in ("net_total", "tax_total", "gross_total"))
@@ -339,27 +311,6 @@ def _process_pdf(
             db.flush()
             raise JobError(err.code) from err
 
-    active_backend = _resolve_ocr_backend(ocr_backend)
-    ocr_results: dict[int, OcrPageResult] = {}
-    if result.ocr_pages and active_backend is not None:
-        try:
-            ocr_results = ocr_pdf_pages(data, result.ocr_pages, backend=active_backend)
-        except OcrError as err:
-            db.add(
-                ExtractionRun(
-                    client_id=document.client_id,
-                    document_id=document.id,
-                    job_id=job.id,
-                    extractor_name=f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}",
-                    extractor_version=PDF_VERSION,
-                    status="failed",
-                    finished_at=_now(),
-                    error_code=err.code,
-                )
-            )
-            db.flush()
-            raise JobError(err.code) from err
-
     save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ocr_results:
         return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}"
@@ -377,7 +328,7 @@ def _process_image(
     if active_backend is None:
         raise JobError("unsupported_document")
 
-   try:
+    try:
         ocr_page = run_ocr_on_image_bytes(data, page_number=1, backend=active_backend)
     except OcrError as err:
         db.add(
