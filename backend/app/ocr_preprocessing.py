@@ -11,15 +11,13 @@ from __future__ import annotations
 
 import hashlib
 import io
+import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
-from sqlalchemy.orm import Session
 
-from .domain_models import DocumentFile
 from .jobs import JobError
-from .models import Document
 
 PREPROCESSOR_NAME = "pillow_ocr_preprocessor"
 PREPROCESSOR_VERSION = "1.1.0"
@@ -30,7 +28,11 @@ MAX_TOTAL_PIXELS = 20_000_000
 MIN_TARGET_WIDTH = 1000
 SHARPNESS_WARNING_THRESHOLD = 1000.0
 
-SUPPORTED_IMAGE_MIMES = frozenset({"image/jpeg", "image/jpg", "image/png", "image/webp", "image/tiff"})
+SUPPORTED_IMAGE_MIMES = frozenset({"image/jpeg", "image/jpg", "image/png"})
+
+
+def sharpness_warning_threshold() -> float:
+    return float(os.getenv("OCR_SHARPNESS_WARNING_THRESHOLD", str(SHARPNESS_WARNING_THRESHOLD)))
 
 
 @dataclass
@@ -146,123 +148,82 @@ def preprocess_image_bytes(
         raise JobError("corrupted_image")
     if len(data) > MAX_IMAGE_BYTES:
         raise JobError("image_too_large")
-
-    prev_max_pixels = Image.MAX_IMAGE_PIXELS
-    Image.MAX_IMAGE_PIXELS = MAX_TOTAL_PIXELS
     try:
-        try:
-            with Image.open(io.BytesIO(data)) as raw_img:
-                raw_img.verify()
-            img = Image.open(io.BytesIO(data))
-            img.load()
-        except Image.DecompressionBombError as exc:
-            raise JobError("image_too_large") from exc
-        except (UnidentifiedImageError, OSError, ValueError) as exc:
-            raise JobError("corrupted_image") from exc
+        with Image.open(io.BytesIO(data)) as raw_img:
+            orig_w, orig_h = raw_img.size
+            if orig_w <= 0 or orig_h <= 0:
+                raise JobError("corrupted_image")
+            if orig_w > MAX_IMAGE_DIMENSION or orig_h > MAX_IMAGE_DIMENSION or (orig_w * orig_h) > MAX_TOTAL_PIXELS:
+                raise JobError("image_too_large")
+            raw_img.verify()
 
-        orig_w, orig_h = img.size
-        if orig_w <= 0 or orig_h <= 0:
-            raise JobError("corrupted_image")
-        if orig_w > MAX_IMAGE_DIMENSION or orig_h > MAX_IMAGE_DIMENSION or (orig_w * orig_h) > MAX_TOTAL_PIXELS:
-            raise JobError("image_too_large")
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except JobError:
+        raise
+    except Image.DecompressionBombError as exc:
+        raise JobError("image_too_large") from exc
+    except (UnidentifiedImageError, OSError, ValueError) as exc:
+        raise JobError("corrupted_image") from exc
 
-        warnings: list[str] = []
+    warnings: list[str] = []
 
-        transposed_img = ImageOps.exif_transpose(img)
-        exif_transposed = transposed_img.size != img.size
-        working = transposed_img.convert("L")
+    transposed_img = ImageOps.exif_transpose(img)
+    exif_transposed = transposed_img.size != img.size
+    working = transposed_img.convert("L")
 
-        resized = False
-        w, h = working.size
-        if w < MIN_TARGET_WIDTH:
-            scale = MIN_TARGET_WIDTH / float(w)
-            new_w = int(round(w * scale))
-            new_h = int(round(h * scale))
-            if new_w <= MAX_IMAGE_DIMENSION and new_h <= MAX_IMAGE_DIMENSION:
-                working = working.resize((new_w, new_h), Image.Resampling.LANCZOS)
-                resized = True
-                warnings.append("low_resolution_upscaled")
+    resized = False
+    w, h = working.size
+    if w < MIN_TARGET_WIDTH:
+        scale = MIN_TARGET_WIDTH / float(w)
+        new_w = int(round(w * scale))
+        new_h = int(round(h * scale))
+        if new_w <= MAX_IMAGE_DIMENSION and new_h <= MAX_IMAGE_DIMENSION:
+            working = working.resize((new_w, new_h), Image.Resampling.LANCZOS)
+            resized = True
+            warnings.append("low_resolution_upscaled")
 
-        working, skew_angle = _auto_deskew(working)
-        if abs(skew_angle) >= 0.5:
-            warnings.append("auto_deskewed")
+    working, skew_angle = _auto_deskew(working)
+    if abs(skew_angle) >= 0.5:
+        warnings.append("auto_deskewed")
 
-        sharpness = _laplacian_sharpness(working)
-        is_blurry = sharpness < SHARPNESS_WARNING_THRESHOLD
-        if is_blurry:
-            warnings.append("low_image_quality_blur")
+    sharpness = _laplacian_sharpness(working)
+    is_blurry = sharpness < sharpness_warning_threshold()
+    if is_blurry:
+        warnings.append("low_image_quality_blur")
 
-        working = working.filter(ImageFilter.MedianFilter(size=3))
-        working = ImageOps.autocontrast(working, cutoff=1)
-        denoised = True
+    working = working.filter(ImageFilter.MedianFilter(size=3))
+    working = ImageOps.autocontrast(working, cutoff=1)
+    denoised = True
 
-        buf = io.BytesIO()
-        working.save(buf, format="PNG", optimize=True)
-        out_bytes = buf.getvalue()
+    buf = io.BytesIO()
+    working.save(buf, format="PNG", optimize=True)
+    out_bytes = buf.getvalue()
 
-        out_path_str: str | None = None
-        if work_dir is not None:
-            doc_dir = Path(work_dir) / (document_id or "tmp")
-            doc_dir.mkdir(parents=True, exist_ok=True)
-            out_path = doc_dir / f"page-{page_number:03d}_preprocessed.png"
-            out_path.write_bytes(out_bytes)
-            out_path_str = str(out_path)
+    out_path_str: str | None = None
+    if work_dir is not None:
+        doc_dir = Path(work_dir) / (document_id or "tmp")
+        doc_dir.mkdir(parents=True, exist_ok=True)
+        out_path = doc_dir / f"page-{page_number:03d}_preprocessed.png"
+        out_path.write_bytes(out_bytes)
+        out_path_str = str(out_path)
 
-        proc_w, proc_h = working.size
-        return PreprocessResult(
-            working_image=working,
-            working_bytes=out_bytes,
-            working_sha256=hashlib.sha256(out_bytes).hexdigest(),
-            working_size_bytes=len(out_bytes),
-            original_width=orig_w,
-            original_height=orig_h,
-            processed_width=proc_w,
-            processed_height=proc_h,
-            exif_transposed=exif_transposed,
-            skew_angle=skew_angle,
-            resized=resized,
-            denoised=denoised,
-            sharpness_score=sharpness,
-            is_blurry=is_blurry,
-            working_copy_path=out_path_str,
-            warnings=warnings,
-        )
-    finally:
-        Image.MAX_IMAGE_PIXELS = prev_max_pixels
-
-
-def record_working_artifact(
-    db: Session,
-    document: Document,
-    result: PreprocessResult,
-    *,
-    page_number: int = 1,
-) -> DocumentFile:
-    file_role = f"ocr_working_p{page_number}"
-    existing = (
-        db.query(DocumentFile)
-        .filter(
-            DocumentFile.document_id == document.id,
-            DocumentFile.file_role == file_role,
-        )
-        .order_by(DocumentFile.version_no.desc())
-        .first()
+    proc_w, proc_h = working.size
+    return PreprocessResult(
+        working_image=working,
+        working_bytes=out_bytes,
+        working_sha256=hashlib.sha256(out_bytes).hexdigest(),
+        working_size_bytes=len(out_bytes),
+        original_width=orig_w,
+        original_height=orig_h,
+        processed_width=proc_w,
+        processed_height=proc_h,
+        exif_transposed=exif_transposed,
+        skew_angle=skew_angle,
+        resized=resized,
+        denoised=denoised,
+        sharpness_score=sharpness,
+        is_blurry=is_blurry,
+        working_copy_path=out_path_str,
+        warnings=warnings,
     )
-    next_version = (existing.version_no + 1) if existing else 1
-
-    artifact = DocumentFile(
-        client_id=document.client_id,
-        document_id=document.id,
-        file_role=file_role,
-        storage_key=f"work/{document.id}/v{next_version}/page-{page_number:03d}_preprocessed.png",
-        file_name=f"page-{page_number:03d}_preprocessed.png",
-        mime_type="image/png",
-        size_bytes=result.working_size_bytes,
-        sha256=result.working_sha256,
-        version_no=next_version,
-        created_by=f"{PREPROCESSOR_NAME}:{PREPROCESSOR_VERSION}",
-        metadata_json=result.to_metadata(),
-    )
-    db.add(artifact)
-    db.flush()
-    return artifact
