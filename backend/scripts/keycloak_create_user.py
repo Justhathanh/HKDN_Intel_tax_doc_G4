@@ -76,29 +76,44 @@ def main() -> None:
     admin_password = os.getenv("KEYCLOAK_ADMIN_PASSWORD") or getpass.getpass("Mật khẩu quản trị Keycloak: ")
     password = _read_password(args.password_stdin)
     token = _admin_token(base, args.admin_user, admin_password)
-
-    required = [] if args.skip_mfa else ["CONFIGURE_TOTP"]
-    user = {"username": args.username, "enabled": True, "firstName": args.first_name or args.username,
-            "lastName": args.last_name, "requiredActions": required}
-    if args.email:
-        user.update(email=args.email, emailVerified=True)
-    status, headers, body = _request("POST", f"{base}/admin/realms/{args.realm}/users", token, data=user)
-    if status == 409:
+    try:
+        print(create_user(base, token, args.realm, args.username, password, first_name=args.first_name,
+                          last_name=args.last_name, email=args.email, temporary=args.temporary,
+                          skip_mfa=args.skip_mfa))
+    except UserExists:
         sys.exit(f"Tài khoản '{args.username}' đã tồn tại.")
+
+
+class UserExists(Exception):
+    pass
+
+
+def create_user(base: str, token: str, realm: str, username: str, password: str, *, first_name: str | None = None,
+                last_name: str = "THTAX", email: str | None = None, temporary: bool = False,
+                skip_mfa: bool = False) -> str:
+    """Tạo tài khoản và đặt mật khẩu; lỗi thì dừng chương trình. Tài khoản đã có → UserExists."""
+    required = [] if skip_mfa else ["CONFIGURE_TOTP"]
+    user = {"username": username, "enabled": True, "firstName": first_name or username,
+            "lastName": last_name, "requiredActions": required}
+    if email:
+        user.update(email=email, emailVerified=True)
+    status, headers, body = _request("POST", f"{base}/admin/realms/{realm}/users", token, data=user)
+    if status == 409:
+        raise UserExists(username)
     if status != 201:
         sys.exit(f"Tạo tài khoản thất bại (HTTP {status}): {body.decode(errors='replace')[:300]}")
     user_id = (headers.get("Location") or headers.get("location") or "").rstrip("/").rsplit("/", 1)[-1]
 
-    status, _, body = _request("PUT", f"{base}/admin/realms/{args.realm}/users/{user_id}/reset-password", token,
-                               data={"type": "password", "value": password, "temporary": args.temporary})
+    status, _, body = _request("PUT", f"{base}/admin/realms/{realm}/users/{user_id}/reset-password", token,
+                               data={"type": "password", "value": password, "temporary": temporary})
     if status != 204:
-        _request("DELETE", f"{base}/admin/realms/{args.realm}/users/{user_id}", token)
+        _request("DELETE", f"{base}/admin/realms/{realm}/users/{user_id}", token)
         sys.exit("Mật khẩu không đạt chính sách (tối thiểu 12 ký tự, có chữ hoa, chữ thường, chữ số, khác tên "
                  f"đăng nhập). Đã hủy tạo tài khoản. Chi tiết: {body.decode(errors='replace')[:300]}")
-    if args.skip_mfa:  # realm tự gắn CONFIGURE_TOTP cho mọi tài khoản mới (defaultAction), phải gỡ riêng
-        _request("PUT", f"{base}/admin/realms/{args.realm}/users/{user_id}", token, data={"requiredActions": []})
-    note = "" if required else " (KHÔNG bắt MFA: chỉ dùng test cục bộ)"
-    print(f"Đã tạo tài khoản '{args.username}'{note}. Cấp role trong backend bằng đúng tên đăng nhập này.")
+    if skip_mfa:  # realm tự gắn CONFIGURE_TOTP cho mọi tài khoản mới (defaultAction), phải gỡ riêng
+        _request("PUT", f"{base}/admin/realms/{realm}/users/{user_id}", token, data={"requiredActions": []})
+    note = " (KHÔNG bắt MFA: chỉ dùng test cục bộ)" if skip_mfa else ""
+    return f"Đã tạo tài khoản '{username}'{note}. Cấp role trong backend bằng đúng tên đăng nhập này."
 
 
 if __name__ == "__main__":

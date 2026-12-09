@@ -142,22 +142,42 @@ Role administrator không cấp qua API (tránh tự nâng quyền); người v�
 python -m scripts.grant_system_admin <user_id> --granted-by <người_thực_hiện>
 ```
 
-## 4. Chạy thử với docker-compose
+## 4. Chạy thử với docker-compose và tài khoản demo
 
 ```bash
-docker compose up --build              # thêm service keycloak (http://localhost:8080)
-
-# Tạo tài khoản đăng nhập (script hỏi mật khẩu quản trị Keycloak và mật khẩu tài khoản mới; không lưu vào repo)
-python backend/scripts/keycloak_create_user.py an.admin --first-name An
-python backend/scripts/keycloak_create_user.py tam.requester --first-name Tam
-
-# Cấp role trong backend bằng đúng tên đăng nhập
-docker compose exec api python -m scripts.grant_system_admin an.admin --granted-by setup
-# an.admin đăng nhập trên frontend rồi tạo khách hàng, engagement, cấp role (POST /admin/engagement-roles)
+docker compose up --build              # có thêm service keycloak (http://localhost:8080)
+docker compose exec api python -m scripts.seed_demo_accounts
 ```
 
-Mật khẩu quản trị Keycloak mặc định trong compose chỉ dùng cho dev; đổi bằng biến `KEYCLOAK_ADMIN_PASSWORD` trong file
-`.env` ở thư mục gốc. `--skip-mfa` chỉ dùng để test cục bộ, không dùng cho tài khoản demo.
+Script hỏi mật khẩu quản trị Keycloak (mặc định dev ở `KEYCLOAK_ADMIN_PASSWORD` trong compose) và **một mật khẩu chung**
+cho các tài khoản demo (tối thiểu 12 ký tự, có chữ hoa, chữ thường, chữ số). Không có mật khẩu nào lưu trong repo;
+mật khẩu demo gửi riêng cho từng người, không gửi trong nhóm. Chạy lại được nhiều lần, phần đã có thì bỏ qua.
+
+Bộ tài khoản theo phân công của Thành (09/12), engagement `DEMO-2026`. Ba công ty là bên mua trong dataset G4T-42 (tên và
+MST giả lập), nên mỗi requester upload được hóa đơn của chính công ty mình (hóa đơn 01, 02, 05):
+
+| Tên đăng nhập | Role | Phạm vi |
+|---|---|---|
+| `demo.requester1` | requester (người gửi chứng từ) | chỉ CÔNG TY TNHH PHẦN MỀM MẪU THỬ THĂNG LONG (0108877665) |
+| `demo.requester2` | requester | chỉ CÔNG TY CỔ PHẦN XÂY DỰNG MẪU THỬ KHANG ĐIỀN (0317665544) |
+| `demo.requester3` | requester | chỉ CÔNG TY CỔ PHẦN LOGISTICS MẪU THỬ HẢI PHÒNG (0201889900) |
+| `demo.reviewer` | reviewer (kiểm tra, xác nhận dữ liệu) | cả 3 công ty |
+| `demo.manager` | engagement_manager (quản lý engagement, xung đột, ngoại lệ) | cả 3 công ty |
+| `demo.admin` | administrator (quản trị hệ thống) | xem tổng quát mọi công ty, tạo công ty, cấp quyền; không mặc định xem hồ sơ |
+
+Lần đăng nhập đầu, mỗi tài khoản phải quét mã QR bằng app OTP (Google/Microsoft Authenticator). `--skip-mfa` chỉ dùng
+khi test giao diện cục bộ, không dùng cho buổi demo.
+
+**Thêm requester cho công ty mới** (administrator):
+1. Tạo tài khoản đăng nhập: `docker compose exec api python -m scripts.keycloak_create_user <tên>`.
+2. `demo.admin` gọi `POST /clients` (tạo công ty), `POST /admin/engagements`, rồi `POST /admin/engagement-roles` với
+   `role = requester` cho tài khoản vừa tạo.
+
+Bước 1 hiện vẫn làm bằng script; muốn administrator làm trọn trên giao diện thì backend cần thêm API tạo tài khoản
+Keycloak (xem mục 6).
+
+Tạo tài khoản lẻ: `docker compose exec api python -m scripts.keycloak_create_user <tên> --first-name <tên hiển thị>`.
+Cấp administrator lẻ: `docker compose exec api python -m scripts.grant_system_admin <tên> --granted-by <bạn>`.
 
 ## 5. Test
 
@@ -181,6 +201,8 @@ Mật khẩu quản trị Keycloak mặc định trong compose chỉ dùng cho d
 3. **Administrator:** không mặc định xem hồ sơ (đã làm). **Chưa làm** truy cập khẩn cấp; nếu cần thì phải giới hạn thời
    gian, có lý do và ghi audit.
 4. **Thêm pháp nhân:** chỉ administrator (đã làm); engagement_manager chưa có quyền.
-5. **Audit log** cho cấp/thu hồi quyền, tạo khách hàng, engagement, retry: thuộc G4T-95 (Đô).
-6. `tests/test_e2e_frontend_playwright.py` điều khiển giao diện cũ (`LegacyApp`) đã thay ở PR #30 và gửi header cũ;
+5. **Administrator tạo tài khoản đăng nhập ngay trên giao diện** (thêm requester cho công ty mới): chưa có API; hiện
+   tạo bằng `scripts.keycloak_create_user`. Muốn làm cần client service account của Keycloak cho backend.
+6. **Audit log** cho cấp/thu hồi quyền, tạo khách hàng, engagement, retry: thuộc G4T-95 (Đô).
+7. `tests/test_e2e_frontend_playwright.py` điều khiển giao diện cũ (`LegacyApp`) đã thay ở PR #30 và gửi header cũ;
    cần cập nhật khi frontend dùng `/auth` + `/me` (bị skip trên CI).
