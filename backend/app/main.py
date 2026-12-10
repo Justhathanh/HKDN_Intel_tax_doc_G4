@@ -473,6 +473,16 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
     job = job_for(db, user, job_id, JOB_RETRY)
     try:
         retried, created = jobs.retry_dead_letter(db, job)
+        if created:
+            db.add(AuditLog(
+                client_id=retried.client_id,
+                entity_type="processing_job",
+                entity_id=retried.id,
+                action="job_retried",
+                actor=user.name,
+                correlation_id=retried.correlation_id,
+                after_data={"retry_of_job_id": job.id, "outcome": "success"},
+            ))
         db.commit()
     except IntegrityError:
         db.rollback()

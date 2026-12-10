@@ -288,6 +288,7 @@ def test_client_created_audit(api, world):
         assert event.before_data is None
         assert event.after_data == {"outcome": "success"}
 
+
 def test_engagement_created_audit(api, world):
     from uuid import UUID
 
@@ -331,3 +332,38 @@ def test_engagement_created_audit(api, world):
         assert event.actor == ADMIN
         assert event.correlation_id == correlation_id
         assert event.after_data == {"engagement_id": code, "outcome": "success"}
+
+
+def test_manual_retry_creates_one_audit_event(api, world):
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+    from app.models import ProcessingJob
+
+    original_id = world["job_dlq"]
+    route = f"/jobs/{original_id}/retry"
+    headers = bearer("mgr-a")
+
+    first = api.post(route, headers=headers)
+    assert first.status_code == 201, first.text
+    again = api.post(route, headers=headers)
+    assert again.status_code == 200, again.text
+    assert again.json() == first.json()
+
+    with SessionLocal() as db:
+        retry = db.scalars(
+            select(ProcessingJob).where(ProcessingJob.retry_of_job_id == original_id)
+        ).one()
+        event = db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "job_retried",
+                AuditLog.entity_type == "processing_job",
+                AuditLog.entity_id == retry.id,
+            )
+        ).one()
+        assert event.client_id == world["client"]["A"]
+        assert event.actor == "mgr-a"
+        assert event.correlation_id == retry.correlation_id
+        assert event.correlation_id == first.json()["correlation_id"]
+        assert event.after_data == {"retry_of_job_id": original_id, "outcome": "success"}
