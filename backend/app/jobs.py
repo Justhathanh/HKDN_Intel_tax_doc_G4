@@ -71,6 +71,9 @@ SAFE_ERRORS: dict[str, tuple[bool, str]] = {
     "quota_exceeded": (True, "Đã chạm hạn mức của dịch vụ xử lý."),
     "lease_expired": (True, "Worker không báo kết quả trước khi hết hạn giữ việc."),
     "internal_error": (True, "Lỗi nội bộ khi xử lý."),
+    # G4T-63: lỗi tiền xử lý ảnh OCR (app/ocr_preprocessing.py); không thử lại
+    "corrupted_image": (False, "Ảnh hỏng hoặc sai định dạng, không đọc được."),
+    "image_too_large": (False, "Kích thước hoặc dung lượng ảnh vượt giới hạn cho phép."),
 }
 
 RETRYABLE_ERRORS: frozenset[str] = frozenset(code for code, (retryable, _) in SAFE_ERRORS.items() if retryable)
