@@ -11,7 +11,7 @@
 import os
 from datetime import datetime, timezone
 
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
@@ -176,7 +176,7 @@ def list_clients(db: Session = Depends(get_db), user: User = Depends(current_use
 
 
 @router.post("/admin/engagements", status_code=201, response_model=EngagementCreatedOut, tags=["admin"])
-def create_engagement(body: EngagementIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def create_engagement(body: EngagementIn, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
     require_system(user, ENGAGEMENT_MANAGE)
     if db.get(Client, body.client_id) is None:
         raise ApiError("not_found")
@@ -184,7 +184,19 @@ def create_engagement(body: EngagementIn, db: Session = Depends(get_db), user: U
     if db.get(Engagement, (body.client_id, code)) is not None:
         raise ApiError("engagement_exists")
     db.add(Engagement(client_id=body.client_id, code=code))
+
+    correlation_id = str(uuid4())
+    db.add(AuditLog(
+        client_id=body.client_id,
+        entity_type="engagement",
+        entity_id=str(uuid5(NAMESPACE_URL, f"engagement/{body.client_id}/{code}")),
+        action="engagement_created",
+        actor=user.name,
+        correlation_id=correlation_id,
+        after_data={"engagement_id": code, "outcome": "success"},
+    ))
     db.commit()
+    response.headers["X-Correlation-ID"] = correlation_id
     return EngagementCreatedOut(client_id=body.client_id, engagement_id=code)
 
 

@@ -252,3 +252,82 @@ def test_role_change_audit(api, world):
             assert row.created_at and row.correlation_id == response.headers["X-Correlation-ID"]
             assert row.after_data == {"user_id": "audit-target", "engagement_id": "E1",
                                       "role": "reviewer", "active": active, "outcome": "success"}
+
+
+def test_client_created_audit(api, world):
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+
+    response = api.post(
+        "/clients",
+        json={"name": "Audit Test Client", "tax_id": "0000000095"},
+        headers=bearer(ADMIN),
+    )
+    assert response.status_code == 201, response.text
+    client_id = response.json()["id"]
+    correlation_id = response.headers["X-Correlation-ID"]
+    assert str(UUID(correlation_id)) == correlation_id
+
+    with SessionLocal() as db:
+        event = db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "client_created",
+                AuditLog.entity_id == client_id,
+            )
+        ).one()
+
+        assert event.entity_type == "client"
+        assert event.client_id == client_id
+        assert event.actor == ADMIN
+        assert event.correlation_id == correlation_id
+        assert event.created_at is not None
+        assert event.before_data is None
+        assert event.after_data == {"outcome": "success"}
+
+def test_engagement_created_audit(api, world):
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+    from app.models import Client, Engagement
+
+    with SessionLocal() as db:
+        client_id = db.scalars(select(Client.id).order_by(Client.id)).first()
+        assert client_id is not None
+
+    code = "AUDIT-G4T95"
+    payload = {"client_id": client_id, "code": code}
+    response = api.post("/admin/engagements", json=payload, headers=bearer(ADMIN))
+    assert response.status_code == 201, response.text
+
+    correlation_id = response.headers["X-Correlation-ID"]
+    assert str(UUID(correlation_id)) == correlation_id
+
+    duplicate = api.post("/admin/engagements", json=payload, headers=bearer(ADMIN))
+    assert duplicate.status_code == 409, duplicate.text
+
+    with SessionLocal() as db:
+        assert db.get(Engagement, (client_id, code)) is not None
+
+        events = db.scalars(
+            select(AuditLog).where(
+                AuditLog.client_id == client_id,
+                AuditLog.action == "engagement_created",
+            )
+        ).all()
+        matching = [
+            event for event in events
+            if (event.after_data or {}).get("engagement_id") == code
+        ]
+        assert len(matching) == 1
+        event = matching[0]
+        assert event.entity_type == "engagement"
+        assert event.actor == ADMIN
+        assert event.correlation_id == correlation_id
+        assert event.after_data == {"engagement_id": code, "outcome": "success"}

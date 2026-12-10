@@ -206,17 +206,41 @@ def get_retry_policy(_: User = Depends(current_user)) -> RetryPolicyOut:
     return RetryPolicyOut(**jobs.retry_policy())
 
 
+from uuid import uuid4
+from fastapi import Response
+from .domain_models import AuditLog
+
+
 @app.post("/clients", status_code=201, response_model=ClientOut, responses=_errors(401, 403))
-def create_client(body: ClientIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def create_client(
+    body: ClientIn,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
     """Chỉ administrator được tạo khách hàng (quyết định PO)."""
     require_system(user, CLIENT_CREATE)
+
     client = Client(name=body.name, tax_id=body.tax_id)
     db.add(client)
     db.flush()
-    db.add(TaxEntity(client_id=client.id, tax_id=body.tax_id, legal_name=body.name))
-    db.commit()
-    return ClientOut(id=client.id, name=client.name, tax_id=client.tax_id)
 
+    db.add(TaxEntity(client_id=client.id, tax_id=body.tax_id, legal_name=body.name))
+
+    correlation_id = str(uuid4())
+    db.add(AuditLog(
+        client_id=client.id,
+        entity_type="client",
+        entity_id=client.id,
+        action="client_created",
+        actor=user.name,
+        correlation_id=correlation_id,
+        after_data={"outcome": "success"},
+    ))
+    db.commit()
+
+    response.headers["X-Correlation-ID"] = correlation_id
+    return ClientOut(id=client.id, name=client.name, tax_id=client.tax_id)
 
 @app.post("/clients/{client_id}/entities", status_code=201, response_model=TaxEntityOut,
           responses=_errors(401, 403, 404, 409, overrides={409: "Mã số thuế đã tồn tại trong khách hàng."},))
