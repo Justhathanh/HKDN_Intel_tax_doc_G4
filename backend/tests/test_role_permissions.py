@@ -222,3 +222,33 @@ def test_no_signing_key_configured_rejects_everyone(api, world, monkeypatch):
     token = bearer("mgr-a")
     monkeypatch.delenv("AUTH_JWT_SECRET")
     assert _status(api.get("/me", headers=token)) == (401, "unauthenticated")
+
+
+def test_role_change_audit(api, world):
+    from sqlalchemy import select
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+
+    headers = bearer(ADMIN)
+    body = {"user_id": "audit-target", "client_id": world["client"]["A"],
+            "engagement_id": "E1", "role": "reviewer"}
+    route = "/admin/engagement-roles"
+    created = api.post(route, json=body, headers=headers)
+    assert created.status_code == 201
+    grant_id = created.json()["id"]
+    assert api.post(route, json=body, headers=headers).status_code == 409
+    revoked = api.delete(f"{route}/{grant_id}", headers=headers)
+    assert revoked.status_code == 204
+    assert api.delete(f"{route}/{grant_id}", headers=headers).status_code == 404
+    with SessionLocal() as db:
+        rows = db.scalars(select(AuditLog).where(
+            AuditLog.entity_type == "user_engagement_role", AuditLog.entity_id == str(grant_id)
+        )).all()
+        assert len(rows) == 2
+        by_action = {row.action: row for row in rows}
+        for action, response, active in [("role_granted", created, True), ("role_revoked", revoked, False)]:
+            row = by_action[action]
+            assert row.actor == ADMIN and row.client_id == body["client_id"]
+            assert row.created_at and row.correlation_id == response.headers["X-Correlation-ID"]
+            assert row.after_data == {"user_id": "audit-target", "engagement_id": "E1",
+                                      "role": "reviewer", "active": active, "outcome": "success"}
