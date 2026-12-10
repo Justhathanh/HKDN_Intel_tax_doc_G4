@@ -11,6 +11,7 @@ const STORAGE = {
 };
 
 let authConfigPromise;
+let refreshPromise;
 
 export async function getAuthConfig() {
   if (!authConfigPromise) {
@@ -178,36 +179,46 @@ export async function getAccessToken(config) {
   const expiresAt = Number(sessionStorage.getItem(STORAGE.expiresAt) || 0);
   if (expiresAt > Date.now() + 60_000) return accessToken;
 
-  const refreshToken = sessionStorage.getItem(STORAGE.refreshToken);
-  if (!refreshToken) {
-    clearSession();
-    return null;
-  }
+  if (refreshPromise) return refreshPromise;
 
-  const auth = config || await getAuthConfig();
-  const issuer = auth?.issuer?.replace(/\/+$/, "");
-  if (!issuer || !auth.client_id) {
-    clearSession();
-    return null;
-  }
+  refreshPromise = (async () => {
+    const refreshToken = sessionStorage.getItem(STORAGE.refreshToken);
+    if (!refreshToken) {
+      clearSession();
+      return null;
+    }
 
-  const response = await fetch(`${issuer}/protocol/openid-connect/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({
-      grant_type: "refresh_token",
-      client_id: auth.client_id,
-      refresh_token: refreshToken,
-    }),
-  });
+    const auth = config || await getAuthConfig();
+    const issuer = auth?.issuer?.replace(/\/+$/, "");
+    if (!issuer || !auth.client_id) {
+      clearSession();
+      return null;
+    }
 
-  const tokens = await response.json();
-  if (!response.ok || !tokens.access_token) {
-    clearSession();
-    return null;
+    const response = await fetch(`${issuer}/protocol/openid-connect/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: auth.client_id,
+        refresh_token: refreshToken,
+      }),
+    });
+
+    const tokens = await response.json();
+    if (!response.ok || !tokens.access_token) {
+      clearSession();
+      return null;
+    }
+    saveTokens(tokens);
+    return tokens.access_token;
+  })();
+
+  try {
+    return await refreshPromise;
+  } finally {
+    refreshPromise = null;
   }
-  saveTokens(tokens);
-  return tokens.access_token;
 }
 
 export async function logout(config) {
