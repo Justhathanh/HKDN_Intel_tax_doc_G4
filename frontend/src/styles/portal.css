@@ -978,3 +978,8 @@ tbody tr:hover {
     transition: none !important;
   }
 }
+
+
+/* Authenticated upload form */
+.field-label{display:grid;gap:8px;margin:18px 0;color:#334155;font-weight:600}
+.field-label select{width:100%;max-width:620px;padding:12px 14px;border:1px solid #cbd5e1;border-radius:9px;background:#fff;color:#172b45}
