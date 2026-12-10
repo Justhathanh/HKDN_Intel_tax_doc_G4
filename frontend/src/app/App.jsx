@@ -1,555 +1,429 @@
-
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
-  BrowserRouter, Routes, Route, Navigate,
-  NavLink, useNavigate, useLocation
+  BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate,
 } from "react-router-dom";
-
 import {
-  LayoutDashboard, Users, ShieldCheck, Building2,
-  History, ScrollText, LockKeyhole, FolderOpen,
-  UploadCloud, Files, ScanText, BriefcaseBusiness,
-  ChartNoAxesCombined, ArrowUpRight, ChevronRight,
-  LogOut, UserRound, Activity, Database, Clock,
-  FileCheck, AlertCircle, Info, Inbox, X
+  Activity, ArrowUpRight, Building2, ChevronRight, Clock, Database,
+  FileCheck, Files, History, LayoutDashboard, LogOut, ShieldCheck,
+  UploadCloud, UserRound, Users,
 } from "lucide-react";
-
-import { roles, pages } from "../auth/permissions";
-import { ACCEPT, validateFile, messageFor } from "../uploadDocument";
-import { pilotCompanies } from "../data/pilotCompanies";
+import { roleLabels, roleMenus, pages } from "../auth/permissions";
+import {
+  clearSession, completeOidcCallback, getAccessToken, getAuthConfig,
+  loginWithDev, loginWithKeycloak, logout,
+} from "../auth/oidc";
+import { apiRequest } from "../services/api";
+import { createBatch, listClients } from "../services/clientService";
+import { ACCEPT, messageFor, uploadDocument, validateFile } from "../uploadDocument";
 import Clients from "../pages/Clients/Clients";
 import "../styles/portal.css";
 
 const icons = {
-  users: Users,
-  permissions: ShieldCheck,
   clients: Building2,
-  jobs: History,
-  audit: ScrollText,
-  security: LockKeyhole,
-  batches: FolderOpen,
   upload: UploadCloud,
   documents: Files,
-  review: ScanText,
-  engagements: BriefcaseBusiness,
-  reports: ChartNoAxesCombined,
+  jobs: History,
+  review: FileCheck,
+  engagements: Users,
+  permissions: ShieldCheck,
 };
 
-const stats = {
-  administrator: [
-    "Tài khoản", "Khách hàng",
-    "Job thất bại", "Sự kiện bảo mật"
-  ],
-  requester: [
-    "Đã gửi", "Đang xử lý",
-    "Chờ duyệt", "Thất bại"
-  ],
-  reviewer: [
-    "Chờ duyệt", "Đã duyệt",
-    "Từ chối", "Cần bổ sung"
-  ],
-  engagement_manager: [
-    "Engagement", "Hồ sơ thuế",
-    "Chờ duyệt", "Hoàn thành"
-  ],
-};
+function rolesFor(me) {
+  return [...new Set([
+    ...(me?.system_roles || []),
+    ...(me?.engagements || []).flatMap((item) => item.roles || []),
+  ])];
+}
 
-const descriptions = {
-  users: "Quản lý tài khoản người dùng nội bộ.",
-  permissions: "Quản lý quyền truy cập theo công ty và Engagement.",
-  clients: "Quản lý danh sách khách hàng Pilot.",
-  jobs: "Theo dõi tiến trình xử lý, Retry và Dead Letter.",
-  audit: "Theo dõi nhật ký hoạt động của hệ thống.",
-  security: "Giám sát các sự kiện an toàn và bảo mật.",
-  batches: "Quản lý hồ sơ chứng từ theo kỳ thuế.",
-  upload: "Tiếp nhận và kiểm tra chứng từ thuế.",
-  documents: "Tra cứu chứng từ trong phạm vi được cấp quyền.",
-  review: "Đối chiếu chứng từ gốc và kết quả OCR.",
-  engagements: "Quản lý hợp đồng và phạm vi dịch vụ.",
-  reports: "Theo dõi tiến độ và chất lượng xử lý.",
-};
+function menusFor(me) {
+  return [...new Set(rolesFor(me).flatMap((role) => roleMenus[role] || []))];
+}
 
-const columns = {
-  users: ["Tài khoản", "Vai trò", "Trạng thái"],
-  permissions: ["Tài khoản", "Client", "Engagement", "Vai trò"],
-  jobs: ["Job ID", "Chứng từ", "Trạng thái", "Retry"],
-  audit: ["Thời gian", "Người dùng", "Hành động"],
-  security: ["Thời gian", "Sự kiện", "Mức độ"],
-  batches: ["Mã lô", "Khách hàng", "Kỳ thuế", "Trạng thái"],
-  documents: ["Tên file", "Loại", "Trạng thái"],
-  review: ["Chứng từ", "Trạng thái", "Người kiểm duyệt"],
-  engagements: ["Mã Engagement", "Khách hàng", "Trạng thái"],
-  reports: ["Chỉ số", "Giá trị"],
-};
-
-function PageHeading({ title, description, Icon }) {
+function LoginPage({ config, error, onLogin, onDevLogin, busy }) {
+  const [userId, setUserId] = useState("");
+  const isDev = config?.mode === "dev";
   return (
-    <div className="enterprise-heading">
-      <div>
-        <div className="eyebrow">THTAX WORKSPACE</div>
-        <h1>{title}</h1>
-        <p className="muted">{description}</p>
+    <div className="login">
+      <div className="loginbrand">
+        <div className="logo">TH</div>
+        <div className="hero-label">ENTERPRISE PLATFORM</div>
+        <h1>THTAX</h1>
+        <p>Intelligent Tax Document Ingestion</p>
+        <p>Hệ thống quản lý chứng từ thuế nội bộ.</p>
+        <div className="login-features">
+          <div><ShieldCheck /> Xác thực tập trung và phân quyền</div>
+          <div><Files /> Tiếp nhận và xử lý chứng từ</div>
+          <div><Database /> Bảo toàn dữ liệu và bằng chứng gốc</div>
+        </div>
       </div>
-      <div className="heading-icon">
-        <Icon size={27} />
+      <div className="loginform">
+        <span className="tag">{isDev ? "DEVELOPMENT LOGIN" : "SECURE WORKSPACE"}</span>
+        <h1>Đăng nhập THTAX</h1>
+        <p className="muted">
+          {isDev
+            ? "Đăng nhập phát triển bằng mã người dùng đã được cấp quyền trong Backend."
+            : "Bạn sẽ được chuyển đến Keycloak để xác thực tài khoản và MFA."}
+        </p>
+        {error && <div className="notice" role="alert">{error}</div>}
+        {isDev ? (
+          <form onSubmit={(event) => { event.preventDefault(); onDevLogin(userId); }}>
+            <label>
+              Mã người dùng
+              <input
+                value={userId}
+                onChange={(event) => setUserId(event.target.value)}
+                placeholder="Nhập user_id đã được cấp role"
+                autoComplete="username"
+                required
+              />
+            </label>
+            <button disabled={busy || !userId.trim()}>{busy ? "Đang xác thực..." : "Đăng nhập"}</button>
+          </form>
+        ) : (
+          <button onClick={onLogin} disabled={busy || config?.mode !== "oidc"}>
+            {busy ? "Đang chuyển đến Keycloak..." : "Đăng nhập bằng Keycloak"}
+          </button>
+        )}
+        {config?.mode === "none" && (
+          <div className="notice">Backend chưa cấu hình Keycloak hoặc chế độ đăng nhập phát triển.</div>
+        )}
+        <div className="login-disclaimer">
+          <ShieldCheck size={18} />
+          <span>Quyền truy cập được Backend xác minh ở từng API. Frontend không tự cấp quyền.</span>
+        </div>
       </div>
     </div>
   );
 }
 
-function Upload() {
-  const [files, setFiles] = useState([]);
+function Dashboard({ me, menus }) {
+  const [clients, setClients] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    listClients()
+      .then((data) => { if (active) setClients(data || []); })
+      .catch((err) => { if (active) setError(err.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const engagementCount = (me.engagements || []).length;
+  const cards = [
+    { label: "Khách hàng được truy cập", value: loading ? "—" : clients.length, icon: Building2 },
+    { label: "Engagement được phân công", value: engagementCount, icon: Users },
+    { label: "Vai trò đang hiệu lực", value: rolesFor(me).length, icon: ShieldCheck },
+    { label: "Trạng thái xác thực", value: "Đã xác thực", icon: FileCheck },
+  ];
 
   return (
-    <>
-      <div className="panel">
-        <h2>Tiếp nhận chứng từ</h2>
-        <p className="muted">
-          PDF, JPG, PNG, XML · Tối đa 20 MiB.
-          PDF tối đa 30 trang do Backend kiểm tra.
-        </p>
-
-        <label className="drop premium-drop">
-          <UploadCloud size={48} />
-          <strong>Chọn chứng từ từ máy tính</strong>
-          <span>Hỗ trợ lựa chọn nhiều tài liệu</span>
-          <input
-            type="file"
-            multiple
-            accept={ACCEPT}
-            onChange={e => setFiles(Array.from(e.target.files))}
-          />
-        </label>
-
-        <h2>Danh sách đã chọn ({files.length})</h2>
-
-        {files.length === 0 && (
-          <p className="empty">Chưa chọn chứng từ.</p>
-        )}
-
-        {files.map((file, index) => {
-          const err = validateFile(file);
-
-          return (
-            <div className="file" key={index}>
-              <Files size={22} />
-              <div className="file-name">
-                <strong>{file.name}</strong>
-                <small>
-                  {(file.size / 1024 / 1024).toFixed(2)} MB
-                </small>
-              </div>
-              <span>
-                {err ? messageFor(err, err) : "Đạt kiểm tra sơ bộ"}
-              </span>
-              <button
-                className="icon-button"
-                aria-label="Xóa chứng từ"
-                onClick={() => setFiles(old =>
-                  old.filter((_, i) => i !== index)
-                )}
-              >
-                <X size={18} />
-              </button>
-            </div>
-          );
-        })}
-
-        <div className="upload-actions">
-          <button
-            className="secondary"
-            onClick={() => setFiles([])}
-          >
-            Xóa danh sách
-          </button>
-          <button disabled>Gửi chứng từ</button>
-        </div>
-
-        <p className="muted">
-          Chưa kết nối xác thực và danh sách batch từ Backend.
-        </p>
-      </div>
-    </>
-  );
-}
-
-function Page({ id }) {
-  if (id === "clients") return <Clients />;
-
-  const Icon = icons[id] || Files;
-
-  return (
-    <>
-      <PageHeading
-        title={pages[id]}
-        description={descriptions[id]}
-        Icon={Icon}
-      />
-
-      {id === "upload" ? <Upload /> : (
-        <>
-          <div className="overview-strip">
-            {["Tổng dữ liệu", "Đang xử lý", "Hoàn thành"].map(
-              (label, i) => (
-                <div className="panel mini-stat" key={label}>
-                  <span className="muted">{label}</span>
-                  <strong>—</strong>
-                  <small>Chờ dữ liệu Backend</small>
-                </div>
-              )
-            )}
-          </div>
-
-          <div className="panel">
-            <div className="toolbar">
-              <div>
-                <h2>{pages[id]}</h2>
-                <p className="muted">Danh sách dữ liệu nghiệp vụ</p>
-              </div>
-              <span className="tag">Chưa kết nối API</span>
-            </div>
-
-            <div className="tablewrap">
-              <table>
-                <thead>
-                  <tr>
-                    {columns[id].map(column => (
-                      <th key={column}>{column}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td colSpan={columns[id].length}>
-                      <div className="empty-state">
-                        <Inbox size={44} />
-                        <h3>Chưa có dữ liệu</h3>
-                        <p>
-                          Dữ liệu sẽ hiển thị sau khi
-                          tích hợp Backend.
-                        </p>
-                      </div>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </>
-      )}
-    </>
-  );
-}
-
-function Dashboard({ role }) {
-  const StatIcons = [Database, Building2, Clock, FileCheck];
-  const allowedClients = roles[role].menus.includes("clients");
-
-  return (
-    <>
+    <section>
       <div className="dashboard-hero">
         <div>
           <div className="hero-label">THTAX ENTERPRISE</div>
           <h1>Không gian làm việc</h1>
-          <p>{roles[role].label}</p>
-          <span>
-            Quản lý chứng từ thuế tập trung và theo dõi
-            quy trình xử lý thông minh.
-          </span>
+          <p>{me.user_id}</p>
+          <span>Dữ liệu và chức năng được giới hạn theo quyền Backend cấp.</span>
         </div>
-        <div className="hero-art">
-          <ShieldCheck size={100} strokeWidth={1} />
-        </div>
+        <div className="hero-art"><ShieldCheck size={88} strokeWidth={1} /></div>
       </div>
-
-      <div className="section-heading">
-        <h2>Tổng quan nghiệp vụ</h2>
-        <span className="tag">Pilot Workspace</span>
-      </div>
-
+      {error && <div className="notice">{error}</div>}
       <div className="stats">
-        {stats[role].map((label, index) => {
-          const Icon = StatIcons[index];
-          const isClient = label === "Khách hàng";
-
-          return (
-            <div className="panel stat" key={label}>
-              <div className={`stat-icon tone-${index}`}>
-                <Icon size={23} />
-              </div>
-              <p>{label}</p>
-              <strong>
-                {isClient ? pilotCompanies.length : "—"}
-              </strong>
-              <small>
-                {isClient ? "Dataset mẫu" : "Chờ dữ liệu Backend"}
-              </small>
-            </div>
-          );
-        })}
+        {cards.map(({ label, value, icon: Icon }, index) => (
+          <div className="panel stat" key={label}>
+            <div className={`stat-icon tone-${index}`}><Icon size={22} /></div>
+            <p>{label}</p>
+            <strong>{value}</strong>
+            <small>{label === "Trạng thái xác thực" ? "Keycloak / JWT" : "Nguồn: Backend /me"}</small>
+          </div>
+        ))}
       </div>
-
-      <div className="dashboard-grid">
-        <div className="panel">
-          <div className="toolbar">
-            <div>
-              <h2>Hiệu suất xử lý</h2>
-              <p className="muted">Theo dõi hoạt động hệ thống</p>
-            </div>
-            <Activity size={22} />
-          </div>
-
-          <div className="chart-placeholder">
-            <ChartNoAxesCombined size={42} />
-            <strong>Chưa có dữ liệu thống kê</strong>
-            <small>Chờ kết nối API xử lý chứng từ</small>
-          </div>
-
-          <div className="chart-days">
-            {["T2", "T3", "T4", "T5", "T6", "T7", "CN"].map(
-              day => <span key={day}>{day}</span>
-            )}
-          </div>
-        </div>
-
-        <div className="panel">
-          <h2>Quy trình nghiệp vụ</h2>
-          <p className="muted">Vòng đời xử lý chứng từ</p>
-
-          {[
-            "Tiếp nhận chứng từ",
-            "Kiểm tra và xác thực",
-            "OCR và trích xuất",
-            "Kiểm duyệt",
-            "Hoàn thành hồ sơ"
-          ].map((step, index) => (
-            <div className="workflow-step" key={step}>
-              <span>{index + 1}</span>
-              <strong>{step}</strong>
-              <ChevronRight size={16} />
-            </div>
-          ))}
-        </div>
-      </div>
-
       <div className="panel">
-        <h2>Truy cập nhanh</h2>
-        <p className="muted">Các chức năng theo vai trò hiện tại</p>
-
+        <div className="toolbar">
+          <div><h2>Quyền đang hiệu lực</h2><p className="muted">Đọc trực tiếp từ Backend, không chọn role thủ công.</p></div>
+          <span className="tag">RBAC</span>
+        </div>
         <div className="quick">
-          {roles[role].menus.map(id => {
+          {rolesFor(me).map((role) => <span className="tag" key={role}>{roleLabels[role] || role}</span>)}
+          {rolesFor(me).length === 0 && <p className="empty">Tài khoản chưa được cấp vai trò.</p>}
+        </div>
+      </div>
+      <div className="panel">
+        <div className="toolbar">
+          <div><h2>Truy cập nhanh</h2><p className="muted">Các chức năng tài khoản được phép sử dụng.</p></div>
+          <Activity size={22} />
+        </div>
+        <div className="quick">
+          {menus.map((id) => {
             const Icon = icons[id] || Files;
-
-            return (
-              <NavLink key={id} to={"/" + id}>
-                <Icon size={23} />
-                <strong>{pages[id]}</strong>
-                <ArrowUpRight size={17} />
-              </NavLink>
-            );
+            return <NavLink key={id} to={`/${id}`}><Icon size={21} /><strong>{pages[id]}</strong><ArrowUpRight size={16} /></NavLink>;
           })}
         </div>
       </div>
-
-      {allowedClients && (
-        <div className="panel">
-          <div className="toolbar">
-            <h2>Khách hàng Pilot</h2>
-            <NavLink to="/clients">Xem tất cả →</NavLink>
-          </div>
-
-          {pilotCompanies.map(company => (
-            <div className="company-row" key={company.taxId}>
-              <div className="company-avatar">
-                <Building2 size={22} />
-              </div>
-              <div className="company-info">
-                <strong>{company.name}</strong>
-                <small>MST: {company.taxId}</small>
-              </div>
-              <span>{company.industry}</span>
-              <span className="tag">Dữ liệu mẫu</span>
-            </div>
-          ))}
-        </div>
-      )}
-
-      <div className="panel">
-        <h2>Hoạt động gần đây</h2>
-        <div className="empty-state">
-          <History size={36} />
-          <p>Chưa có nhật ký hoạt động từ Backend.</p>
-        </div>
-      </div>
-    </>
+    </section>
   );
 }
 
+function UploadPage({ me }) {
+  const [clients, setClients] = useState([]);
+  const [clientId, setClientId] = useState("");
+  const [engagementId, setEngagementId] = useState("");
+  const [files, setFiles] = useState([]);
+  const [results, setResults] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    listClients()
+      .then((data) => {
+        if (!active) return;
+        setClients(data || []);
+        const first = (data || []).find((item) => item.engagements?.some((eng) =>
+          eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+        ));
+        if (first) {
+          setClientId(first.id);
+          const engagement = first.engagements.find((item) =>
+            item.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+          );
+          setEngagementId(engagement?.engagement_id || "");
+        }
+      })
+      .catch((err) => { if (active) setError(err.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+
+  const availableClients = clients.filter((client) =>
+    client.engagements?.some((eng) =>
+      eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+    )
+  );
+  const selectedClient = availableClients.find((item) => item.id === clientId);
+  const engagements = (selectedClient?.engagements || []).filter((eng) =>
+    eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+  );
+
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    setResults([]);
+    const invalid = files.find((file) => validateFile(file));
+    if (invalid) {
+      setError(messageFor(validateFile(invalid), "File không hợp lệ."));
+      return;
+    }
+    if (!clientId || !engagementId || files.length === 0) {
+      setError("Hãy chọn khách hàng, engagement và ít nhất một chứng từ.");
+      return;
+    }
+
+    setUploading(true);
+    try {
+      const batch = await createBatch({ client_id: clientId, engagement_id: engagementId });
+      const token = await getAccessToken();
+      const uploaded = [];
+      for (const file of files) {
+        try {
+          const receipt = await uploadDocument(
+            batch.id,
+            file,
+            crypto.randomUUID(),
+            { Authorization: `Bearer ${token}` },
+          );
+          uploaded.push({ file: file.name, ok: true, receipt });
+        } catch (err) {
+          uploaded.push({ file: file.name, ok: false, error: err.message || "Upload thất bại." });
+        }
+      }
+      setResults(uploaded);
+      if (uploaded.every((item) => item.ok)) setFiles([]);
+    } catch (err) {
+      setError(err.message || "Không thể tạo batch hoặc upload chứng từ.");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  return (
+    <section>
+      <div className="enterprise-heading">
+        <div><div className="eyebrow">DOCUMENT INTAKE</div><h1>Tiếp nhận chứng từ</h1><p className="muted">Tạo batch theo engagement được cấp quyền và gửi file gốc đến Backend.</p></div>
+      </div>
+      <div className="panel">
+        {error && <div className="notice" role="alert">{error}</div>}
+        {loading ? <p className="empty">Đang tải khách hàng và engagement...</p> : (
+          <form onSubmit={submit}>
+            <label className="field-label">Khách hàng
+              <select value={clientId} onChange={(event) => {
+                const next = availableClients.find((item) => item.id === event.target.value);
+                setClientId(event.target.value);
+                setEngagementId(next?.engagements?.find((eng) =>
+                  eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+                )?.engagement_id || "");
+              }} required>
+                <option value="">Chọn khách hàng</option>
+                {availableClients.map((client) => <option key={client.id} value={client.id}>{client.name} — {client.tax_id}</option>)}
+              </select>
+            </label>
+            <label className="field-label">Engagement
+              <select value={engagementId} onChange={(event) => setEngagementId(event.target.value)} required>
+                <option value="">Chọn engagement</option>
+                {engagements.map((eng) => <option key={eng.engagement_id} value={eng.engagement_id}>{eng.engagement_id}</option>)}
+              </select>
+            </label>
+            <label className="drop premium-drop">
+              <UploadCloud size={40} />
+              <strong>Chọn chứng từ PDF, JPG, PNG hoặc XML</strong>
+              <span>Tối đa 20 MiB mỗi file. PDF tối đa 30 trang do Backend kiểm tra.</span>
+              <input type="file" multiple accept={ACCEPT} onChange={(event) => setFiles(Array.from(event.target.files || []))} />
+            </label>
+            {files.map((file) => (
+              <div className="file" key={`${file.name}-${file.lastModified}`}>
+                <Files size={20} /><strong>{file.name}</strong>
+                <span>{(file.size / 1024 / 1024).toFixed(2)} MiB</span>
+                <span>{validateFile(file) ? messageFor(validateFile(file), "Không hợp lệ") : "Sẵn sàng"}</span>
+              </div>
+            ))}
+            <div className="upload-actions">
+              <button type="button" className="secondary" onClick={() => setFiles([])} disabled={uploading}>Xóa danh sách</button>
+              <button type="submit" disabled={uploading || !files.length || !engagementId}>{uploading ? "Đang tải lên..." : "Tạo batch và gửi chứng từ"}</button>
+            </div>
+          </form>
+        )}
+        {!loading && availableClients.length === 0 && <p className="empty">Tài khoản chưa được cấp quyền requester hoặc engagement_manager trong engagement nào.</p>}
+      </div>
+      {results.length > 0 && <div className="panel">
+        <h2>Kết quả tiếp nhận</h2>
+        {results.map((item) => <div className="file" key={item.file}>
+          <strong>{item.file}</strong>
+          <span>{item.ok ? `Đã nhận — ${item.receipt.status}` : item.error}</span>
+        </div>)}
+      </div>}
+    </section>
+  );
+}
+
+function Placeholder({ title }) {
+  return <section><div className="enterprise-heading"><div><div className="eyebrow">THTAX WORKSPACE</div><h1>{title}</h1><p className="muted">API nghiệp vụ này chưa được nối vào màn hình hiện tại.</p></div></div><div className="panel"><p className="empty">Chức năng đang chờ hoàn thiện API và giao diện nghiệp vụ.</p></div></section>;
+}
+
 function Portal() {
-  const [role, setRole] = useState(null);
-  const [choice, setChoice] = useState("requester");
-  const nav = useNavigate();
+  const [auth, setAuth] = useState({ status: "loading", config: null, me: null, error: "" });
+  const [busy, setBusy] = useState(false);
+  const [loginError, setLoginError] = useState("");
+  const navigate = useNavigate();
   const location = useLocation();
 
-  const currentPage = location.pathname.slice(1);
-  const pageName = pages[currentPage] || "Dashboard";
+  useEffect(() => {
+    let active = true;
+    async function initialize() {
+      try {
+        const config = await getAuthConfig();
+        await completeOidcCallback(config);
+        const token = await getAccessToken(config);
+        if (!token) {
+          if (active) setAuth({ status: "anonymous", config, me: null, error: "" });
+          return;
+        }
+        const me = await apiRequest("/me");
+        if (active) setAuth({ status: "authenticated", config, me, error: "" });
+      } catch (error) {
+        clearSession();
+        if (active) setAuth({ status: "anonymous", config: null, me: null, error: error.message || "Không thể khởi tạo phiên đăng nhập." });
+      }
+    }
+    initialize();
+    return () => { active = false; };
+  }, []);
 
-  if (!role) {
-    return (
-      <div className="login">
-        <div className="loginbrand">
-          <div className="logo">TH</div>
-          <div className="hero-label">ENTERPRISE PLATFORM</div>
-          <h1>THTAX</h1>
-          <p>Intelligent Tax Document Ingestion</p>
-          <p>Hệ thống quản lý chứng từ thuế nội bộ</p>
+  const menus = useMemo(() => menusFor(auth.me), [auth.me]);
 
-          <div className="login-features">
-            <div><ShieldCheck /> Kiểm soát và bảo mật</div>
-            <div><ScanText /> Xử lý chứng từ thông minh</div>
-            <div><Database /> Quản lý dữ liệu tập trung</div>
-          </div>
-        </div>
-
-        <form
-          className="loginform"
-          onSubmit={e => {
-            e.preventDefault();
-            setRole(choice);
-            nav("/", { replace: true });
-          }}
-        >
-          <span className="tag">PILOT WORKSPACE</span>
-          <h1>Chào mừng trở lại</h1>
-          <p className="muted">
-            Truy cập không gian làm việc THTAX.
-          </p>
-
-          <label>
-            Vai trò làm việc
-            <select
-              value={choice}
-              onChange={e => setChoice(e.target.value)}
-            >
-              {Object.entries(roles).map(([id, item]) => (
-                <option key={id} value={id}>
-                  {item.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <button>Truy cập hệ thống →</button>
-
-          <div className="login-disclaimer">
-            <Info size={18} />
-            <span>
-              Môi trường mô phỏng. Chưa tích hợp
-              đăng nhập xác thực.
-            </span>
-          </div>
-        </form>
-      </div>
-    );
+  async function handleDevLogin(userId) {
+    setBusy(true);
+    setLoginError("");
+    try {
+      await loginWithDev(userId);
+      const me = await apiRequest("/me");
+      setAuth((current) => ({ ...current, status: "authenticated", me }));
+    } catch (error) {
+      clearSession();
+      setLoginError(error.message);
+    } finally {
+      setBusy(false);
+    }
   }
+
+  async function handleLogin() {
+    setBusy(true);
+    setLoginError("");
+    try {
+      await loginWithKeycloak(auth.config);
+    } catch (error) {
+      setLoginError(error.message);
+      setBusy(false);
+    }
+  }
+
+  async function handleLogout() {
+    await logout(auth.config);
+  }
+
+  if (auth.status === "loading") {
+    return <div className="login"><div className="loginform"><h1>Đang khởi tạo THTAX...</h1><p className="muted">Đang kiểm tra cấu hình xác thực và phiên làm việc.</p></div></div>;
+  }
+
+  if (auth.status !== "authenticated") {
+    return <LoginPage config={auth.config} error={loginError || auth.error} onLogin={handleLogin} onDevLogin={handleDevLogin} busy={busy} />;
+  }
+
+  const roleNames = rolesFor(auth.me);
+  if (roleNames.length === 0) {
+    return <div className="login"><div className="loginform">
+      <span className="tag">AUTHENTICATED</span><h1>Chưa được cấp quyền</h1>
+      <p className="muted">Tài khoản {auth.me.user_id} đã xác thực nhưng chưa có system role hoặc engagement role.</p>
+      <button onClick={handleLogout}>Đăng xuất</button>
+    </div></div>;
+  }
+
+  const currentPage = location.pathname.split("/").filter(Boolean)[0] || "dashboard";
+  const pageName = pages[currentPage] || "Dashboard";
 
   return (
     <div className="shell">
       <aside>
-        <div className="brand">
-          <div className="logo">TH</div>
-          <div>
-            <b>THTAX</b>
-            <small>Enterprise Platform</small>
-          </div>
-        </div>
-
+        <div className="brand"><div className="logo">TH</div><div><b>THTAX</b><small>Enterprise Platform</small></div></div>
         <div className="navlabel">KHÔNG GIAN LÀM VIỆC</div>
-
         <nav>
-          <NavLink to="/" end>
-            <LayoutDashboard size={20} />
-            Dashboard
-          </NavLink>
-
-          {roles[role].menus.map(id => {
+          <NavLink to="/" end><LayoutDashboard size={19} />Dashboard</NavLink>
+          {menus.map((id) => {
             const Icon = icons[id] || Files;
-
-            return (
-              <NavLink key={id} to={"/" + id}>
-                <Icon size={20} />
-                {pages[id]}
-              </NavLink>
-            );
+            return <NavLink key={id} to={`/${id}`}><Icon size={19} />{pages[id]}</NavLink>;
           })}
         </nav>
-
         <footer>
-          <div className="sidebar-profile">
-            <UserRound size={23} />
-            <div>
-              <strong>{roles[role].label}</strong>
-              <small>Pilot Workspace</small>
-            </div>
-          </div>
+          <div className="sidebar-profile"><UserRound size={22} /><div><strong>{auth.me.user_id}</strong><small>{roleNames.map((role) => roleLabels[role] || role).join(", ")}</small></div></div>
         </footer>
       </aside>
-
       <div className="workspace">
         <header>
-          <div className="breadcrumbs">
-            Workspace <ChevronRight size={15} /> {pageName}
-          </div>
-
-          <div className="header-actions">
-            <span className="tag">DEMO</span>
-            <div className="header-avatar">
-              <UserRound size={20} />
-            </div>
-            <b>{roles[role].label}</b>
-            <button
-              className="secondary logout-button"
-              onClick={() => {
-                setRole(null);
-                nav("/", { replace: true });
-              }}
-            >
-              <LogOut size={17} /> Đăng xuất
-            </button>
-          </div>
+          <div className="breadcrumbs">Workspace <ChevronRight size={15} /> {pageName}</div>
+          <div className="header-actions"><span className="tag">AUTHENTICATED</span><UserRound size={19} /><b>{auth.me.user_id}</b><button className="secondary logout-button" onClick={handleLogout}><LogOut size={16} />Đăng xuất</button></div>
         </header>
-
         <main>
-          <div className="notice">
-            <AlertCircle size={17} />
-            Môi trường mô phỏng giao diện.
-            Không sử dụng chứng từ thật.
-          </div>
-
+          <div className="notice"><ShieldCheck size={16} /> Quyền được Backend xác minh ở từng API. Giao diện chỉ hiển thị chức năng theo /me.</div>
           <Routes>
-            <Route index element={<Dashboard role={role} />} />
-
-            {Object.keys(pages).map(id => (
-              <Route
-                key={id}
-                path={id}
-                element={
-                  roles[role].menus.includes(id)
-                    ? <Page id={id} />
-                    : (
-                      <div className="panel">
-                        <h1>403 — Không có quyền</h1>
-                        <NavLink to="/">Về Dashboard</NavLink>
-                      </div>
-                    )
-                }
-              />
-            ))}
-
-            <Route
-              path="*"
-              element={<Navigate to="/" replace />}
-            />
+            <Route index element={<Dashboard me={auth.me} menus={menus} />} />
+            {menus.map((id) => <Route key={id} path={id} element={
+              id === "clients" ? <Clients /> :
+              id === "upload" ? <UploadPage me={auth.me} /> :
+              <Placeholder title={pages[id]} />
+            } />)}
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
       </div>
@@ -558,9 +432,5 @@ function Portal() {
 }
 
 export default function App() {
-  return (
-    <BrowserRouter>
-      <Portal />
-    </BrowserRouter>
-  );
+  return <BrowserRouter><Portal /></BrowserRouter>;
 }
