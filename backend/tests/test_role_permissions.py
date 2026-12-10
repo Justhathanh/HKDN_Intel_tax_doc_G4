@@ -209,9 +209,10 @@ def test_unsigned_token_is_rejected(api, world):
     assert _status(r) == (401, "unauthenticated")
 
 
-def test_dev_token_endpoint_only_in_dev_mode(api, monkeypatch):
+def test_dev_token_endpoint_only_in_dev_mode(api, world, monkeypatch):
     assert api.post("/auth/dev-token", json={"user_id": "req-a"}).status_code == 404
     monkeypatch.setenv("AUTH_DEV_LOGIN", "1")
+    monkeypatch.setenv("AUTH_DEV_USERS", "req-a")
     r = api.post("/auth/dev-token", json={"user_id": "req-a"})
     assert r.status_code == 200 and r.json()["token_type"] == "Bearer"
     me = api.get("/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"})

@@ -47,7 +47,7 @@ class DevTokenIn(BaseModel):
 
 
 class AuthConfigOut(BaseModel):
-    mode: str = Field(description="oidc: đăng nhập qua Keycloak; dev: POST /auth/dev-token; none: chưa cấu hình")
+    mode: str = Field(description="oidc: đăng nhập qua Keycloak; password: đăng nhập bằng tài khoản và mật khẩu")
     issuer: str | None = None
     client_id: str | None = None
     audience: str | None = None
