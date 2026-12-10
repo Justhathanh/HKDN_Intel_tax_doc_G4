@@ -1,4 +1,4 @@
-import { getAccessToken } from "../auth/oidc";
+import { clearSession, getAccessToken } from "../auth/oidc";
 
 export const API_BASE = (import.meta.env.VITE_API || "http://localhost:8000").replace(/\/+$/, "");
 
@@ -38,6 +38,7 @@ export async function apiRequest(path, options = {}) {
     : await response.text();
 
   if (!response.ok) {
+    if (response.status === 401) clearSession();
     const message = typeof payload === "object" && payload
       ? (payload.message || payload.detail || payload.error_code || "Backend trả về lỗi.")
       : (payload || "Backend trả về lỗi.");
