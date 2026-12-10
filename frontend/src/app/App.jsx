@@ -1,16 +1,21 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate,
 } from "react-router-dom";
 import {
-  Activity, ArrowUpRight, Building2, ChevronRight, Clock, Database,
+  Activity, ArrowUpRight, Building2, ChevronRight, Database,
   FileCheck, Files, History, LayoutDashboard, LogOut, ShieldCheck,
   UploadCloud, UserRound, Users,
 } from "lucide-react";
 import { roleLabels, roleMenus, pages } from "../auth/permissions";
 import {
-  clearSession, completeOidcCallback, getAccessToken, getAuthConfig,
-  loginWithDev, loginWithKeycloak, logout,
+  clearSession,
+  completeOidcCallback,
+  getAccessToken,
+  getAuthConfig,
+  loginWithPassword,
+  loginWithKeycloak,
+  logout,
 } from "../auth/oidc";
 import { apiRequest } from "../services/api";
 import { createBatch, listClients } from "../services/clientService";
@@ -39,9 +44,63 @@ function menusFor(me) {
   return [...new Set(rolesFor(me).flatMap((role) => roleMenus[role] || []))];
 }
 
-function LoginPage({ config, error, onLogin, onDevLogin, busy }) {
-  const [userId, setUserId] = useState("");
-  const isDev = config?.mode === "dev";
+// ---- Danh sách "Kết quả tiếp nhận": luôn GỘP, không bao giờ ghi đè ----
+function fromManifest(item, batchId) {
+  return {
+    batchId,
+    file: item.file_name,
+    ok: ["accepted", "duplicate"].includes(item.outcome),
+    outcome: item.outcome,
+    status: item.status || item.outcome,
+    error: item.reason || item.outcome,
+    submissionId: item.submission_id,
+    documentId: item.document_id,
+    receivedAt: item.received_at,
+  };
+}
+
+function resultKey(item) {
+  if (item.local) return `local:${item.localId}`;
+  return [
+    "m",
+    item.batchId,
+    item.submissionId ?? "",
+    item.documentId ?? "",
+    item.file,
+    item.outcome,
+  ].join(":");
+}
+
+function mergeResults(current, incoming) {
+  // Bản ghi cục bộ (fallback / lỗi mạng) sẽ được thay bằng bản từ Backend khi đã có.
+  const persistedFiles = new Set(
+    incoming
+      .filter((item) => !item.local && item.ok)
+      .map((item) => `${item.batchId}:${item.file}`)
+  );
+
+  const merged = new Map();
+  [...current, ...incoming].forEach((item) => {
+    if (item.local && persistedFiles.has(`${item.batchId}:${item.file}`)) return;
+    const key = resultKey(item);
+    merged.set(key, { ...merged.get(key), ...item });
+  });
+
+  return [...merged.values()];
+}
+
+function LoginPage({ config, error, onLogin, busy }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+
+  const isPassword = config?.mode === "password";
+  const isOidc = config?.mode === "oidc";
+
+  async function submit(event) {
+    event.preventDefault();
+    await onLogin(username, password);
+  }
+
   return (
     <div className="login">
       <div className="loginbrand">
@@ -50,46 +109,75 @@ function LoginPage({ config, error, onLogin, onDevLogin, busy }) {
         <h1>THTAX</h1>
         <p>Intelligent Tax Document Ingestion</p>
         <p>Hệ thống quản lý chứng từ thuế nội bộ.</p>
+
         <div className="login-features">
-          <div><ShieldCheck /> Xác thực tập trung và phân quyền</div>
+          <div><ShieldCheck /> Xác thực và phân quyền tập trung</div>
           <div><Files /> Tiếp nhận và xử lý chứng từ</div>
           <div><Database /> Bảo toàn dữ liệu và bằng chứng gốc</div>
         </div>
       </div>
+
       <div className="loginform">
-        <span className="tag">{isDev ? "DEVELOPMENT LOGIN" : "SECURE WORKSPACE"}</span>
+        <span className="tag">SECURE WORKSPACE</span>
         <h1>Đăng nhập THTAX</h1>
         <p className="muted">
-          {isDev
-            ? "Đăng nhập phát triển bằng mã người dùng đã được cấp quyền trong Backend."
-            : "Bạn sẽ được chuyển đến Keycloak để xác thực tài khoản và MFA."}
+          Sử dụng tài khoản được quản trị viên cấp để truy cập hệ thống.
         </p>
+
         {error && <div className="notice" role="alert">{error}</div>}
-        {isDev ? (
-          <form onSubmit={(event) => { event.preventDefault(); onDevLogin(userId); }}>
+
+        {isPassword && (
+          <form onSubmit={submit}>
             <label>
-              Mã người dùng
+              Tên đăng nhập
               <input
-                value={userId}
-                onChange={(event) => setUserId(event.target.value)}
-                placeholder="Nhập user_id đã được cấp role"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="Nhập tên đăng nhập"
                 autoComplete="username"
                 required
               />
             </label>
-            <button disabled={busy || !userId.trim()}>{busy ? "Đang xác thực..." : "Đăng nhập"}</button>
+
+            <label>
+              Mật khẩu
+              <input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder="Nhập mật khẩu"
+                autoComplete="current-password"
+                required
+              />
+            </label>
+
+            <button
+              type="submit"
+              disabled={busy || !username.trim() || !password}
+            >
+              {busy ? "Đang xác thực..." : "Đăng nhập"}
+            </button>
           </form>
-        ) : (
-          <button onClick={onLogin} disabled={busy || config?.mode !== "oidc"}>
-            {busy ? "Đang chuyển đến Keycloak..." : "Đăng nhập bằng Keycloak"}
+        )}
+
+        {isOidc && (
+          <button onClick={() => onLogin()} disabled={busy}>
+            {busy ? "Đang chuyển hướng..." : "Đăng nhập bằng SSO"}
           </button>
         )}
+
         {config?.mode === "none" && (
-          <div className="notice">Backend chưa cấu hình Keycloak hoặc chế độ đăng nhập phát triển.</div>
+          <div className="notice">
+            Backend chưa cấu hình phương thức xác thực.
+          </div>
         )}
+
         <div className="login-disclaimer">
           <ShieldCheck size={18} />
-          <span>Quyền truy cập được Backend xác minh ở từng API. Frontend không tự cấp quyền.</span>
+          <span>
+            Quyền truy cập được Backend xác minh tại từng API.
+            Frontend không tự cấp quyền.
+          </span>
         </div>
       </div>
     </div>
@@ -103,19 +191,46 @@ function Dashboard({ me, menus }) {
 
   useEffect(() => {
     let active = true;
+
     listClients()
-      .then((data) => { if (active) setClients(data || []); })
-      .catch((err) => { if (active) setError(err.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+      .then((data) => {
+        if (active) setClients(data || []);
+      })
+      .catch((err) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const engagementCount = (me.engagements || []).length;
+
   const cards = [
-    { label: "Khách hàng được truy cập", value: loading ? "—" : clients.length, icon: Building2 },
-    { label: "Engagement được phân công", value: engagementCount, icon: Users },
-    { label: "Vai trò đang hiệu lực", value: rolesFor(me).length, icon: ShieldCheck },
-    { label: "Trạng thái xác thực", value: "Đã xác thực", icon: FileCheck },
+    {
+      label: "Khách hàng được truy cập",
+      value: loading ? "—" : clients.length,
+      icon: Building2,
+    },
+    {
+      label: "Engagement được phân công",
+      value: engagementCount,
+      icon: Users,
+    },
+    {
+      label: "Vai trò đang hiệu lực",
+      value: rolesFor(me).length,
+      icon: ShieldCheck,
+    },
+    {
+      label: "Trạng thái xác thực",
+      value: "Đã xác thực",
+      icon: FileCheck,
+    },
   ];
 
   return (
@@ -127,38 +242,75 @@ function Dashboard({ me, menus }) {
           <p>{me.user_id}</p>
           <span>Dữ liệu và chức năng được giới hạn theo quyền Backend cấp.</span>
         </div>
-        <div className="hero-art"><ShieldCheck size={88} strokeWidth={1} /></div>
+        <div className="hero-art">
+          <ShieldCheck size={88} strokeWidth={1} />
+        </div>
       </div>
+
       {error && <div className="notice">{error}</div>}
+
       <div className="stats">
         {cards.map(({ label, value, icon: Icon }, index) => (
           <div className="panel stat" key={label}>
-            <div className={`stat-icon tone-${index}`}><Icon size={22} /></div>
+            <div className={`stat-icon tone-${index}`}>
+              <Icon size={22} />
+            </div>
             <p>{label}</p>
             <strong>{value}</strong>
-            <small>{label === "Trạng thái xác thực" ? "Keycloak / JWT" : "Nguồn: Backend /me"}</small>
+            <small>
+              {label === "Trạng thái xác thực"
+                ? "JWT / Backend"
+                : "Nguồn: Backend /me"}
+            </small>
           </div>
         ))}
       </div>
+
       <div className="panel">
         <div className="toolbar">
-          <div><h2>Quyền đang hiệu lực</h2><p className="muted">Đọc trực tiếp từ Backend, không chọn role thủ công.</p></div>
+          <div>
+            <h2>Quyền đang hiệu lực</h2>
+            <p className="muted">
+              Đọc trực tiếp từ Backend, không chọn role thủ công.
+            </p>
+          </div>
           <span className="tag">RBAC</span>
         </div>
+
         <div className="quick">
-          {rolesFor(me).map((role) => <span className="tag" key={role}>{roleLabels[role] || role}</span>)}
-          {rolesFor(me).length === 0 && <p className="empty">Tài khoản chưa được cấp vai trò.</p>}
+          {rolesFor(me).map((role) => (
+            <span className="tag" key={role}>
+              {roleLabels[role] || role}
+            </span>
+          ))}
+          {rolesFor(me).length === 0 && (
+            <p className="empty">Tài khoản chưa được cấp vai trò.</p>
+          )}
         </div>
       </div>
+
       <div className="panel">
         <div className="toolbar">
-          <div><h2>Truy cập nhanh</h2><p className="muted">Các chức năng tài khoản được phép sử dụng.</p></div>
+          <div>
+            <h2>Truy cập nhanh</h2>
+            <p className="muted">
+              Các chức năng tài khoản được phép sử dụng.
+            </p>
+          </div>
           <Activity size={22} />
         </div>
+
         <div className="quick">
           {menus.map((id) => {
             const Icon = icons[id] || Files;
-            return <NavLink key={id} to={`/${id}`}><Icon size={21} /><strong>{pages[id]}</strong><ArrowUpRight size={16} /></NavLink>;
+
+            return (
+              <NavLink key={id} to={`/${id}`}>
+                <Icon size={21} />
+                <strong>{pages[id]}</strong>
+                <ArrowUpRight size={16} />
+              </NavLink>
+            );
           })}
         </div>
       </div>
@@ -166,264 +318,1310 @@ function Dashboard({ me, menus }) {
   );
 }
 
-function UploadPage({ me }) {
+function UploadPage({ activeBatch, setActiveBatch, results, setResults }) {
   const [clients, setClients] = useState([]);
   const [clientId, setClientId] = useState("");
   const [engagementId, setEngagementId] = useState("");
   const [files, setFiles] = useState([]);
-  const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
 
+  const activeBatchRef = useRef(activeBatch);
+  activeBatchRef.current = activeBatch;
+
   useEffect(() => {
     let active = true;
+
     listClients()
       .then((data) => {
         if (!active) return;
+
         setClients(data || []);
-        const first = (data || []).find((item) => item.engagements?.some((eng) =>
-          eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
-        ));
+
+        // Nếu đang có batch, chọn lại đúng khách hàng/engagement của batch đó
+        // để không vô tình tạo batch mới khi quay lại trang.
+        const batch = activeBatchRef.current;
+        const batchClient = batch
+          ? (data || []).find((item) => String(item.id) === String(batch.clientId))
+          : null;
+
+        if (batchClient) {
+          setClientId(batchClient.id);
+          setEngagementId(batch.engagementId);
+          return;
+        }
+
+        const first = (data || []).find((item) =>
+          item.engagements?.some((eng) =>
+            eng.my_roles?.some((role) =>
+              ["requester", "engagement_manager"].includes(role)
+            )
+          )
+        );
+
         if (first) {
           setClientId(first.id);
+
           const engagement = first.engagements.find((item) =>
-            item.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+            item.my_roles?.some((role) =>
+              ["requester", "engagement_manager"].includes(role)
+            )
           );
+
           setEngagementId(engagement?.engagement_id || "");
         }
       })
-      .catch((err) => { if (active) setError(err.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+      .catch((err) => {
+        if (active) setError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, []);
+
+  // Gộp lịch sử từ Backend vào danh sách hiện có khi mở lại trang hoặc đổi batch.
+  // Không xoá / không thay thế danh sách: lỗi hoặc manifest rỗng không làm mất kết quả.
+  useEffect(() => {
+    if (!activeBatch?.id) return undefined;
+
+    let active = true;
+    const batchId = activeBatch.id;
+
+    apiRequest(`/batches/${encodeURIComponent(batchId)}/manifest`)
+      .then((manifest) => {
+        if (!active) return;
+        const items = (manifest?.items || []).map((item) =>
+          fromManifest(item, batchId)
+        );
+        setResults((current) => mergeResults(current, items));
+      })
+      .catch((err) => {
+        if (active) setError(`Không thể tải lịch sử batch: ${err.message}`);
+      });
+
+    return () => { active = false; };
+  }, [activeBatch?.id, setResults]);
 
   const availableClients = clients.filter((client) =>
     client.engagements?.some((eng) =>
-      eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+      eng.my_roles?.some((role) =>
+        ["requester", "engagement_manager"].includes(role)
+      )
     )
   );
-  const selectedClient = availableClients.find((item) => item.id === clientId);
-  const engagements = (selectedClient?.engagements || []).filter((eng) =>
-    eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+
+  const selectedClient = availableClients.find(
+    (item) => item.id === clientId
   );
+
+  const engagements = (selectedClient?.engagements || []).filter((eng) =>
+    eng.my_roles?.some((role) =>
+      ["requester", "engagement_manager"].includes(role)
+    )
+  );
+
+  function handleClientChange(event) {
+    const nextClientId = event.target.value;
+
+    const nextClient = availableClients.find(
+      (item) => item.id === nextClientId
+    );
+
+    const nextEngagementId = nextClient?.engagements?.find((eng) =>
+      eng.my_roles?.some((role) =>
+        ["requester", "engagement_manager"].includes(role)
+      )
+    )?.engagement_id || "";
+
+    setClientId(nextClientId);
+    setEngagementId(nextEngagementId);
+    setActiveBatch(null);
+  }
+
+  function handleEngagementChange(event) {
+    setEngagementId(event.target.value);
+    setActiveBatch(null);
+  }
+
+  function handleFileSelection(event) {
+    const input = event.currentTarget;
+    const selected = Array.from(input.files || []);
+
+    setFiles((current) => {
+      const seen = new Set(
+        current.map((file) =>
+          `${file.name}-${file.size}-${file.lastModified}`
+        )
+      );
+
+      const additional = selected.filter((file) => {
+        const key = `${file.name}-${file.size}-${file.lastModified}`;
+
+        if (seen.has(key)) return false;
+
+        seen.add(key);
+        return true;
+      });
+
+      return [...current, ...additional];
+    });
+
+    input.value = "";
+  }
 
   async function submit(event) {
     event.preventDefault();
     setError("");
-    setResults([]);
+
     const invalid = files.find((file) => validateFile(file));
+
     if (invalid) {
-      setError(messageFor(validateFile(invalid), "File không hợp lệ."));
+      setError(
+        messageFor(validateFile(invalid), "File không hợp lệ.")
+      );
       return;
     }
+
     if (!clientId || !engagementId || files.length === 0) {
-      setError("Hãy chọn khách hàng, engagement và ít nhất một chứng từ.");
+      setError(
+        "Hãy chọn khách hàng, engagement và ít nhất một chứng từ."
+      );
       return;
     }
 
     setUploading(true);
+
     try {
-      const batch = await createBatch({ client_id: clientId, engagement_id: engagementId });
+      let batch = activeBatch;
+
+      const canReuseBatch =
+        batch &&
+        String(batch.clientId) === String(clientId) &&
+        String(batch.engagementId) === String(engagementId);
+
+      if (!canReuseBatch) {
+        const createdBatch = await createBatch({
+          client_id: clientId,
+          engagement_id: engagementId,
+        });
+
+        batch = {
+          id: createdBatch.id,
+          clientId,
+          engagementId,
+        };
+
+        setActiveBatch(batch);
+      }
+
       const token = await getAccessToken();
       const uploaded = [];
+
       for (const file of files) {
         try {
           const receipt = await uploadDocument(
             batch.id,
             file,
             crypto.randomUUID(),
-            { Authorization: `Bearer ${token}` },
+            { Authorization: `Bearer ${token}` }
           );
-          uploaded.push({ file: file.name, ok: true, receipt });
+
+          uploaded.push({
+            file: file.name,
+            ok: true,
+            receipt,
+            source: file,
+          });
         } catch (err) {
-          uploaded.push({ file: file.name, ok: false, error: err.message || "Upload thất bại." });
+          uploaded.push({
+            file: file.name,
+            ok: false,
+            error: err.message || "Upload thất bại.",
+            source: file,
+          });
         }
       }
-      setResults(uploaded);
-      if (uploaded.every((item) => item.ok)) setFiles([]);
+
+      const localResults = uploaded.map((item) => ({
+        local: true,
+        localId: crypto.randomUUID(),
+        batchId: batch.id,
+        file: item.file,
+        ok: item.ok,
+        status: item.ok ? "accepted" : undefined,
+        error: item.error,
+      }));
+
+      // Backend manifest là nguồn dữ liệu chuẩn nhưng chỉ được GỘP vào danh sách cũ.
+      try {
+        const manifest = await apiRequest(
+          `/batches/${encodeURIComponent(batch.id)}/manifest`
+        );
+        const persisted = (manifest?.items || []).map((item) =>
+          fromManifest(item, batch.id)
+        );
+        // Lỗi mạng chưa được Backend ghi nhận vẫn hiển thị để người dùng retry.
+        const localFailures = localResults.filter((item) => !item.ok);
+        setResults((current) =>
+          mergeResults(current, [...persisted, ...localFailures])
+        );
+      } catch (manifestError) {
+        setError(`Upload đã chạy nhưng không tải được lịch sử batch: ${manifestError.message}`);
+        setResults((current) => mergeResults(current, localResults));
+      }
+
+      // Chỉ giữ lại các file upload thất bại để người dùng thử lại.
+      setFiles(
+        uploaded
+          .filter((item) => !item.ok)
+          .map((item) => item.source)
+      );
     } catch (err) {
-      setError(err.message || "Không thể tạo batch hoặc upload chứng từ.");
+      setError(
+        err.message || "Không thể tạo batch hoặc upload chứng từ."
+      );
     } finally {
       setUploading(false);
     }
   }
 
+  function startNewBatch() {
+    setActiveBatch(null);
+  }
+
   return (
     <section>
       <div className="enterprise-heading">
-        <div><div className="eyebrow">DOCUMENT INTAKE</div><h1>Tiếp nhận chứng từ</h1><p className="muted">Tạo batch theo engagement được cấp quyền và gửi file gốc đến Backend.</p></div>
+        <div>
+          <div className="eyebrow">DOCUMENT INTAKE</div>
+          <h1>Tiếp nhận chứng từ</h1>
+          <p className="muted">
+            Tiếp nhận nhiều chứng từ trong cùng một batch theo engagement
+            được cấp quyền.
+          </p>
+        </div>
       </div>
+
       <div className="panel">
-        {error && <div className="notice" role="alert">{error}</div>}
-        {loading ? <p className="empty">Đang tải khách hàng và engagement...</p> : (
+        {error && (
+          <div className="notice" role="alert">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <p className="empty">Đang tải khách hàng và engagement...</p>
+        ) : (
           <form onSubmit={submit}>
-            <label className="field-label">Khách hàng
-              <select value={clientId} onChange={(event) => {
-                const next = availableClients.find((item) => item.id === event.target.value);
-                setClientId(event.target.value);
-                setEngagementId(next?.engagements?.find((eng) =>
-                  eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
-                )?.engagement_id || "");
-              }} required>
+            <label className="field-label">
+              Khách hàng
+              <select
+                value={clientId}
+                onChange={handleClientChange}
+                disabled={uploading}
+                required
+              >
                 <option value="">Chọn khách hàng</option>
-                {availableClients.map((client) => <option key={client.id} value={client.id}>{client.name} — {client.tax_id}</option>)}
+                {availableClients.map((client) => (
+                  <option key={client.id} value={client.id}>
+                    {client.name} — {client.tax_id}
+                  </option>
+                ))}
               </select>
             </label>
-            <label className="field-label">Engagement
-              <select value={engagementId} onChange={(event) => setEngagementId(event.target.value)} required>
+
+            <label className="field-label">
+              Engagement
+              <select
+                value={engagementId}
+                onChange={handleEngagementChange}
+                disabled={uploading}
+                required
+              >
                 <option value="">Chọn engagement</option>
-                {engagements.map((eng) => <option key={eng.engagement_id} value={eng.engagement_id}>{eng.engagement_id}</option>)}
+                {engagements.map((eng) => (
+                  <option
+                    key={eng.engagement_id}
+                    value={eng.engagement_id}
+                  >
+                    {eng.engagement_id}
+                  </option>
+                ))}
               </select>
             </label>
+
             <label className="drop premium-drop">
               <UploadCloud size={40} />
               <strong>Chọn chứng từ PDF, JPG, PNG hoặc XML</strong>
-              <span>Tối đa 20 MiB mỗi file. PDF tối đa 30 trang do Backend kiểm tra.</span>
-              <input type="file" multiple accept={ACCEPT} onChange={(event) => setFiles(Array.from(event.target.files || []))} />
+              <span>
+                Tối đa 20 MiB mỗi file. PDF tối đa 30 trang do Backend kiểm tra.
+              </span>
+              <input
+                type="file"
+                multiple
+                accept={ACCEPT}
+                disabled={uploading}
+                onChange={handleFileSelection}
+              />
             </label>
-            {files.map((file) => (
-              <div className="file" key={`${file.name}-${file.lastModified}`}>
-                <Files size={20} /><strong>{file.name}</strong>
-                <span>{(file.size / 1024 / 1024).toFixed(2)} MiB</span>
-                <span>{validateFile(file) ? messageFor(validateFile(file), "Không hợp lệ") : "Sẵn sàng"}</span>
+
+            {files.map((file, index) => (
+              <div
+                className="file"
+                key={`${file.name}-${file.size}-${file.lastModified}-${index}`}
+              >
+                <Files size={20} />
+                <strong>{file.name}</strong>
+                <span>
+                  {(file.size / 1024 / 1024).toFixed(2)} MiB
+                </span>
+                <span>
+                  {validateFile(file)
+                    ? messageFor(validateFile(file), "Không hợp lệ")
+                    : "Sẵn sàng"}
+                </span>
               </div>
             ))}
+
             <div className="upload-actions">
-              <button type="button" className="secondary" onClick={() => setFiles([])} disabled={uploading}>Xóa danh sách</button>
-              <button type="submit" disabled={uploading || !files.length || !engagementId}>{uploading ? "Đang tải lên..." : "Tạo batch và gửi chứng từ"}</button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => setFiles([])}
+                disabled={uploading || files.length === 0}
+              >
+                Xóa danh sách
+              </button>
+
+              <button
+                type="button"
+                className="secondary"
+                onClick={startNewBatch}
+                disabled={uploading || !activeBatch}
+              >
+                Bắt đầu batch mới
+              </button>
+
+              <button
+                type="submit"
+                disabled={
+                  uploading ||
+                  !files.length ||
+                  !engagementId ||
+                  !clientId
+                }
+              >
+                {uploading
+                  ? "Đang tải lên..."
+                  : activeBatch
+                    ? "Gửi vào batch hiện tại"
+                    : "Tạo batch và gửi chứng từ"}
+              </button>
             </div>
+
+            {activeBatch && (
+              <div className="notice">
+                Batch hiện tại: <strong>{activeBatch.id}</strong>
+                <br />
+                Các lần gửi tiếp theo sẽ bổ sung chứng từ vào batch này.
+              </div>
+            )}
           </form>
         )}
-        {!loading && availableClients.length === 0 && <p className="empty">Tài khoản chưa được cấp quyền requester hoặc engagement_manager trong engagement nào.</p>}
+
+        {!loading && availableClients.length === 0 && (
+          <p className="empty">
+            Tài khoản chưa được cấp quyền requester hoặc
+            engagement_manager trong engagement nào.
+          </p>
+        )}
       </div>
-      {results.length > 0 && <div className="panel">
-        <h2>Kết quả tiếp nhận</h2>
-        {results.map((item) => <div className="file" key={item.file}>
-          <strong>{item.file}</strong>
-          <span>{item.ok ? `Đã nhận — ${item.receipt.status}` : item.error}</span>
-        </div>)}
-      </div>}
+
+      {results.length > 0 && (
+        <div className="panel">
+          <h2>Kết quả tiếp nhận</h2>
+
+          {results.map((item, index) => (
+            <div className="file" key={`${resultKey(item)}-${index}`}>
+              <strong>{item.file}</strong>
+              <span>
+                {item.ok
+                  ? `Đã nhận — ${item.status || item.outcome || "accepted"}`
+                  : item.error}
+              </span>
+            </div>
+          ))}
+        </div>
+      )}
     </section>
   );
 }
 
+
+function formatDate(value) {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleString("vi-VN");
+}
+
+function formatBytes(value) {
+  if (value == null) return "—";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+const statusLabels = {
+  accepted: "Đã tiếp nhận",
+  duplicate: "Trùng lặp",
+  rejected: "Bị từ chối",
+  quarantined: "Cách ly",
+  received: "Đã tiếp nhận",
+  queued: "Đang chờ",
+  running: "Đang xử lý",
+  succeeded: "Thành công",
+  failed: "Thất bại",
+  dead_letter: "Thất bại cuối",
+  needs_review: "Cần kiểm tra",
+  needs_ocr: "Cần OCR",
+  approved: "Đã duyệt",
+  superseded: "Đã thay thế",
+};
+
+function StatusBadge({ value }) {
+  const status = String(value || "unknown").toLowerCase();
+  return (
+    <span className={`thtax-status status-${status}`}>
+      {statusLabels[status] || value || "Chưa xác định"}
+    </span>
+  );
+}
+
+function DocumentDetail({ item, onClose }) {
+  const [document, setDocument] = useState(null);
+  const [extraction, setExtraction] = useState(null);
+  const [jobs, setJobs] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+
+    async function load() {
+      setLoading(true);
+      setError("");
+
+      const id = encodeURIComponent(item.document_id);
+
+      const results = await Promise.allSettled([
+        apiRequest(`/documents/${id}`),
+        apiRequest(`/documents/${id}/extraction`),
+        apiRequest(`/documents/${id}/jobs?job_type=extract`),
+      ]);
+
+      if (!active) return;
+
+      if (results[0].status === "fulfilled") {
+        setDocument(results[0].value);
+      }
+
+      if (results[1].status === "fulfilled") {
+        setExtraction(results[1].value);
+      }
+
+      if (results[2].status === "fulfilled") {
+        setJobs(results[2].value?.items || []);
+      }
+
+      const failed = results.filter((result) => result.status === "rejected");
+      if (failed.length === results.length) {
+        setError(failed[0].reason?.message || "Không thể tải chi tiết chứng từ.");
+      } else if (failed.length) {
+        setError("Một số thông tin chưa tải được. Hãy thử tải lại.");
+      }
+
+      setLoading(false);
+    }
+
+    load();
+
+    return () => {
+      active = false;
+    };
+  }, [item.document_id]);
+
+  const fields = extraction?.fields || [];
+  const fieldValidations = extraction?.field_validations || [];
+  const documentValidations = extraction?.document_validations || [];
+  const run = extraction?.run;
+
+  return (
+    <section className="panel thtax-detail">
+      <div className="section-heading">
+        <div>
+          <div className="eyebrow">DOCUMENT DETAIL</div>
+          <h2>Chi tiết chứng từ</h2>
+          <p className="muted">{item.file_name}</p>
+        </div>
+        <button className="secondary" type="button" onClick={onClose}>
+          Đóng
+        </button>
+      </div>
+
+      {loading && <p className="empty">Đang tải thông tin chứng từ...</p>}
+      {error && <div className="alert error">{error}</div>}
+
+      {!loading && document && (
+        <>
+          <h3>Thông tin tài liệu</h3>
+          <div className="thtax-info-grid">
+            <div><span>Tên file</span><strong>{document.file_name}</strong></div>
+            <div><span>Dung lượng</span><strong>{formatBytes(document.size)}</strong></div>
+            <div><span>Loại MIME</span><strong>{document.mime_type || "—"}</strong></div>
+            <div><span>Số trang</span><strong>{document.page_count ?? "—"}</strong></div>
+            <div><span>Trạng thái</span><StatusBadge value={document.status} /></div>
+            <div><span>Người gửi</span><strong>{document.uploaded_by || "—"}</strong></div>
+            <div><span>Thời điểm tiếp nhận</span><strong>{formatDate(document.received_at)}</strong></div>
+          </div>
+
+          <div className="thtax-hash">
+            <span>SHA-256</span>
+            <code>{document.sha256 || "—"}</code>
+          </div>
+        </>
+      )}
+
+      {!loading && (
+        <>
+          <h3>Kết quả trích xuất OCR</h3>
+
+          {!run ? (
+            <p className="empty">
+              Chưa có kết quả trích xuất. Tài liệu có thể đang chờ Worker xử lý
+              hoặc chưa tạo Extraction Run.
+            </p>
+          ) : (
+            <>
+              <div className="thtax-info-grid">
+                <div><span>Trạng thái OCR</span><StatusBadge value={run.status} /></div>
+                <div><span>Engine</span><strong>{run.extractor_name || "—"}</strong></div>
+                <div><span>Phiên bản</span><strong>{run.extractor_version || "—"}</strong></div>
+                <div><span>Bắt đầu</span><strong>{formatDate(run.started_at)}</strong></div>
+                <div><span>Kết thúc</span><strong>{formatDate(run.finished_at)}</strong></div>
+                <div><span>Mã lỗi</span><strong>{run.error_code || "—"}</strong></div>
+              </div>
+
+              {fields.length > 0 ? (
+                <div className="scroll">
+                  <table className="thtax-table">
+                    <thead>
+                      <tr>
+                        <th>Trường dữ liệu</th>
+                        <th>Giá trị gốc</th>
+                        <th>Giá trị chuẩn hóa</th>
+                        <th>Độ tin cậy</th>
+                        <th>Trạng thái</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {fields.map((field) => (
+                        <tr key={field.id}>
+                          <td>{field.field_name}</td>
+                          <td>{field.raw_value ?? "—"}</td>
+                          <td>{field.normalized_value ?? "—"}</td>
+                          <td>
+                            {field.confidence == null
+                              ? "—"
+                              : `${(Number(field.confidence) * 100).toFixed(1)}%`}
+                          </td>
+                          <td><StatusBadge value={field.field_status} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="empty">Extraction Run chưa có trường dữ liệu.</p>
+              )}
+            </>
+          )}
+
+          <h3>Kiểm tra dữ liệu</h3>
+          {fieldValidations.length === 0 && documentValidations.length === 0 ? (
+            <p className="empty">Chưa có kết quả validation.</p>
+          ) : (
+            <div className="thtax-validation-list">
+              {fieldValidations.map((validation) => (
+                <div className="thtax-validation" key={validation.id}>
+                  <StatusBadge value={validation.status} />
+                  <strong>{validation.rule_code}</strong>
+                  <span>{validation.message || "Không có mô tả"}</span>
+                </div>
+              ))}
+              {documentValidations.map((validation) => (
+                <div className="thtax-validation" key={validation.id}>
+                  <StatusBadge value={validation.status} />
+                  <strong>{validation.rule_code}</strong>
+                  <span>{validation.message || "Không có mô tả"}</span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <h3>Lịch sử xử lý tài liệu</h3>
+          {jobs.length === 0 ? (
+            <p className="empty">Chưa có Processing Job.</p>
+          ) : (
+            <div className="scroll">
+              <table className="thtax-table">
+                <thead>
+                  <tr>
+                    <th>Lần chạy</th>
+                    <th>Loại xử lý</th>
+                    <th>Trạng thái</th>
+                    <th>Bắt đầu</th>
+                    <th>Kết thúc</th>
+                    <th>Lỗi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {jobs.map((job) => (
+                    <tr key={job.job_id}>
+                      <td>{job.attempt_no}/{job.max_attempts}</td>
+                      <td>{job.job_type}</td>
+                      <td><StatusBadge value={job.display_status || job.status} /></td>
+                      <td>{formatDate(job.started_at)}</td>
+                      <td>{formatDate(job.finished_at)}</td>
+                      <td>{job.error?.message || job.error?.code || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function DocumentsPage() {
+  const [items, setItems] = useState([]);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [search, setSearch] = useState("");
+  const [filter, setFilter] = useState("all");
+  const [selected, setSelected] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const limit = 50;
+
+  async function load() {
+    setLoading(true);
+    setError("");
+    try {
+      const data = await apiRequest(`/submissions?limit=${limit}&offset=${offset}`);
+      setItems(data?.items || []);
+      setTotal(data?.total || 0);
+    } catch (err) {
+      setError(err.message || "Không thể tải danh sách chứng từ.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, [offset]);
+
+  const visibleItems = items.filter((item) => {
+    const matchesSearch = (item.file_name || "")
+      .toLowerCase()
+      .includes(search.toLowerCase());
+
+    const matchesFilter =
+      filter === "all" ||
+      (filter === "accepted" && ["accepted", "duplicate"].includes(item.outcome)) ||
+      (filter === "rejected" && item.outcome === "rejected") ||
+      (filter === "processing" && ["queued", "running", "processing"].includes(item.status));
+
+    return matchesSearch && matchesFilter;
+  });
+
+  return (
+    <section>
+      <div className="enterprise-heading">
+        <div>
+          <div className="eyebrow">DOCUMENT MANAGEMENT</div>
+          <h1>Danh sách chứng từ</h1>
+          <p className="muted">Theo dõi các chứng từ đã gửi và kết quả tiếp nhận từ hệ thống.</p>
+        </div>
+        <button className="secondary" type="button" onClick={load} disabled={loading}>
+          Làm mới
+        </button>
+      </div>
+
+      <div className="panel">
+        <div className="thtax-toolbar">
+          <input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Tìm theo tên file..."
+          />
+          <select value={filter} onChange={(event) => setFilter(event.target.value)}>
+            <option value="all">Tất cả trạng thái</option>
+            <option value="accepted">Đã tiếp nhận</option>
+            <option value="processing">Đang xử lý</option>
+            <option value="rejected">Bị từ chối</option>
+          </select>
+        </div>
+
+        {error && <div className="alert error">{error}</div>}
+        {loading ? (
+          <p className="empty">Đang tải danh sách...</p>
+        ) : visibleItems.length === 0 ? (
+          <p className="empty">Không tìm thấy chứng từ phù hợp.</p>
+        ) : (
+          <div className="scroll">
+            <table className="thtax-table">
+              <thead>
+                <tr>
+                  <th>Tên file</th>
+                  <th>Kết quả tiếp nhận</th>
+                  <th>Trạng thái xử lý</th>
+                  <th>Người gửi</th>
+                  <th>Thời điểm gửi</th>
+                  <th>Chi tiết</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleItems.map((item) => (
+                  <tr key={item.submission_id}>
+                    <td>
+                      <strong>{item.file_name}</strong>
+                      <div className="muted">{formatBytes(item.size)}</div>
+                    </td>
+                    <td><StatusBadge value={item.outcome} /></td>
+                    <td><StatusBadge value={item.status || item.outcome} /></td>
+                    <td>{item.uploaded_by || "—"}</td>
+                    <td>{formatDate(item.received_at)}</td>
+                    <td>
+                      {item.document_id ? (
+                        <button
+                          className="secondary"
+                          type="button"
+                          onClick={() => setSelected(item)}
+                        >
+                          Xem
+                        </button>
+                      ) : (
+                        <span className="muted">{item.reason || "Không tạo tài liệu"}</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <div className="thtax-pagination">
+          <span>{total} bản ghi</span>
+          <div>
+            <button
+              className="secondary"
+              type="button"
+              disabled={offset === 0 || loading}
+              onClick={() => setOffset((value) => Math.max(0, value - limit))}
+            >
+              Trước
+            </button>
+            <button
+              className="secondary"
+              type="button"
+              disabled={offset + limit >= total || loading}
+              onClick={() => setOffset((value) => value + limit)}
+            >
+              Tiếp
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {selected && (
+        <DocumentDetail
+          item={selected}
+          onClose={() => setSelected(null)}
+        />
+      )}
+    </section>
+  );
+}
+
+function ProcessingHistoryPage() {
+  const [rows, setRows] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [selected, setSelected] = useState(null);
+
+  async function load() {
+    setLoading(true);
+    setError("");
+
+    try {
+      const submissions = await apiRequest("/submissions?limit=100&offset=0");
+      const documents = [...new Map(
+        (submissions?.items || [])
+          .filter((item) => item.document_id)
+          .map((item) => [item.document_id, item])
+      ).values()];
+
+      const results = await Promise.allSettled(
+        documents.map(async (item) => {
+          const data = await apiRequest(
+            `/documents/${encodeURIComponent(item.document_id)}/jobs?job_type=extract`
+          );
+          return { item, jobs: data?.items || [] };
+        })
+      );
+
+      const nextRows = results
+        .filter((result) => result.status === "fulfilled")
+        .flatMap((result) => {
+          const { item, jobs } = result.value;
+          return jobs.map((job) => ({ ...job, file_name: item.file_name }));
+        })
+        .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+      setRows(nextRows);
+
+      if (results.some((result) => result.status === "rejected")) {
+        setError("Một số lịch sử xử lý không tải được.");
+      }
+    } catch (err) {
+      setError(err.message || "Không thể tải lịch sử xử lý.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  return (
+    <section>
+      <div className="enterprise-heading">
+        <div>
+          <div className="eyebrow">PROCESSING MONITOR</div>
+          <h1>Lịch sử xử lý</h1>
+          <p className="muted">Theo dõi từng lần Worker thực hiện xử lý chứng từ.</p>
+        </div>
+        <button className="secondary" type="button" onClick={load} disabled={loading}>
+          Làm mới
+        </button>
+      </div>
+
+      <div className="panel">
+        {error && <div className="alert error">{error}</div>}
+        {loading ? (
+          <p className="empty">Đang tải lịch sử xử lý...</p>
+        ) : rows.length === 0 ? (
+          <p className="empty">Chưa có lịch sử Processing Job.</p>
+        ) : (
+          <div className="scroll">
+            <table className="thtax-table">
+              <thead>
+                <tr>
+                  <th>Tên chứng từ</th>
+                  <th>Lần chạy</th>
+                  <th>Trạng thái Job</th>
+                  <th>Thời điểm tạo</th>
+                  <th>Thời gian xử lý</th>
+                  <th>Lỗi</th>
+                  <th>Chi tiết</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((job) => (
+                  <tr key={job.job_id}>
+                    <td>{job.file_name}</td>
+                    <td>{job.attempt_no}/{job.max_attempts}</td>
+                    <td><StatusBadge value={job.display_status || job.status} /></td>
+                    <td>{formatDate(job.created_at)}</td>
+                    <td>{job.duration_ms == null ? "—" : `${job.duration_ms} ms`}</td>
+                    <td>{job.error?.message || job.error?.code || "—"}</td>
+                    <td>
+                      <button
+                        className="secondary"
+                        type="button"
+                        onClick={() => setSelected(job.document_id)}
+                      >
+                        Xem
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {selected && (
+        <DocumentDetail
+          item={{ document_id: selected, file_name: rows.find((row) => row.document_id === selected)?.file_name }}
+          onClose={() => setSelected(null)}
+        />
+      )}
+    </section>
+  );
+}
+
+
 function Placeholder({ title }) {
-  return <section><div className="enterprise-heading"><div><div className="eyebrow">THTAX WORKSPACE</div><h1>{title}</h1><p className="muted">API nghiệp vụ này chưa được nối vào màn hình hiện tại.</p></div></div><div className="panel"><p className="empty">Chức năng đang chờ hoàn thiện API và giao diện nghiệp vụ.</p></div></section>;
+  return (
+    <section>
+      <div className="enterprise-heading">
+        <div>
+          <div className="eyebrow">THTAX WORKSPACE</div>
+          <h1>{title}</h1>
+          <p className="muted">
+            API nghiệp vụ này chưa được nối vào màn hình hiện tại.
+          </p>
+        </div>
+      </div>
+
+      <div className="panel">
+        <p className="empty">
+          Chức năng đang chờ hoàn thiện API và giao diện nghiệp vụ.
+        </p>
+      </div>
+    </section>
+  );
 }
 
 function Portal() {
-  const [auth, setAuth] = useState({ status: "loading", config: null, me: null, error: "" });
+  const [auth, setAuth] = useState({
+    status: "loading",
+    config: null,
+    me: null,
+    error: "",
+  });
   const [busy, setBusy] = useState(false);
   const [loginError, setLoginError] = useState("");
+  const [activeBatch, setActiveBatch] = useState(null);
+  const [uploadResults, setUploadResults] = useState([]);
+
+  const [hydratedFor, setHydratedFor] = useState(null);
+
+  // Khôi phục batch + danh sách kết quả theo tài khoản sau khi điều hướng / tải lại.
+  useEffect(() => {
+    const userId = auth.me?.user_id;
+    if (!userId) return;
+
+    try {
+      const savedBatch = sessionStorage.getItem(`thtax:active-upload-batch:${userId}`);
+      if (savedBatch) setActiveBatch(JSON.parse(savedBatch));
+    } catch {
+      sessionStorage.removeItem(`thtax:active-upload-batch:${userId}`);
+    }
+
+    try {
+      const savedResults = sessionStorage.getItem(`thtax:upload-results:${userId}`);
+      if (savedResults) setUploadResults(JSON.parse(savedResults));
+    } catch {
+      sessionStorage.removeItem(`thtax:upload-results:${userId}`);
+    }
+
+    setHydratedFor(userId);
+  }, [auth.me?.user_id]);
+
+  // Chỉ ghi lại sau khi đã khôi phục xong, tránh xoá nhầm dữ liệu đã lưu.
+  useEffect(() => {
+    const userId = auth.me?.user_id;
+    if (!userId || hydratedFor !== userId) return;
+    const key = `thtax:active-upload-batch:${userId}`;
+    if (activeBatch?.id) sessionStorage.setItem(key, JSON.stringify(activeBatch));
+    else sessionStorage.removeItem(key);
+  }, [auth.me?.user_id, hydratedFor, activeBatch]);
+
+  useEffect(() => {
+    const userId = auth.me?.user_id;
+    if (!userId || hydratedFor !== userId) return;
+    const key = `thtax:upload-results:${userId}`;
+    try {
+      if (uploadResults.length) {
+        sessionStorage.setItem(key, JSON.stringify(uploadResults.slice(-500)));
+      } else {
+        sessionStorage.removeItem(key);
+      }
+    } catch {
+      // Storage đầy hoặc bị chặn: bỏ qua, danh sách vẫn còn trong bộ nhớ.
+    }
+  }, [auth.me?.user_id, hydratedFor, uploadResults]);
+
   const navigate = useNavigate();
   const location = useLocation();
 
   useEffect(() => {
     let active = true;
+
     async function initialize() {
       try {
         const config = await getAuthConfig();
+
         await completeOidcCallback(config);
+
         const token = await getAccessToken(config);
+
         if (!token) {
-          if (active) setAuth({ status: "anonymous", config, me: null, error: "" });
+          if (active) {
+            setAuth({
+              status: "anonymous",
+              config,
+              me: null,
+              error: "",
+            });
+          }
           return;
         }
+
         const me = await apiRequest("/me");
-        if (active) setAuth({ status: "authenticated", config, me, error: "" });
+
+        if (active) {
+          setAuth({
+            status: "authenticated",
+            config,
+            me,
+            error: "",
+          });
+        }
       } catch (error) {
         clearSession();
-        if (active) setAuth({ status: "anonymous", config: null, me: null, error: error.message || "Không thể khởi tạo phiên đăng nhập." });
+
+        if (active) {
+          setAuth({
+            status: "anonymous",
+            config: null,
+            me: null,
+            error:
+              error.message ||
+              "Không thể khởi tạo phiên đăng nhập.",
+          });
+        }
       }
     }
+
     initialize();
-    return () => { active = false; };
+
+    return () => {
+      active = false;
+    };
   }, []);
 
   const menus = useMemo(() => menusFor(auth.me), [auth.me]);
 
-  async function handleDevLogin(userId) {
+  async function handleLogin(username, password) {
     setBusy(true);
     setLoginError("");
+
     try {
-      await loginWithDev(userId);
+      if (auth.config?.mode === "oidc") {
+        await loginWithKeycloak(auth.config);
+        return;
+      }
+
+      await loginWithPassword(username, password);
+
       const me = await apiRequest("/me");
-      setAuth((current) => ({ ...current, status: "authenticated", me }));
+
+      setAuth((current) => ({
+        ...current,
+        status: "authenticated",
+        me,
+      }));
     } catch (error) {
       clearSession();
-      setLoginError(error.message);
+      setLoginError(error.message || "Đăng nhập thất bại.");
     } finally {
       setBusy(false);
     }
   }
 
-  async function handleLogin() {
-    setBusy(true);
-    setLoginError("");
-    try {
-      await loginWithKeycloak(auth.config);
-    } catch (error) {
-      setLoginError(error.message);
-      setBusy(false);
-    }
-  }
-
   async function handleLogout() {
+    const userId = auth.me?.user_id;
+    if (userId) {
+      sessionStorage.removeItem(`thtax:active-upload-batch:${userId}`);
+      sessionStorage.removeItem(`thtax:upload-results:${userId}`);
+    }
+    setActiveBatch(null);
+    setUploadResults([]);
     await logout(auth.config);
   }
 
   if (auth.status === "loading") {
-    return <div className="login"><div className="loginform"><h1>Đang khởi tạo THTAX...</h1><p className="muted">Đang kiểm tra cấu hình xác thực và phiên làm việc.</p></div></div>;
+    return (
+      <div className="login">
+        <div className="loginform">
+          <h1>Đang khởi tạo THTAX...</h1>
+          <p className="muted">
+            Đang kiểm tra cấu hình xác thực và phiên làm việc.
+          </p>
+        </div>
+      </div>
+    );
   }
 
   if (auth.status !== "authenticated") {
-    return <LoginPage config={auth.config} error={loginError || auth.error} onLogin={handleLogin} onDevLogin={handleDevLogin} busy={busy} />;
+    return (
+      <LoginPage
+        config={auth.config}
+        error={loginError || auth.error}
+        onLogin={handleLogin}
+        busy={busy}
+      />
+    );
   }
 
   const roleNames = rolesFor(auth.me);
+
   if (roleNames.length === 0) {
-    return <div className="login"><div className="loginform">
-      <span className="tag">AUTHENTICATED</span><h1>Chưa được cấp quyền</h1>
-      <p className="muted">Tài khoản {auth.me.user_id} đã xác thực nhưng chưa có system role hoặc engagement role.</p>
-      <button onClick={handleLogout}>Đăng xuất</button>
-    </div></div>;
+    return (
+      <div className="login">
+        <div className="loginform">
+          <span className="tag">AUTHENTICATED</span>
+          <h1>Chưa được cấp quyền</h1>
+          <p className="muted">
+            Tài khoản {auth.me.user_id} đã xác thực nhưng chưa có
+            system role hoặc engagement role.
+          </p>
+          <button onClick={handleLogout}>Đăng xuất</button>
+        </div>
+      </div>
+    );
   }
 
-  const currentPage = location.pathname.split("/").filter(Boolean)[0] || "dashboard";
+  const currentPage =
+    location.pathname.split("/").filter(Boolean)[0] || "dashboard";
+
   const pageName = pages[currentPage] || "Dashboard";
 
   return (
     <div className="shell">
       <aside>
-        <div className="brand"><div className="logo">TH</div><div><b>THTAX</b><small>Enterprise Platform</small></div></div>
+        <div className="brand">
+          <div className="logo">TH</div>
+          <div>
+            <b>THTAX</b>
+            <small>Enterprise Platform</small>
+          </div>
+        </div>
+
         <div className="navlabel">KHÔNG GIAN LÀM VIỆC</div>
+
         <nav>
-          <NavLink to="/" end><LayoutDashboard size={19} />Dashboard</NavLink>
+          <NavLink to="/" end>
+            <LayoutDashboard size={19} />
+            Dashboard
+          </NavLink>
+
           {menus.map((id) => {
             const Icon = icons[id] || Files;
-            return <NavLink key={id} to={`/${id}`}><Icon size={19} />{pages[id]}</NavLink>;
+
+            return (
+              <NavLink key={id} to={`/${id}`}>
+                <Icon size={19} />
+                {pages[id]}
+              </NavLink>
+            );
           })}
         </nav>
+
         <footer>
-          <div className="sidebar-profile"><UserRound size={22} /><div><strong>{auth.me.user_id}</strong><small>{roleNames.map((role) => roleLabels[role] || role).join(", ")}</small></div></div>
+          <div className="sidebar-profile">
+            <UserRound size={22} />
+            <div>
+              <strong>{auth.me.user_id}</strong>
+              <small>
+                {roleNames
+                  .map((role) => roleLabels[role] || role)
+                  .join(", ")}
+              </small>
+            </div>
+          </div>
         </footer>
       </aside>
+
       <div className="workspace">
         <header>
-          <div className="breadcrumbs">Workspace <ChevronRight size={15} /> {pageName}</div>
-          <div className="header-actions"><span className="tag">AUTHENTICATED</span><UserRound size={19} /><b>{auth.me.user_id}</b><button className="secondary logout-button" onClick={handleLogout}><LogOut size={16} />Đăng xuất</button></div>
+          <div className="breadcrumbs">
+            Workspace <ChevronRight size={15} /> {pageName}
+          </div>
+
+          <div className="header-actions">
+            <span className="tag">AUTHENTICATED</span>
+            <UserRound size={19} />
+            <b>{auth.me.user_id}</b>
+            <button
+              className="secondary logout-button"
+              onClick={handleLogout}
+            >
+              <LogOut size={16} />
+              Đăng xuất
+            </button>
+          </div>
         </header>
+
         <main>
-          <div className="notice"><ShieldCheck size={16} /> Quyền được Backend xác minh ở từng API. Giao diện chỉ hiển thị chức năng theo /me.</div>
+          <div className="notice">
+            <ShieldCheck size={16} />
+            Quyền được Backend xác minh ở từng API. Giao diện chỉ hiển thị
+            chức năng theo /me.
+          </div>
+
           <Routes>
-            <Route index element={<Dashboard me={auth.me} menus={menus} />} />
-            {menus.map((id) => <Route key={id} path={id} element={
-              id === "clients" ? <Clients /> :
-              id === "upload" ? <UploadPage me={auth.me} /> :
-              <Placeholder title={pages[id]} />
-            } />)}
-            <Route path="*" element={<Navigate to="/" replace />} />
+            <Route
+              index
+              element={<Dashboard me={auth.me} menus={menus} />}
+            />
+
+            {menus.map((id) => (
+              <Route
+                key={id}
+                path={id}
+                element={
+                  id === "clients" ? (
+                    <Clients />
+                    ) : id === "upload" ? (
+                           <UploadPage
+                              activeBatch={activeBatch}
+                              setActiveBatch={setActiveBatch}
+                              results={uploadResults}
+                              setResults={setUploadResults}
+                                                     />
+                    ) : id === "documents" ? (
+                           <DocumentsPage />
+                               ) : id === "jobs" ? (
+                           <ProcessingHistoryPage /> ) : (
+                           <Placeholder title={pages[id]} />
+                        )
+
+                }
+              />
+            ))}
+
+            <Route
+              path="*"
+              element={<Navigate to="/" replace />}
+            />
           </Routes>
         </main>
       </div>
@@ -432,5 +1630,9 @@ function Portal() {
 }
 
 export default function App() {
-  return <BrowserRouter><Portal /></BrowserRouter>;
+  return (
+    <BrowserRouter>
+      <Portal />
+    </BrowserRouter>
+  );
 }

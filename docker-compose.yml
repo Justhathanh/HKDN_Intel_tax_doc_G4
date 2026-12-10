@@ -23,11 +23,12 @@ services:
       AUTH_JWKS_URL: ${AUTH_JWKS_URL-http://keycloak:8080/realms/thtax/protocol/openid-connect/certs}
       AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8080/realms/thtax}
       AUTH_AUDIENCE: thtax-api
-      AUTH_USER_CLAIM: preferred_username
+      AUTH_USER_CLAIM: ${AUTH_USER_CLAIM:-sub}
       AUTH_OIDC_CLIENT_ID: thtax-web
       KEYCLOAK_URL: http://keycloak:8080   # cho scripts.seed_demo_accounts / keycloak_create_user
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-dev_only_change_me_signing_key_0001}
       AUTH_DEV_LOGIN: ${AUTH_DEV_LOGIN:-1}
+      AUTH_DEV_USERS: ${AUTH_DEV_USERS:-}
     volumes: [originals:/data/originals]
     ports: ["8000:8000"]
     depends_on:

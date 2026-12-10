@@ -159,6 +159,29 @@ export async function completeOidcCallback(config) {
   return true;
 }
 
+export async function loginWithPassword(username, password) {
+  const response = await fetch(`${API_BASE}/auth/login`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      username: username.trim(),
+      password,
+    }),
+  });
+
+  const result = await response.json().catch(() => ({}));
+
+  if (!response.ok || !result.access_token) {
+    throw new Error(
+      result.message || "Tên đăng nhập hoặc mật khẩu không chính xác."
+    );
+  }
+
+  saveTokens(result);
+}
+
 export async function loginWithDev(userId) {
   const response = await fetch(`${API_BASE}/auth/dev-token`, {
     method: "POST",
