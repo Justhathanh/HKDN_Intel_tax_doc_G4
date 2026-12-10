@@ -1,12 +1,14 @@
 """API xác thực, thông tin người dùng và quản trị phân quyền (G4T-94).
 
-- `POST /auth/dev-token`: chỉ bật khi `AUTH_DEV_LOGIN=1` (môi trường phát triển); tắt thì trả 404.
+- `GET /auth/config`: frontend hỏi cách đăng nhập: `oidc` (Keycloak: tên đăng nhập + mật khẩu + MFA) hay `dev`.
+- `POST /auth/dev-token`: chỉ bật khi `AUTH_DEV_LOGIN=1` và chưa dùng Keycloak; tắt thì trả 404.
 - `GET /me`: danh tính, role và quyền theo từng engagement để frontend ẩn/hiện menu. Frontend KHÔNG tự quyết
   quyền: backend vẫn kiểm lại ở từng API.
 - `GET /clients`: administrator thấy mọi khách hàng; người khác chỉ thấy khách hàng/engagement được giao.
 - `/admin/...`: administrator tạo engagement, cấp và thu hồi role trong engagement. Role administrator chỉ cấp
   bằng script `python -m scripts.grant_system_admin` (không có API tự nâng quyền).
 """
+import os
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Response
@@ -36,6 +38,13 @@ DEV_TOKEN_TTL_MINUTES = 60
 
 class DevTokenIn(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
+
+
+class AuthConfigOut(BaseModel):
+    mode: str = Field(description="oidc: đăng nhập qua Keycloak; dev: POST /auth/dev-token; none: chưa cấu hình")
+    issuer: str | None = None
+    client_id: str | None = None
+    audience: str | None = None
 
 
 class TokenOut(BaseModel):
@@ -108,6 +117,16 @@ def _iso(value: datetime | None) -> str | None:
 def _grant_out(g: UserEngagementRole) -> GrantOut:
     return GrantOut(id=g.id, user_id=g.user_id, client_id=g.client_id, engagement_id=g.engagement_id, role=g.role,
                     granted_by=g.granted_by, granted_at=_iso(g.granted_at), revoked_at=_iso(g.revoked_at))
+
+
+@router.get("/auth/config", response_model=AuthConfigOut, tags=["auth"])
+def auth_config() -> AuthConfigOut:
+    """Thông tin công khai để frontend biết cách đăng nhập (không chứa bí mật)."""
+    if os.getenv("AUTH_JWKS_URL"):
+        return AuthConfigOut(mode="oidc", issuer=os.getenv("AUTH_ISSUER"),
+                             client_id=os.getenv("AUTH_OIDC_CLIENT_ID", "thtax-web"),
+                             audience=os.getenv("AUTH_AUDIENCE", "thtax-api"))
+    return AuthConfigOut(mode="dev" if dev_login_enabled() else "none")
 
 
 @router.post("/auth/dev-token", response_model=TokenOut, tags=["auth"])

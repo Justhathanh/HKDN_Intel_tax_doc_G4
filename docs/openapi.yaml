@@ -3,6 +3,21 @@ info:
   title: THTax Intelligent Tax Document Ingestion
   version: 0.2.0
 paths:
+  /auth/config:
+    get:
+      tags:
+      - auth
+      summary: Auth Config
+      description: Thông tin công khai để frontend biết cách đăng nhập (không chứa
+        bí mật).
+      operationId: auth_config_auth_config_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthConfigOut'
   /auth/dev-token:
     post:
       tags:
@@ -728,6 +743,32 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AuthConfigOut:
+      properties:
+        mode:
+          type: string
+          title: Mode
+          description: 'oidc: đăng nhập qua Keycloak; dev: POST /auth/dev-token; none:
+            chưa cấu hình'
+        issuer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Issuer
+        client_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+        audience:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Audience
+      type: object
+      required:
+      - mode
+      title: AuthConfigOut
     BatchIn:
       properties:
         client_id:
