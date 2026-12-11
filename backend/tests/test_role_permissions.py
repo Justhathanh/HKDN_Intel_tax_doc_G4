@@ -223,3 +223,148 @@ def test_no_signing_key_configured_rejects_everyone(api, world, monkeypatch):
     token = bearer("mgr-a")
     monkeypatch.delenv("AUTH_JWT_SECRET")
     assert _status(api.get("/me", headers=token)) == (401, "unauthenticated")
+
+
+def test_role_change_audit(api, world):
+    from sqlalchemy import select
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+
+    headers = bearer(ADMIN)
+    body = {"user_id": "audit-target", "client_id": world["client"]["A"],
+            "engagement_id": "E1", "role": "reviewer"}
+    route = "/admin/engagement-roles"
+    created = api.post(route, json=body, headers=headers)
+    assert created.status_code == 201
+    grant_id = created.json()["id"]
+    assert api.post(route, json=body, headers=headers).status_code == 409
+    revoked = api.delete(f"{route}/{grant_id}", headers=headers)
+    assert revoked.status_code == 204
+    assert api.delete(f"{route}/{grant_id}", headers=headers).status_code == 404
+    with SessionLocal() as db:
+        rows = db.scalars(select(AuditLog).where(
+            AuditLog.entity_type == "user_engagement_role", AuditLog.entity_id == str(grant_id)
+        )).all()
+        assert len(rows) == 2
+        by_action = {row.action: row for row in rows}
+        for action, response, active in [("role_granted", created, True), ("role_revoked", revoked, False)]:
+            row = by_action[action]
+            assert row.actor == ADMIN and row.client_id == body["client_id"]
+            assert row.created_at and row.correlation_id == response.headers["X-Correlation-ID"]
+            assert row.after_data == {"user_id": "audit-target", "engagement_id": "E1",
+                                      "role": "reviewer", "active": active, "outcome": "success"}
+
+
+def test_client_created_audit(api, world):
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+
+    response = api.post(
+        "/clients",
+        json={"name": "Audit Test Client", "tax_id": "0000000095"},
+        headers=bearer(ADMIN),
+    )
+    assert response.status_code == 201, response.text
+    client_id = response.json()["id"]
+    correlation_id = response.headers["X-Correlation-ID"]
+    assert str(UUID(correlation_id)) == correlation_id
+
+    with SessionLocal() as db:
+        event = db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "client_created",
+                AuditLog.entity_id == client_id,
+            )
+        ).one()
+
+        assert event.entity_type == "client"
+        assert event.client_id == client_id
+        assert event.actor == ADMIN
+        assert event.correlation_id == correlation_id
+        assert event.created_at is not None
+        assert event.before_data is None
+        assert event.after_data == {"outcome": "success"}
+
+
+def test_engagement_created_audit(api, world):
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+    from app.models import Client, Engagement
+
+    with SessionLocal() as db:
+        client_id = db.scalars(select(Client.id).order_by(Client.id)).first()
+        assert client_id is not None
+
+    code = "AUDIT-G4T95"
+    payload = {"client_id": client_id, "code": code}
+    response = api.post("/admin/engagements", json=payload, headers=bearer(ADMIN))
+    assert response.status_code == 201, response.text
+
+    correlation_id = response.headers["X-Correlation-ID"]
+    assert str(UUID(correlation_id)) == correlation_id
+
+    duplicate = api.post("/admin/engagements", json=payload, headers=bearer(ADMIN))
+    assert duplicate.status_code == 409, duplicate.text
+
+    with SessionLocal() as db:
+        assert db.get(Engagement, (client_id, code)) is not None
+
+        events = db.scalars(
+            select(AuditLog).where(
+                AuditLog.client_id == client_id,
+                AuditLog.action == "engagement_created",
+            )
+        ).all()
+        matching = [
+            event for event in events
+            if (event.after_data or {}).get("engagement_id") == code
+        ]
+        assert len(matching) == 1
+        event = matching[0]
+        assert event.entity_type == "engagement"
+        assert event.actor == ADMIN
+        assert event.correlation_id == correlation_id
+        assert event.after_data == {"engagement_id": code, "outcome": "success"}
+
+
+def test_manual_retry_creates_one_audit_event(api, world):
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+    from app.models import ProcessingJob
+
+    original_id = world["job_dlq"]
+    route = f"/jobs/{original_id}/retry"
+    headers = bearer("mgr-a")
+
+    first = api.post(route, headers=headers)
+    assert first.status_code == 201, first.text
+    again = api.post(route, headers=headers)
+    assert again.status_code == 200, again.text
+    assert again.json() == first.json()
+
+    with SessionLocal() as db:
+        retry = db.scalars(
+            select(ProcessingJob).where(ProcessingJob.retry_of_job_id == original_id)
+        ).one()
+        event = db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "job_retried",
+                AuditLog.entity_type == "processing_job",
+                AuditLog.entity_id == retry.id,
+            )
+        ).one()
+        assert event.client_id == world["client"]["A"]
+        assert event.actor == "mgr-a"
+        assert event.correlation_id == retry.correlation_id
+        assert event.correlation_id == first.json()["correlation_id"]
+        assert event.after_data == {"retry_of_job_id": original_id, "outcome": "success"}
