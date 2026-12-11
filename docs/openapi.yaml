@@ -8,8 +8,12 @@ paths:
       tags:
       - auth
       summary: Auth Config
-      description: Thông tin công khai để frontend biết cách đăng nhập (không chứa
+      description: 'Thông tin công khai để frontend biết cách đăng nhập (không chứa
         bí mật).
+
+
+        oidc: Keycloak; password: POST /auth/login; none: chưa cấu hình khóa ký nên
+        chưa đăng nhập được.'
       operationId: auth_config_auth_config_get
       responses:
         '200':
@@ -18,13 +22,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AuthConfigOut'
+  /auth/login:
+    post:
+      tags:
+      - auth
+      summary: Password Login
+      description: Đăng nhập nội bộ bằng username/password.
+      operationId: password_login_auth_login_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordLoginIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /auth/dev-token:
     post:
       tags:
       - auth
       summary: Dev Token
-      description: Cấp token cho môi trường phát triển. Production dùng token của
-        máy chủ xác thực (Keycloak).
+      description: Cấp token cho tài khoản được cho phép trong môi trường phát triển.
       operationId: dev_token_auth_dev_token_post
       requestBody:
         content:
@@ -466,6 +495,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorBody'
+  /submissions:
+    get:
+      summary: List Submissions
+      description: Lịch sử tiếp nhận trên tất cả batch mà người dùng có quyền xem.
+      operationId: list_submissions_submissions_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SubmissionHistory'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /documents/{document_id}:
     get:
       summary: Get Document
@@ -524,6 +597,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Manifest'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '404':
+          description: Không tìm thấy hoặc không có quyền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/extraction:
+    get:
+      summary: Get Document Extraction
+      description: Trả kết quả trích xuất mới nhất và lịch sử validation của chứng
+        từ.
+      operationId: get_document_extraction_documents__document_id__extraction_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentExtractionOut'
         '401':
           description: Chưa xác thực
           content:
@@ -748,8 +861,8 @@ components:
         mode:
           type: string
           title: Mode
-          description: 'oidc: đăng nhập qua Keycloak; dev: POST /auth/dev-token; none:
-            chưa cấu hình'
+          description: 'oidc: đăng nhập qua Keycloak; password: POST /auth/login bằng
+            tài khoản và mật khẩu; none: chưa cấu hình khóa ký'
         issuer:
           anyOf:
           - type: string
@@ -899,6 +1012,38 @@ components:
       required:
       - user_id
       title: DevTokenIn
+    DocumentExtractionOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        run:
+          anyOf:
+          - $ref: '#/components/schemas/ExtractionRunOut'
+          - type: 'null'
+        fields:
+          items:
+            $ref: '#/components/schemas/ExtractedFieldOut'
+          type: array
+          title: Fields
+        field_validations:
+          items:
+            $ref: '#/components/schemas/FieldValidationOut'
+          type: array
+          title: Field Validations
+        document_validations:
+          items:
+            $ref: '#/components/schemas/DocumentValidationOut'
+          type: array
+          title: Document Validations
+      type: object
+      required:
+      - document_id
+      - run
+      - fields
+      - field_validations
+      - document_validations
+      title: DocumentExtractionOut
     DocumentOut:
       properties:
         document_id:
@@ -1005,6 +1150,44 @@ components:
       - duplicate
       - received_at
       title: DocumentReceipt
+    DocumentValidationOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        validation_scope:
+          type: string
+          title: Validation Scope
+        rule_code:
+          type: string
+          title: Rule Code
+        status:
+          type: string
+          title: Status
+        message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Message
+        details:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Details
+        created_at:
+          type: string
+          title: Created At
+      type: object
+      required:
+      - id
+      - validation_scope
+      - rule_code
+      - status
+      - message
+      - details
+      - created_at
+      title: DocumentValidationOut
     EngagementAccessOut:
       properties:
         client_id:
@@ -1100,6 +1283,147 @@ components:
       - error_code
       - message
       title: ErrorBody
+    ExtractedFieldOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        field_name:
+          type: string
+          title: Field Name
+        raw_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Raw Value
+        normalized_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Normalized Value
+        confidence:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Confidence
+        source_anchor:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Source Anchor
+        field_status:
+          type: string
+          title: Field Status
+        extraction_method:
+          type: string
+          title: Extraction Method
+      type: object
+      required:
+      - id
+      - field_name
+      - raw_value
+      - normalized_value
+      - confidence
+      - source_anchor
+      - field_status
+      - extraction_method
+      title: ExtractedFieldOut
+    ExtractionRunOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        job_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Job Id
+        extractor_name:
+          type: string
+          title: Extractor Name
+        extractor_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Extractor Version
+        status:
+          type: string
+          title: Status
+        started_at:
+          type: string
+          title: Started At
+        finished_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Finished At
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        metadata:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Metadata
+      type: object
+      required:
+      - id
+      - job_id
+      - extractor_name
+      - extractor_version
+      - status
+      - started_at
+      - finished_at
+      - error_code
+      - metadata
+      title: ExtractionRunOut
+    FieldValidationOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        extracted_field_id:
+          type: string
+          title: Extracted Field Id
+        rule_code:
+          type: string
+          title: Rule Code
+        status:
+          type: string
+          title: Status
+        message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Message
+        expected_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Expected Value
+        actual_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Actual Value
+        created_at:
+          type: string
+          title: Created At
+      type: object
+      required:
+      - id
+      - extracted_field_id
+      - rule_code
+      - status
+      - message
+      - expected_value
+      - actual_value
+      - created_at
+      title: FieldValidationOut
     GrantIn:
       properties:
         user_id:
@@ -1401,6 +1725,23 @@ components:
       - system_permissions
       - engagements
       title: MeOut
+    PasswordLoginIn:
+      properties:
+        username:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Username
+        password:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Password
+      type: object
+      required:
+      - username
+      - password
+      title: PasswordLoginIn
     RetryPolicyOut:
       properties:
         default_max_attempts:
@@ -1434,6 +1775,86 @@ components:
       - retryable_errors
       - non_retryable_errors
       title: RetryPolicyOut
+    SubmissionHistory:
+      properties:
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+        items:
+          items:
+            $ref: '#/components/schemas/SubmissionHistoryItem'
+          type: array
+          title: Items
+      type: object
+      required:
+      - total
+      - limit
+      - offset
+      - items
+      title: SubmissionHistory
+    SubmissionHistoryItem:
+      properties:
+        submission_id:
+          type: string
+          title: Submission Id
+        batch_id:
+          type: string
+          title: Batch Id
+        file_name:
+          type: string
+          title: File Name
+        size:
+          type: integer
+          title: Size
+        sha256:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sha256
+        outcome:
+          type: string
+          title: Outcome
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        document_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Document Id
+        status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+        uploaded_by:
+          type: string
+          title: Uploaded By
+        received_at:
+          type: string
+          title: Received At
+      type: object
+      required:
+      - submission_id
+      - batch_id
+      - file_name
+      - size
+      - sha256
+      - outcome
+      - reason
+      - document_id
+      - status
+      - uploaded_by
+      - received_at
+      title: SubmissionHistoryItem
     TaxEntityIn:
       properties:
         tax_id:

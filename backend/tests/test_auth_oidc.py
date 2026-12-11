@@ -108,6 +108,6 @@ def test_auth_config_tells_frontend_how_to_login(api, oidc, monkeypatch):
     cfg = api.get("/auth/config").json()
     assert cfg == {"mode": "oidc", "issuer": ISSUER, "client_id": "thtax-web", "audience": AUDIENCE}
     monkeypatch.delenv("AUTH_JWKS_URL")
-    assert api.get("/auth/config").json()["mode"] == "dev"
+    assert api.get("/auth/config").json()["mode"] == "password"
     monkeypatch.delenv("AUTH_DEV_LOGIN")
-    assert api.get("/auth/config").json()["mode"] == "none"
+    assert api.get("/auth/config").json()["mode"] == "password"

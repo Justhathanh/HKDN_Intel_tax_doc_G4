@@ -9,7 +9,7 @@
   bằng script `python -m scripts.grant_system_admin` (không có API tự nâng quyền).
 """
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .auth import User, current_user, dev_login_enabled, issue_dev_token
+from .auth import User, current_user, dev_login_enabled, issue_dev_token, local_signing_configured
 from .authz import (
     CLIENT_LIST_ALL,
     ENGAGEMENT_MANAGE,
@@ -30,8 +30,14 @@ from .authz import (
 )
 from .db import get_db
 from .errors import ApiError
-from .models import Client, Engagement, UserEngagementRole
-
+from .models import (
+    Client,
+    Engagement,
+    UserEngagementRole,
+    UserSystemRole,
+    UserCredential,
+)
+from .passwords import verify_password, verify_dummy_password
 router = APIRouter()
 DEV_TOKEN_TTL_MINUTES = 60
 
@@ -41,7 +47,8 @@ class DevTokenIn(BaseModel):
 
 
 class AuthConfigOut(BaseModel):
-    mode: str = Field(description="oidc: đăng nhập qua Keycloak; dev: POST /auth/dev-token; none: chưa cấu hình")
+    mode: str = Field(description="oidc: đăng nhập qua Keycloak; password: POST /auth/login bằng tài khoản và mật khẩu; "
+                               "none: chưa cấu hình khóa ký")
     issuer: str | None = None
     client_id: str | None = None
     audience: str | None = None
@@ -52,6 +59,9 @@ class TokenOut(BaseModel):
     token_type: str = "Bearer"
     expires_in: int
 
+class PasswordLoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=128)
+    password: str = Field(min_length=1, max_length=128)
 
 class EngagementAccessOut(BaseModel):
     client_id: str
@@ -121,21 +131,139 @@ def _grant_out(g: UserEngagementRole) -> GrantOut:
 
 @router.get("/auth/config", response_model=AuthConfigOut, tags=["auth"])
 def auth_config() -> AuthConfigOut:
-    """Thông tin công khai để frontend biết cách đăng nhập (không chứa bí mật)."""
-    if os.getenv("AUTH_JWKS_URL"):
-        return AuthConfigOut(mode="oidc", issuer=os.getenv("AUTH_ISSUER"),
-                             client_id=os.getenv("AUTH_OIDC_CLIENT_ID", "thtax-web"),
-                             audience=os.getenv("AUTH_AUDIENCE", "thtax-api"))
-    return AuthConfigOut(mode="dev" if dev_login_enabled() else "none")
+    """Thông tin công khai để frontend biết cách đăng nhập (không chứa bí mật).
 
+    oidc: Keycloak; password: POST /auth/login; none: chưa cấu hình khóa ký nên chưa đăng nhập được.
+    """
+    if os.getenv("AUTH_JWKS_URL"):
+        return AuthConfigOut(
+            mode="oidc",
+            issuer=os.getenv("AUTH_ISSUER"),
+            client_id=os.getenv("AUTH_OIDC_CLIENT_ID", "thtax-web"),
+            audience=os.getenv("AUTH_AUDIENCE", "thtax-api"),
+        )
+
+    return AuthConfigOut(mode="password" if local_signing_configured() else "none")
+
+@router.post("/auth/login", response_model=TokenOut, tags=["auth"])
+def password_login(
+    body: PasswordLoginIn,
+    db: Session = Depends(get_db),
+) -> TokenOut:
+    """Đăng nhập nội bộ bằng username/password."""
+
+    # Khi hệ thống chuyển sang OIDC, không cho phép dùng đồng thời local login.
+    # Chưa có khóa ký hợp lệ thì cũng không cấp token (tránh lỗi 500 và khóa mẫu công khai).
+    if os.getenv("AUTH_JWKS_URL") or not local_signing_configured():
+        raise ApiError("not_found")
+
+    username = body.username.strip()
+    if not username:
+        raise ApiError("invalid_credentials")
+
+    credential = db.get(UserCredential, username)
+
+    if credential is None:
+        verify_dummy_password(body.password)
+        raise ApiError("invalid_credentials")
+
+    now = datetime.now(timezone.utc)
+
+    locked_until = credential.locked_until
+    if locked_until and locked_until.tzinfo is None:
+        locked_until = locked_until.replace(tzinfo=timezone.utc)
+
+    # Vẫn thực hiện kiểm tra hash để giảm khả năng suy đoán trạng thái account.
+    password_ok = verify_password(body.password, credential.password_hash)
+
+    if (
+        not credential.is_active
+        or (locked_until is not None and locked_until > now)
+        or not password_ok
+    ):
+        if credential.is_active and not (
+            locked_until is not None and locked_until > now
+        ):
+            credential.failed_attempts += 1
+
+            if credential.failed_attempts >= 5:
+                credential.failed_attempts = 0
+                credential.locked_until = now + timedelta(minutes=15)
+
+            db.commit()
+
+        raise ApiError("invalid_credentials")
+
+    has_system_role = db.scalar(
+        select(UserSystemRole.id).where(
+            UserSystemRole.user_id == username,
+            UserSystemRole.revoked_at.is_(None),
+        ).limit(1)
+    ) is not None
+
+    has_engagement_role = db.scalar(
+        select(UserEngagementRole.id).where(
+            UserEngagementRole.user_id == username,
+            UserEngagementRole.revoked_at.is_(None),
+        ).limit(1)
+    ) is not None
+
+    if not (has_system_role or has_engagement_role):
+        raise ApiError("invalid_credentials")
+
+    credential.failed_attempts = 0
+    credential.locked_until = None
+    credential.last_login_at = now
+    db.commit()
+
+    return TokenOut(
+        access_token=issue_dev_token(username, DEV_TOKEN_TTL_MINUTES),
+        expires_in=DEV_TOKEN_TTL_MINUTES * 60,
+    )
 
 @router.post("/auth/dev-token", response_model=TokenOut, tags=["auth"])
-def dev_token(body: DevTokenIn) -> TokenOut:
-    """Cấp token cho môi trường phát triển. Production dùng token của máy chủ xác thực (Keycloak)."""
+def dev_token(
+    body: DevTokenIn,
+    db: Session = Depends(get_db),
+) -> TokenOut:
+    """Cấp token cho tài khoản được cho phép trong môi trường phát triển."""
     if not dev_login_enabled():
         raise ApiError("not_found")
-    return TokenOut(access_token=issue_dev_token(body.user_id.strip(), DEV_TOKEN_TTL_MINUTES),
-                    expires_in=DEV_TOKEN_TTL_MINUTES * 60)
+
+    user_id = body.user_id.strip()
+    if not user_id:
+        raise ApiError("forbidden")
+
+    allowed_users = {
+        item.strip()
+        for item in os.getenv("AUTH_DEV_USERS", "").split(",")
+        if item.strip()
+    }
+
+    if user_id not in allowed_users:
+        raise ApiError("forbidden")
+
+    has_system_role = db.scalar(
+        select(UserSystemRole.id).where(
+            UserSystemRole.user_id == user_id,
+            UserSystemRole.revoked_at.is_(None),
+        ).limit(1)
+    ) is not None
+
+    has_engagement_role = db.scalar(
+        select(UserEngagementRole.id).where(
+            UserEngagementRole.user_id == user_id,
+            UserEngagementRole.revoked_at.is_(None),
+        ).limit(1)
+    ) is not None
+
+    if not (has_system_role or has_engagement_role):
+        raise ApiError("forbidden")
+
+    return TokenOut(
+        access_token=issue_dev_token(user_id, DEV_TOKEN_TTL_MINUTES),
+        expires_in=DEV_TOKEN_TTL_MINUTES * 60,
+    )
 
 
 @router.get("/me", response_model=MeOut, tags=["auth"])

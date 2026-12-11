@@ -13,13 +13,18 @@
 Mỗi requester chỉ thấy hồ sơ của công ty mình (và chỉ hồ sơ do chính mình gửi). Ba công ty là bên mua trong dataset
 tổng hợp G4T-42 (tên và MST giả lập), nên mỗi requester upload được hóa đơn của chính công ty mình để demo.
 
-Chạy trong container api (Keycloak và database đã chạy):
+Chạy trong container api (database đã chạy):
 
     docker compose exec api python -m scripts.seed_demo_accounts
 
-Script hỏi mật khẩu quản trị Keycloak và một mật khẩu chung cho các tài khoản demo; không lưu mật khẩu ở đâu cả.
-Chạy lại nhiều lần được: phần nào đã có thì bỏ qua. Tài khoản mới bắt buộc cài MFA (TOTP) ở lần đăng nhập đầu;
-`--skip-mfa` chỉ dùng để test giao diện cục bộ.
+Hai chế độ, tự chọn theo cấu hình backend (đổi được bằng --mode):
+- password (mặc định của docker-compose, AUTH_JWKS_URL rỗng): lưu mật khẩu đã băm argon2 vào bảng user_credentials,
+  đăng nhập bằng POST /auth/login.
+- keycloak (AUTH_JWKS_URL có giá trị): tạo tài khoản trên Keycloak, bắt cài MFA (TOTP) ở lần đăng nhập đầu;
+  `--skip-mfa` chỉ dùng để test giao diện cục bộ.
+
+Script hỏi một mật khẩu chung cho các tài khoản demo (và mật khẩu quản trị Keycloak nếu dùng Keycloak); không lưu
+mật khẩu gốc ở đâu cả. Chạy lại nhiều lần được: phần nào đã có thì bỏ qua (chế độ password đặt lại mật khẩu).
 """
 import argparse
 import getpass
@@ -30,7 +35,8 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.domain_models import TaxEntity
-from app.models import Client, Engagement, UserEngagementRole, UserSystemRole
+from app.models import Client, Engagement, UserCredential, UserEngagementRole, UserSystemRole
+from app.passwords import hash_password
 from scripts.keycloak_create_user import UserExists, _admin_token, create_user
 
 ENGAGEMENT = "DEMO-2026"
@@ -95,6 +101,22 @@ def seed_database() -> list[tuple[str, str]]:
     return summary
 
 
+def set_local_passwords(password: str) -> None:
+    """Chế độ password: lưu hash argon2 cho các tài khoản demo (sau khi đã gán role)."""
+    password_hash = hash_password(password)
+    with SessionLocal() as db:
+        for username, *_ in ACCOUNTS:
+            credential = db.get(UserCredential, username)
+            if credential is None:
+                db.add(UserCredential(user_id=username, password_hash=password_hash))
+            else:
+                credential.password_hash = password_hash
+                credential.is_active = True
+                credential.failed_attempts = 0
+                credential.locked_until = None
+        db.commit()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Tạo bộ tài khoản demo THTAX (dev/demo).")
     parser.add_argument("--keycloak-url", default=os.getenv("KEYCLOAK_URL", "http://keycloak:8080"))
@@ -104,7 +126,28 @@ def main() -> None:
                         help="đọc mật khẩu chung của tài khoản demo từ stdin (dòng đầu)")
     parser.add_argument("--skip-mfa", action="store_true", help="KHÔNG bắt cài MFA. Chỉ dùng test giao diện cục bộ")
     parser.add_argument("--db-only", action="store_true", help="chỉ tạo công ty và role trong database")
+    parser.add_argument("--mode", choices=["auto", "password", "keycloak"], default="auto",
+                        help="auto: keycloak nếu AUTH_JWKS_URL có giá trị, ngược lại password")
     args = parser.parse_args()
+    mode = args.mode if args.mode != "auto" else ("keycloak" if os.getenv("AUTH_JWKS_URL") else "password")
+
+    if mode == "password" and not args.db_only:
+        if args.password_stdin:
+            password = sys.stdin.readline().rstrip("\n")
+        else:
+            password = getpass.getpass("Mật khẩu chung cho các tài khoản demo (>= 12 ký tự): ")
+            if getpass.getpass("Nhập lại: ") != password:
+                sys.exit("Hai lần nhập mật khẩu không khớp.")
+        try:
+            hash_password(password)
+        except ValueError as exc:
+            sys.exit(str(exc))
+        print("Role trong backend:")
+        for username, scope in seed_database():
+            print(f"  {username:<17} {scope}")
+        set_local_passwords(password)
+        print("\nĐã đặt mật khẩu đăng nhập (POST /auth/login) cho các tài khoản demo.")
+        return
 
     if not args.db_only:
         base = args.keycloak_url.rstrip("/")
