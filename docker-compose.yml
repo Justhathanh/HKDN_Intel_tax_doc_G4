@@ -18,15 +18,18 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://thtax:${POSTGRES_PASSWORD:-dev_only_change_me}@db/thtax
       ORIGINALS_DIR: /data/originals
-      # G4T-94: đăng nhập bằng tên đăng nhập + mật khẩu + MFA qua Keycloak; backend kiểm token RS256 qua JWKS.
-      # Muốn quay về token dev (không mật khẩu) thì đặt AUTH_JWKS_URL= (rỗng) trong file .env ở thư mục gốc.
-      AUTH_JWKS_URL: ${AUTH_JWKS_URL-http://keycloak:8080/realms/thtax/protocol/openid-connect/certs}
-      AUTH_ISSUER: ${AUTH_ISSUER:-http://localhost:8080/realms/thtax}
+      # G4T-94: mặc định đăng nhập bằng tài khoản + mật khẩu (POST /auth/login), token ký HS256 bằng AUTH_JWT_SECRET.
+      # Dùng Keycloak: `docker compose --profile keycloak up` và đặt trong .env:
+      #   AUTH_JWKS_URL=http://keycloak:8080/realms/thtax/protocol/openid-connect/certs
+      #   AUTH_ISSUER=http://localhost:8080/realms/thtax
+      AUTH_JWKS_URL: ${AUTH_JWKS_URL:-}
+      AUTH_ISSUER: ${AUTH_ISSUER:-thtax-local}
       AUTH_AUDIENCE: thtax-api
-      AUTH_USER_CLAIM: ${AUTH_USER_CLAIM:-sub}
+      AUTH_USER_CLAIM: ${AUTH_USER_CLAIM:-preferred_username}
       AUTH_OIDC_CLIENT_ID: thtax-web
       KEYCLOAK_URL: http://keycloak:8080   # cho scripts.seed_demo_accounts / keycloak_create_user
-      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:-dev_only_change_me_signing_key_0001}
+      # Bắt buộc, tối thiểu 32 ký tự, mỗi máy tự tạo: python -c "import secrets; print(secrets.token_urlsafe(48))"
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Dat AUTH_JWT_SECRET (>= 32 ky tu) trong file .env o thu muc goc}
       AUTH_DEV_LOGIN: ${AUTH_DEV_LOGIN:-1}
       AUTH_DEV_USERS: ${AUTH_DEV_USERS:-}
     volumes: [originals:/data/originals]
@@ -34,10 +37,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      keycloak:
-        condition: service_started
 
   keycloak:
+    profiles: ["keycloak"]   # không tự chạy; bật bằng `docker compose --profile keycloak up`
     # Máy chủ đăng nhập (G4T-94). Realm `thtax` nạp từ keycloak/realm-thtax.json ở lần chạy đầu:
     # client thtax-web (Authorization Code + PKCE), MFA TOTP bắt buộc, khóa tài khoản khi đoán sai mật khẩu.
     # Chế độ start-dev chỉ dùng cho dev/demo; production cần HTTPS, database riêng và `start`.

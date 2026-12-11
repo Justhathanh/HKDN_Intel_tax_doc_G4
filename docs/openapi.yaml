@@ -8,6 +8,12 @@ paths:
       tags:
       - auth
       summary: Auth Config
+      description: 'Thông tin công khai để frontend biết cách đăng nhập (không chứa
+        bí mật).
+
+
+        oidc: Keycloak; password: POST /auth/login; none: chưa cấu hình khóa ký nên
+        chưa đăng nhập được.'
       operationId: auth_config_auth_config_get
       responses:
         '200':
@@ -855,8 +861,8 @@ components:
         mode:
           type: string
           title: Mode
-          description: 'oidc: đăng nhập qua Keycloak; password: đăng nhập bằng tài
-            khoản và mật khẩu'
+          description: 'oidc: đăng nhập qua Keycloak; password: POST /auth/login bằng
+            tài khoản và mật khẩu; none: chưa cấu hình khóa ký'
         issuer:
           anyOf:
           - type: string

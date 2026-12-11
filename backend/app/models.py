@@ -5,7 +5,7 @@ Thiết kế: docs/G4T-10-thiet-ke-api-upload.md
 
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Boolean
+
 from sqlalchemy import (
     Boolean,
     CheckConstraint,

@@ -17,7 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .auth import User, current_user, dev_login_enabled, issue_dev_token
+from .auth import User, current_user, dev_login_enabled, issue_dev_token, local_signing_configured
 from .authz import (
     CLIENT_LIST_ALL,
     ENGAGEMENT_MANAGE,
@@ -47,7 +47,8 @@ class DevTokenIn(BaseModel):
 
 
 class AuthConfigOut(BaseModel):
-    mode: str = Field(description="oidc: đăng nhập qua Keycloak; password: đăng nhập bằng tài khoản và mật khẩu")
+    mode: str = Field(description="oidc: đăng nhập qua Keycloak; password: POST /auth/login bằng tài khoản và mật khẩu; "
+                               "none: chưa cấu hình khóa ký")
     issuer: str | None = None
     client_id: str | None = None
     audience: str | None = None
@@ -130,6 +131,10 @@ def _grant_out(g: UserEngagementRole) -> GrantOut:
 
 @router.get("/auth/config", response_model=AuthConfigOut, tags=["auth"])
 def auth_config() -> AuthConfigOut:
+    """Thông tin công khai để frontend biết cách đăng nhập (không chứa bí mật).
+
+    oidc: Keycloak; password: POST /auth/login; none: chưa cấu hình khóa ký nên chưa đăng nhập được.
+    """
     if os.getenv("AUTH_JWKS_URL"):
         return AuthConfigOut(
             mode="oidc",
@@ -138,7 +143,7 @@ def auth_config() -> AuthConfigOut:
             audience=os.getenv("AUTH_AUDIENCE", "thtax-api"),
         )
 
-    return AuthConfigOut(mode="password")
+    return AuthConfigOut(mode="password" if local_signing_configured() else "none")
 
 @router.post("/auth/login", response_model=TokenOut, tags=["auth"])
 def password_login(
@@ -148,7 +153,8 @@ def password_login(
     """Đăng nhập nội bộ bằng username/password."""
 
     # Khi hệ thống chuyển sang OIDC, không cho phép dùng đồng thời local login.
-    if os.getenv("AUTH_JWKS_URL"):
+    # Chưa có khóa ký hợp lệ thì cũng không cấp token (tránh lỗi 500 và khóa mẫu công khai).
+    if os.getenv("AUTH_JWKS_URL") or not local_signing_configured():
         raise ApiError("not_found")
 
     username = body.username.strip()
