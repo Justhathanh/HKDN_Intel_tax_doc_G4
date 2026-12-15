@@ -16,7 +16,14 @@ def test_api_client_creation_omits_sensitive_values(api, caplog):
         response = api.post("/clients", headers=headers, json=body)
 
     assert response.status_code == 201, response.text
-    assert response.headers["X-Correlation-ID"]
+    correlation_id = response.headers["X-Correlation-ID"]
+    assert correlation_id
+
+    # Phải có dòng log của chính thao tác này, nếu không các assert "không lộ" bên dưới luôn đúng một cách rỗng.
+    audit_lines = [line for line in caplog.text.splitlines() if "audit_event action=client_created" in line]
+    assert len(audit_lines) == 1, caplog.text
+    assert "outcome=success" in audit_lines[0]
+    assert f"correlation_id={correlation_id}" in audit_lines[0]
 
     token = headers["Authorization"].split()[-1]
     for value in (body["name"], body["tax_id"], token):
