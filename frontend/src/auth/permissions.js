@@ -1,7 +1,23 @@
-export const roles = {
- administrator:{label:'Quản trị viên',menus:['users','permissions','clients','jobs','audit','security']},
- requester:{label:'Nhân viên gửi chứng từ',menus:['clients','batches','upload','documents','jobs']},
- reviewer:{label:'Nhân viên kiểm duyệt',menus:['documents','review','jobs']},
- engagement_manager:{label:'Quản lý dịch vụ',menus:['clients','engagements','batches','documents','jobs','reports']}
+export const roleLabels = {
+  administrator: "Quản trị viên",
+  requester: "Nhân viên gửi chứng từ",
+  reviewer: "Nhân viên kiểm duyệt",
+  engagement_manager: "Quản lý dịch vụ",
 };
-export const pages={users:'Quản lý tài khoản',permissions:'Phân quyền',clients:'Khách hàng',jobs:'Lịch sử xử lý',audit:'Audit Logs',security:'Security',batches:'Hồ sơ thuế',upload:'Tiếp nhận chứng từ',documents:'Danh sách chứng từ',review:'Kiểm duyệt & OCR',engagements:'Quản lý Engagement',reports:'Báo cáo'};
+
+export const roleMenus = {
+  administrator: ["clients", "engagements", "permissions"],
+  requester: ["clients", "upload", "documents", "jobs"],
+  reviewer: ["clients", "documents", "review", "jobs"],
+  engagement_manager: ["clients", "upload", "documents", "jobs", "engagements"],
+};
+
+export const pages = {
+  clients: "Khách hàng",
+  upload: "Tiếp nhận chứng từ",
+  documents: "Danh sách chứng từ",
+  jobs: "Lịch sử xử lý",
+  review: "Kiểm duyệt & OCR",
+  engagements: "Engagement",
+  permissions: "Phân quyền",
+};

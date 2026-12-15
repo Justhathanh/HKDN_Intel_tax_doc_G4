@@ -7,6 +7,25 @@ Schema phân quyền: G4T-65 (PR #27, Đô).
 - Phần 2 (PR này): danh tính đã xác thực, quyền đọc từ `user_engagement_roles` / `user_system_roles`, kiểm theo
   client + engagement + role; API cho frontend (đăng nhập dev, `/me`, `/clients`) và API quản trị phân quyền.
 
+## 0. Cách đăng nhập đang dùng (cập nhật 11/12)
+
+Theo quyết định của Thành (10/12), docker-compose **mặc định đăng nhập bằng tài khoản + mật khẩu**:
+`POST /auth/login {"username", "password"}` → access token (HS256, ký bằng `AUTH_JWT_SECRET`, sống 60 phút).
+Mật khẩu băm argon2id trong bảng `user_credentials`; sai 5 lần khóa 15 phút; tài khoản phải có role còn hiệu lực
+mới đăng nhập được. Keycloak + MFA (mục 1) vẫn giữ, bật bằng `docker compose --profile keycloak up` và `AUTH_JWKS_URL`;
+khi bật Keycloak thì `/auth/login` tự tắt. **Production vẫn phải dùng Keycloak + MFA** (quyết định PO 07/12).
+
+`AUTH_JWT_SECRET` bắt buộc đặt trong file `.env` ở thư mục gốc (xem `.env.example`), tối thiểu 32 ký tự, mỗi máy tự
+tạo. Khóa trống, quá ngắn hoặc là giá trị mẫu từng nằm trong repo thì backend không cấp token (`/auth/config` trả
+`mode: "none"`).
+
+```bash
+cp .env.example .env    # rồi điền AUTH_JWT_SECRET
+docker compose up --build
+docker compose exec api python -m scripts.seed_demo_accounts      # tạo 6 tài khoản demo + mật khẩu chung
+docker compose exec api python -m scripts.set_user_password <tên>  # đặt/đổi mật khẩu một tài khoản đã có role
+```
+
 ## 1. Xác thực
 
 Người dùng **đăng nhập bằng tên đăng nhập + mật khẩu + MFA (TOTP) trên Keycloak** (phân công của Thành và quyết định

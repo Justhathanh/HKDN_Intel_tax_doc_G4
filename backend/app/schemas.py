@@ -81,6 +81,79 @@ class Manifest(BaseModel):
     items: list[ManifestItem]
 
 
+class SubmissionHistoryItem(BaseModel):
+    submission_id: str
+    batch_id: str
+    file_name: str
+    size: int
+    sha256: str | None
+    outcome: str
+    reason: str | None
+    document_id: str | None
+    status: str | None
+    uploaded_by: str
+    received_at: str
+
+
+class SubmissionHistory(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: list[SubmissionHistoryItem]
+
+
+class ExtractionRunOut(BaseModel):
+    id: str
+    job_id: str | None
+    extractor_name: str
+    extractor_version: str | None
+    status: str
+    started_at: str
+    finished_at: str | None
+    error_code: str | None
+    metadata: dict | None
+
+
+class ExtractedFieldOut(BaseModel):
+    id: str
+    field_name: str
+    raw_value: str | None
+    normalized_value: str | None
+    confidence: float | None
+    source_anchor: dict | None
+    field_status: str
+    extraction_method: str
+
+
+class FieldValidationOut(BaseModel):
+    id: str
+    extracted_field_id: str
+    rule_code: str
+    status: str
+    message: str | None
+    expected_value: str | None
+    actual_value: str | None
+    created_at: str
+
+
+class DocumentValidationOut(BaseModel):
+    id: str
+    validation_scope: str
+    rule_code: str
+    status: str
+    message: str | None
+    details: dict | None
+    created_at: str
+
+
+class DocumentExtractionOut(BaseModel):
+    document_id: str
+    run: ExtractionRunOut | None
+    fields: list[ExtractedFieldOut]
+    field_validations: list[FieldValidationOut]
+    document_validations: list[DocumentValidationOut]
+
+
 class TaxEntityIn(BaseModel):
     tax_id: str
     legal_name: str

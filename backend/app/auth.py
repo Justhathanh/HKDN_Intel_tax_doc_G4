@@ -47,9 +47,23 @@ def dev_login_enabled() -> bool:
     return os.getenv("AUTH_DEV_LOGIN", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+# Các giá trị mẫu đã từng nằm công khai trong repo: coi như chưa cấu hình khóa.
+PUBLIC_EXAMPLE_SECRETS = frozenset({
+    "dev_only_change_me_signing_key_0001",
+    "change_this_to_a_random_secret_at_least_32_chars",
+})
+
+
 def _dev_secret() -> str | None:
     secret = os.getenv("AUTH_JWT_SECRET", "")
-    return secret if len(secret) >= DEV_SECRET_MIN_LENGTH else None
+    if len(secret) < DEV_SECRET_MIN_LENGTH or secret in PUBLIC_EXAMPLE_SECRETS:
+        return None
+    return secret
+
+
+def local_signing_configured() -> bool:
+    """Có khóa HS256 hợp lệ để ký token đăng nhập bằng mật khẩu / token dev."""
+    return _dev_secret() is not None
 
 
 _jwks_client: jwt.PyJWKClient | None = None
