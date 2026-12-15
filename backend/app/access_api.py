@@ -11,12 +11,15 @@
 import os
 from datetime import datetime, timedelta, timezone
 
+from uuid import NAMESPACE_URL, uuid5
+
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from .audit import add_audit, log_audit, reject_unrecorded, reject_with_audit
 from .auth import User, current_user, dev_login_enabled, issue_dev_token, local_signing_configured
 from .authz import (
     CLIENT_LIST_ALL,
@@ -301,15 +304,28 @@ def list_clients(db: Session = Depends(get_db), user: User = Depends(current_use
 
 
 @router.post("/admin/engagements", status_code=201, response_model=EngagementCreatedOut, tags=["admin"])
-def create_engagement(body: EngagementIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    require_system(user, ENGAGEMENT_MANAGE)
+def create_engagement(body: EngagementIn, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    code = body.code.strip()
+    entity_id = str(uuid5(NAMESPACE_URL, f"engagement/{body.client_id}/{code}"))
+    audit = dict(client_id=body.client_id, entity_type="engagement", entity_id=entity_id,
+                 action="engagement_created", actor=user.name, data={"engagement_id": code})
+    try:
+        require_system(user, ENGAGEMENT_MANAGE)
+    except ApiError as exc:
+        if db.get(Client, body.client_id) is None:
+            reject_unrecorded(exc, action=audit["action"], entity_type=audit["entity_type"])
+        reject_with_audit(db, exc, **audit)
     if db.get(Client, body.client_id) is None:
         raise ApiError("not_found")
-    code = body.code.strip()
     if db.get(Engagement, (body.client_id, code)) is not None:
-        raise ApiError("engagement_exists")
+        reject_with_audit(db, ApiError("engagement_exists"), **audit)
     db.add(Engagement(client_id=body.client_id, code=code))
+
+    correlation_id = add_audit(db, **audit)
     db.commit()
+    log_audit(action="engagement_created", outcome="success", entity_type="engagement", entity_id=entity_id,
+              correlation_id=correlation_id)
+    response.headers["X-Correlation-ID"] = correlation_id
     return EngagementCreatedOut(client_id=body.client_id, engagement_id=code)
 
 
@@ -325,21 +341,56 @@ def list_grants(client_id: str | None = None, include_revoked: bool = False,
     return [_grant_out(g) for g in db.scalars(stmt)]
 
 
+def _role_change_data(user_id: str, engagement_id: str, role: str) -> dict:
+    return {"user_id": user_id, "engagement_id": engagement_id, "role": role}
+
+
+def _record_role_change(db: Session, grant: UserEngagementRole, actor: str, action: str) -> str:
+    return add_audit(
+        db, client_id=grant.client_id, entity_type="user_engagement_role", entity_id=str(grant.id),
+        action=action, actor=actor,
+        data={**_role_change_data(grant.user_id, grant.engagement_id, grant.role),
+              "active": grant.revoked_at is None},
+    )
+
+
+def _log_role_change(grant_id: int, action: str, correlation_id: str) -> None:
+    log_audit(action=action, outcome="success", entity_type="user_engagement_role", entity_id=str(grant_id),
+              correlation_id=correlation_id)
+
+
 @router.post("/admin/engagement-roles", status_code=201, response_model=GrantOut, tags=["admin"])
-def grant_role(body: GrantIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    require_system(user, ROLE_GRANT)
+def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    user_id = body.user_id.strip()
+    data = _role_change_data(user_id, body.engagement_id, body.role)
+    # Chưa có grant_id khi bị từ chối hay trùng, nên entity_id suy ra từ chính yêu cầu (ổn định giữa các lần gọi).
+    audit = dict(client_id=body.client_id, entity_type="user_engagement_role", action="role_granted",
+                 entity_id=str(uuid5(NAMESPACE_URL, f"role/{body.client_id}/{body.engagement_id}/{user_id}/{body.role}")),
+                 actor=user.name, data=data)
+    try:
+        require_system(user, ROLE_GRANT)
+    except ApiError as exc:
+        if db.get(Client, body.client_id) is None:
+            reject_unrecorded(exc, action=audit["action"], entity_type=audit["entity_type"])
+        reject_with_audit(db, exc, **audit)
     if body.role not in ENGAGEMENT_ROLES:
         raise ApiError("invalid_role")
     if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
         raise ApiError("not_found")
-    grant = UserEngagementRole(user_id=body.user_id.strip(), client_id=body.client_id,
+    grant = UserEngagementRole(user_id=user_id, client_id=body.client_id,
                                engagement_id=body.engagement_id, role=body.role, granted_by=user.name)
     db.add(grant)
     try:
-        db.commit()
+        db.flush()
     except IntegrityError as exc:  # uq_engagement_role_active: đã có phân công còn hiệu lực
-        db.rollback()
-        raise ApiError("role_already_granted") from exc
+        api_exc = ApiError("role_already_granted")
+        api_exc.__cause__ = exc
+        reject_with_audit(db, api_exc, **audit)
+    correlation_id = _record_role_change(db, grant, user.name, "role_granted")
+    grant_id = grant.id
+    db.commit()
+    _log_role_change(grant_id, "role_granted", correlation_id)
+    response.headers["X-Correlation-ID"] = correlation_id
     db.refresh(grant)
     return _grant_out(grant)
 
@@ -347,10 +398,20 @@ def grant_role(body: GrantIn, db: Session = Depends(get_db), user: User = Depend
 @router.delete("/admin/engagement-roles/{grant_id}", status_code=204, tags=["admin"])
 def revoke_role(grant_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Thu hồi: ghi `revoked_at`, giữ lại lịch sử cấp quyền."""
-    require_system(user, ROLE_GRANT)
-    grant = db.get(UserEngagementRole, grant_id)
+    try:
+        require_system(user, ROLE_GRANT)
+    except ApiError as exc:
+        target = db.get(UserEngagementRole, grant_id)
+        if target is None:
+            reject_unrecorded(exc, action="role_revoked", entity_type="user_engagement_role")
+        reject_with_audit(db, exc, client_id=target.client_id, entity_type="user_engagement_role",
+                          entity_id=str(target.id), action="role_revoked", actor=user.name,
+                          data=_role_change_data(target.user_id, target.engagement_id, target.role))
+    grant = db.get(UserEngagementRole, grant_id, with_for_update=True)
     if grant is None or grant.revoked_at is not None:
         raise ApiError("not_found")
     grant.revoked_at = datetime.now(timezone.utc)
+    correlation_id = _record_role_change(db, grant, user.name, "role_revoked")
     db.commit()
-    return Response(status_code=204)
+    _log_role_change(grant_id, "role_revoked", correlation_id)
+    return Response(status_code=204, headers={"X-Correlation-ID": correlation_id})
