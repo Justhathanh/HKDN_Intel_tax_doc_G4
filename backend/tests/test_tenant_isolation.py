@@ -24,6 +24,7 @@ ID_ROUTES = {
                                                         "headers": {"Idempotency-Key": str(uuid.uuid4())}}),
     ("GET", "/batches/{batch_id}/manifest"): lambda t: ("get", f"/batches/{t['batch']}/manifest", {}),
     ("GET", "/documents/{document_id}"): lambda t: ("get", f"/documents/{t['document']}", {}),
+    ("GET", "/documents/{document_id}/status"): lambda t: ("get", f"/documents/{t['document']}/status", {}),
     ("GET", "/documents/{document_id}/extraction"): lambda t: ("get", f"/documents/{t['document']}/extraction", {}),
     ("GET", "/documents/{document_id}/jobs"): lambda t: ("get", f"/documents/{t['document']}/jobs", {}),
     ("GET", "/jobs/{job_id}"): lambda t: ("get", f"/jobs/{t['job']}", {}),
@@ -42,12 +43,10 @@ ADMIN_ROUTES = {
 NO_TENANT_ROUTES = {
     ("GET", "/health"): "không có dữ liệu",
     ("GET", "/retry-policy"): "cấu hình chung",
-    ("POST", "/auth/dev-token"): "chỉ bật ở môi trường dev; test ở test_role_permissions.py",
-    ("GET", "/auth/config"): "thông tin đăng nhập công khai, không có dữ liệu",
-    ("POST", "/auth/login"): "endpoint xác thực công khai",
-    ("GET", "/submissions"): "tự lọc theo quyền trên các batch người dùng được xem",
+    ("POST", "/auth/dev-token"): "đăng nhập môi trường dev (tắt thì 404)",
     ("GET", "/me"): "chỉ trả quyền của chính người gọi",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
+    ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
 }
 NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
@@ -70,7 +69,8 @@ def _call(api, head: dict, spec):
 
 
 def _app_routes() -> set[tuple[str, str]]:
-    return {(m, r.path) for r in main.app.routes if isinstance(r, APIRoute) for m in r.methods}
+    all_routes = list(main.app.routes) + list(main.access_router.routes)
+    return {(m, r.path) for r in all_routes if isinstance(r, APIRoute) for m in r.methods}
 
 
 def test_every_route_is_classified():
@@ -78,7 +78,8 @@ def test_every_route_is_classified():
     classified = set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES | set(NO_TENANT_ROUTES)
     missing = _app_routes() - classified
     assert not missing, f"API chưa có kiểm tra phân quyền: {sorted(missing)}"
-    assert not (classified - _app_routes()), "Bảng có API không còn tồn tại"
+    extra = classified - _app_routes()
+    assert not extra, f"Bảng có API không còn tồn tại: {sorted(extra)}"
     assert all("{" not in path for _, path in NO_TENANT_ROUTES), "API có ID không được để ở nhóm không gắn khách hàng"
 
 
@@ -151,3 +152,4 @@ def test_manifest_only_lists_own_batch(api, world):
     w, _ = world
     items = api.get(f"/batches/{w['batch_b1']}/manifest", headers=bearer("mgr-b")).json()["items"]
     assert {i["document_id"] for i in items} == {w["doc_b"]}
+    

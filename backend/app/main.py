@@ -4,7 +4,7 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Header, Query, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Header, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
@@ -12,7 +12,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import jobs, safety
-from .audit import add_audit, log_audit, reject_unrecorded, reject_with_audit
 from .auth import User, current_user
 from .access_api import router as access_router
 from .authz import (
@@ -49,12 +48,14 @@ from .schemas import (
     DeadLetterListOut,
     DocumentOut,
     DocumentReceipt,
+    DocumentStatusOut,
     ErrorBody,
     JobErrorOut,
     JobList,
     JobOut,
     Manifest,
     RetryPolicyOut,
+    StateEventOut,
     TaxEntityIn,
     TaxEntityOut,
     SubmissionHistory,
@@ -62,6 +63,7 @@ from .schemas import (
 )
 from .states import State
 from .storage import LocalWriteOnceStore, OriginalExists
+
 _cors_origins = [
     origin.strip()
     for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
@@ -217,34 +219,16 @@ def get_retry_policy(_: User = Depends(current_user)) -> RetryPolicyOut:
 
 
 @app.post("/clients", status_code=201, response_model=ClientOut, responses=_errors(401, 403))
-def create_client(
-    body: ClientIn,
-    response: Response,
-    db: Session = Depends(get_db),
-    user: User = Depends(current_user),
-):
+def create_client(body: ClientIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Chỉ administrator được tạo khách hàng (quyết định PO)."""
-    try:
-        require_system(user, CLIENT_CREATE)
-    except ApiError as exc:
-        # Chưa có client nên không có client_id để gắn vào audit_logs; chỉ ghi log vận hành và trả correlation ID.
-        reject_unrecorded(exc, action="client_created", entity_type="client")
-
+    require_system(user, CLIENT_CREATE)
     client = Client(name=body.name, tax_id=body.tax_id)
     db.add(client)
     db.flush()
-
     db.add(TaxEntity(client_id=client.id, tax_id=body.tax_id, legal_name=body.name))
-
-    client_id = client.id
-    correlation_id = add_audit(db, client_id=client_id, entity_type="client", entity_id=client_id,
-                               action="client_created", actor=user.name)
     db.commit()
-    log_audit(action="client_created", outcome="success", entity_type="client", entity_id=client_id,
-              correlation_id=correlation_id)
-
-    response.headers["X-Correlation-ID"] = correlation_id
     return ClientOut(id=client.id, name=client.name, tax_id=client.tax_id)
+
 
 @app.post("/clients/{client_id}/entities", status_code=201, response_model=TaxEntityOut,
           responses=_errors(401, 403, 404, 409, overrides={409: "Mã số thuế đã tồn tại trong khách hàng."},))
@@ -277,14 +261,11 @@ def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(g
 
         raise
 
-
     db.refresh(entity)
 
     return TaxEntityOut(id=entity.id, client_id=entity.client_id, tax_id=entity.tax_id,
                         legal_name=entity.legal_name, address=entity.address,
                         representative_name=entity.representative_name, is_active=entity.is_active)
-
-
 
 
 @app.post(
@@ -349,7 +330,6 @@ def create_batch(
     )
 
 
-
 @app.post("/batches/{batch_id}/documents", status_code=201, response_model=DocumentReceipt,
           responses={200: {"model": DocumentReceipt, "description": "File đã có; trả Document ID cũ"}, **UPLOAD_ERRORS})
 def upload_document(
@@ -400,12 +380,6 @@ def list_submissions(
 
     scope = visible_documents_condition(user)
 
-    base_query = (
-        select(Submission)
-        .join(Batch, Batch.id == Submission.batch_id)
-        .where(scope)
-    )
-
     total = db.scalar(
         select(func.count())
         .select_from(Submission)
@@ -454,6 +428,47 @@ def get_document(document_id: str, db: Session = Depends(get_db), user: User = D
     return DocumentOut(document_id=doc.id, batch_id=doc.batch_id, file_name=doc.original_name, size=doc.size,
                        sha256=doc.sha256, mime_type=doc.mime_type, page_count=doc.page_count, status=doc.status,
                        uploaded_by=doc.uploaded_by, received_at=_iso(doc.received_at))
+
+
+@app.get("/documents/{document_id}/status", response_model=DocumentStatusOut, responses=_errors(401, 404))
+def get_document_status(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Trạng thái xử lý hiện tại, lỗi gần nhất (nếu có) và lịch sử chuyển trạng thái của tài liệu (G4T-5)."""
+    doc = document_for(db, user, document_id)
+    events = db.scalars(
+        select(StateEvent)
+        .where(StateEvent.document_id == doc.id)
+        .order_by(StateEvent.at.asc(), StateEvent.id.asc())
+    ).all()
+    latest_job = db.scalar(
+        select(ProcessingJob)
+        .where(ProcessingJob.document_id == doc.id)
+        .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
+        .limit(1)
+    )
+    latest_error = None
+    if latest_job is not None and latest_job.error_code:
+        latest_error = JobErrorOut(
+            code=latest_job.error_code,
+            message=latest_job.error_message or "",
+            retryable=bool(latest_job.error_retryable),
+        )
+    return DocumentStatusOut(
+        document_id=doc.id,
+        status=doc.status,
+        latest_job_status=latest_job.status if latest_job else None,
+        latest_error=latest_error,
+        events=[
+            StateEventOut(
+                id=ev.id,
+                from_state=ev.from_state,
+                to_state=ev.to_state,
+                actor=ev.actor,
+                reason=ev.reason,
+                at=_iso(ev.at),
+            )
+            for ev in events
+        ],
+    )
 
 
 @app.get("/batches/{batch_id}/manifest", response_model=Manifest, responses=_errors(401, 404))
@@ -650,29 +665,10 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
 
     Người xem được hồ sơ nhưng không có quyền retry (requester, reviewer) nhận 403.
     """
-    try:
-        job = job_for(db, user, job_id, JOB_RETRY)
-    except ApiError as exc:
-        if exc.code == "forbidden":  # có quyền xem nhưng không có quyền retry: ghi nhận lần bị từ chối
-            target = db.get(ProcessingJob, job_id)
-            reject_with_audit(db, exc, client_id=target.client_id, entity_type="processing_job",
-                              entity_id=target.id, action="job_retried", actor=user.name)
-        raise
-    client_id, original_id, document_id = job.client_id, job.id, job.document_id
+    job = job_for(db, user, job_id, JOB_RETRY)
     try:
         retried, created = jobs.retry_dead_letter(db, job)
-        audit_cid = None
-        if created:
-            audit_cid = add_audit(
-                db, client_id=retried.client_id, entity_type="processing_job", entity_id=retried.id,
-                action="job_retried", actor=user.name, correlation_id=retried.correlation_id,
-                data={"retry_of_job_id": original_id},
-            )
-            audit_entity_id = retried.id
         db.commit()
-        if audit_cid:
-            log_audit(action="job_retried", outcome="success", entity_type="processing_job",
-                      entity_id=audit_entity_id, correlation_id=audit_cid)
     except IntegrityError:
         db.rollback()
         existing = jobs.active_job(db, job.document_id, job.job_type)
@@ -680,16 +676,11 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
             raise
         retried, created = existing, False
     except jobs.IllegalJobTransition as exc:
-        api_exc = ApiError("job_not_retryable", document_id=document_id)
-        api_exc.__cause__ = exc
-        reject_with_audit(db, api_exc, client_id=client_id, entity_type="processing_job",
-                          entity_id=original_id, action="job_retried", actor=user.name)
+        raise ApiError("job_not_retryable", document_id=job.document_id) from exc
     except jobs.NotProcessable as exc:
-        raise ApiError("quarantined", document_id=document_id) from exc
+        raise ApiError("quarantined", document_id=job.document_id) from exc
 
-    out = _job_out(retried)
-    headers = {"X-Correlation-ID": out.correlation_id} if out.correlation_id else None
-    return JSONResponse(status_code=201 if created else 200, content=out.model_dump(), headers=headers)
+    return JSONResponse(status_code=201 if created else 200, content=_job_out(retried).model_dump())
 
 
 @app.get("/documents/{document_id}/jobs", response_model=JobList, responses=_errors(401, 404))
@@ -702,3 +693,4 @@ def list_document_jobs(document_id: str, job_type: str = "extract", db: Session 
         .order_by(ProcessingJob.attempt_no)).all()
     items = [_job_out(job) for job in rows]
     return JobList(document_id=doc.id, latest=items[-1] if items else None, items=items)
+    
