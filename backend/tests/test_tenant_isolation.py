@@ -43,6 +43,8 @@ ADMIN_ROUTES = {
 NO_TENANT_ROUTES = {
     ("GET", "/health"): "không có dữ liệu",
     ("GET", "/retry-policy"): "cấu hình chung",
+    ("GET", "/auth/config"): "cấu hình đăng nhập OIDC công khai",
+    ("POST", "/auth/login"): "đăng nhập qua OIDC",
     ("POST", "/auth/dev-token"): "đăng nhập môi trường dev (tắt thì 404)",
     ("GET", "/me"): "chỉ trả quyền của chính người gọi",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",

@@ -4,7 +4,7 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, File, Header, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Header, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
@@ -12,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from . import jobs, safety
+from .audit import add_audit, log_audit, reject_unrecorded, reject_with_audit
 from .auth import User, current_user
 from .access_api import router as access_router
 from .authz import (
@@ -219,14 +220,33 @@ def get_retry_policy(_: User = Depends(current_user)) -> RetryPolicyOut:
 
 
 @app.post("/clients", status_code=201, response_model=ClientOut, responses=_errors(401, 403))
-def create_client(body: ClientIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def create_client(
+    body: ClientIn,
+    response: Response,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
     """Chỉ administrator được tạo khách hàng (quyết định PO)."""
-    require_system(user, CLIENT_CREATE)
+    try:
+        require_system(user, CLIENT_CREATE)
+    except ApiError as exc:
+        # Chưa có client nên không có client_id để gắn vào audit_logs; chỉ ghi log vận hành và trả correlation ID.
+        reject_unrecorded(exc, action="client_created", entity_type="client")
+
     client = Client(name=body.name, tax_id=body.tax_id)
     db.add(client)
     db.flush()
+
     db.add(TaxEntity(client_id=client.id, tax_id=body.tax_id, legal_name=body.name))
+
+    client_id = client.id
+    correlation_id = add_audit(db, client_id=client_id, entity_type="client", entity_id=client_id,
+                               action="client_created", actor=user.name)
     db.commit()
+    log_audit(action="client_created", outcome="success", entity_type="client", entity_id=client_id,
+              correlation_id=correlation_id)
+
+    response.headers["X-Correlation-ID"] = correlation_id
     return ClientOut(id=client.id, name=client.name, tax_id=client.tax_id)
 
 
@@ -379,6 +399,12 @@ def list_submissions(
     """Lịch sử tiếp nhận trên tất cả batch mà người dùng có quyền xem."""
 
     scope = visible_documents_condition(user)
+
+    base_query = (
+        select(Submission)
+        .join(Batch, Batch.id == Submission.batch_id)
+        .where(scope)
+    )
 
     total = db.scalar(
         select(func.count())
@@ -665,10 +691,29 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
 
     Người xem được hồ sơ nhưng không có quyền retry (requester, reviewer) nhận 403.
     """
-    job = job_for(db, user, job_id, JOB_RETRY)
+    try:
+        job = job_for(db, user, job_id, JOB_RETRY)
+    except ApiError as exc:
+        if exc.code == "forbidden":  # có quyền xem nhưng không có quyền retry: ghi nhận lần bị từ chối
+            target = db.get(ProcessingJob, job_id)
+            reject_with_audit(db, exc, client_id=target.client_id, entity_type="processing_job",
+                              entity_id=target.id, action="job_retried", actor=user.name)
+        raise
+    client_id, original_id, document_id = job.client_id, job.id, job.document_id
     try:
         retried, created = jobs.retry_dead_letter(db, job)
+        audit_cid = None
+        if created:
+            audit_cid = add_audit(
+                db, client_id=retried.client_id, entity_type="processing_job", entity_id=retried.id,
+                action="job_retried", actor=user.name, correlation_id=retried.correlation_id,
+                data={"retry_of_job_id": original_id},
+            )
+            audit_entity_id = retried.id
         db.commit()
+        if audit_cid:
+            log_audit(action="job_retried", outcome="success", entity_type="processing_job",
+                      entity_id=audit_entity_id, correlation_id=audit_cid)
     except IntegrityError:
         db.rollback()
         existing = jobs.active_job(db, job.document_id, job.job_type)
@@ -676,11 +721,16 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
             raise
         retried, created = existing, False
     except jobs.IllegalJobTransition as exc:
-        raise ApiError("job_not_retryable", document_id=job.document_id) from exc
+        api_exc = ApiError("job_not_retryable", document_id=document_id)
+        api_exc.__cause__ = exc
+        reject_with_audit(db, api_exc, client_id=client_id, entity_type="processing_job",
+                          entity_id=original_id, action="job_retried", actor=user.name)
     except jobs.NotProcessable as exc:
-        raise ApiError("quarantined", document_id=job.document_id) from exc
+        raise ApiError("quarantined", document_id=document_id) from exc
 
-    return JSONResponse(status_code=201 if created else 200, content=_job_out(retried).model_dump())
+    out = _job_out(retried)
+    headers = {"X-Correlation-ID": out.correlation_id} if out.correlation_id else None
+    return JSONResponse(status_code=201 if created else 200, content=out.model_dump(), headers=headers)
 
 
 @app.get("/documents/{document_id}/jobs", response_model=JobList, responses=_errors(401, 404))
@@ -693,4 +743,3 @@ def list_document_jobs(document_id: str, job_type: str = "extract", db: Session 
         .order_by(ProcessingJob.attempt_no)).all()
     items = [_job_out(job) for job in rows]
     return JobList(document_id=doc.id, latest=items[-1] if items else None, items=items)
-    
