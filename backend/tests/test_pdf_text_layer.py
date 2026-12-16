@@ -139,8 +139,9 @@ def test_worker_saves_digital_pdf_text_by_page(api):
         assert job.processor_version.startswith(EXTRACTOR_NAME)
         run, fields, rule = _results(db, job)
         assert (run.document_id, run.status, run.metadata_json["outcome"]) == (doc_id, "succeeded", "parsed")
+        fields = [f for f in fields if f.field_name == "page_text"]
         assert len(fields) == 1
-        page = fields[0]
+        page = next(f for f in fields if f.field_name == "page_text")
         assert (page.field_name, page.field_status, page.extraction_method) == ("page_text", "present", "pdf_text")
         assert page.source_anchor["page_number"] == 1 and page.source_anchor["needs_ocr"] is False
         assert GROUND_TRUTH[DIGITAL]["fields"]["invoice_number"] in page.normalized_value
@@ -171,7 +172,8 @@ def test_worker_saves_each_page_of_multi_page_pdf(api):
     _upload(api, "ho_so_3_trang.pdf", _official(MULTI))
     job_id = process_one(SessionLocal, main.store, worker_id="w-pdf")
     with SessionLocal() as db:
-        _, fields, _ = _results(db, db.get(ProcessingJob, job_id))
+        _, _all_f, _ = _results(db, db.get(ProcessingJob, job_id))
+        fields = [f for f in _all_f if f.field_name == "page_text"]
         assert sorted(f.source_anchor["page_number"] for f in fields) == [1, 2, 3]
         assert {f.field_status for f in fields} == {"present"}
 
@@ -187,3 +189,48 @@ def test_unreadable_pdf_fails_with_traceable_run(api):
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id))
         assert (run.status, run.error_code, run.document_id) == ("failed", "pdf_unreadable", job.document_id)
         
+
+
+
+def test_digital_pdf_extracts_canonical_tax_fields(api):
+    """G4T-26: PDF có sẵn text-layer phải bóc tách và lưu canonical tax fields (extraction_method='pdf_text')."""
+    import io
+    from reportlab.pdfgen import canvas
+    from sqlalchemy import select
+    from app.db import SessionLocal
+
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+
+    pdfmetrics.registerFont(UnicodeCIDFont("HeiseiMin-W3"))
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf)
+    c.setFont("HeiseiMin-W3", 11)
+    c.drawString(50, 780, "HÓA ĐƠN GIÁ TRỊ GIA TĂNG")
+    c.drawString(50, 760, "Mẫu số: 1/001")
+    c.drawString(50, 740, "Ký hiệu: K26TAA")
+    c.drawString(50, 720, "Số: 0000888")
+    c.drawString(50, 700, "Ngày 15 tháng 12 năm 2026")
+    c.drawString(50, 680, "Đơn vị bán hàng: CÔNG TY TNHH THTAX")
+    c.drawString(50, 660, "Mã số thuế: 0312345678")
+    c.drawString(50, 640, "Tổng cộng tiền thanh toán: 5.500.000")
+    c.save()
+    pdf_bytes = buf.getvalue()
+
+    doc_id, _ = _upload(api, "digital_canonical.pdf", pdf_bytes)
+    job_id = process_one(SessionLocal, main.store, worker_id="w-canon")
+    assert job_id is not None
+
+    with SessionLocal() as db:
+        run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
+        assert run is not None
+        saved = {
+            f.field_name: f
+            for f in db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id))
+        }
+        assert saved["invoice_number"].normalized_value == "0000888"
+        assert saved["invoice_number"].extraction_method == "pdf_text"
+        assert saved["invoice_number"].confidence is None
+        assert saved["seller_tax_id"].normalized_value == "0312345678"
+        assert saved["issue_date"].normalized_value == "2026-12-15"
+        assert saved["gross_total"].normalized_value == "5500000"

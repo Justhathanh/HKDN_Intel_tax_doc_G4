@@ -38,6 +38,7 @@ from .ocr_handler import (
     ocr_pdf_pages,
     run_ocr_on_image_bytes,
 )
+from .ocr_invoice_parser import parse_invoice_ocr_results, parse_invoice_pdf_text_results
 from .ocr_preprocessing import SUPPORTED_IMAGE_MIMES
 from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_VERSION
 from .pdf_text import PdfTextError, PdfTextResult, extract_pdf_text
@@ -253,6 +254,49 @@ def save_pdf_text_result(
             "job_id": job.id,
         },
     ))
+    # Trích xuất canonical tax fields từ PDF text-layer (khi không dùng OCR) hoặc từ OCR pages
+    structured_parse = None
+    if ocr_results and len(unreadable_pages) < result.page_count:
+        ordered_ocr = [ocr_results[p_no] for p_no in sorted(ocr_results)]
+        structured_parse = parse_invoice_ocr_results(ordered_ocr)
+    elif not ocr_results and any(p.has_text_layer for p in result.pages):
+        structured_parse = parse_invoice_pdf_text_results(result.pages)
+
+    if structured_parse is not None and any(f.field_status != "missing" for f in structured_parse.fields):
+        for field in structured_parse.fields:
+            db.add(ExtractedField(
+                extraction_run_id=run.id,
+                field_name=field.field_name,
+                raw_value=field.raw_value,
+                normalized_value=field.normalized_value,
+                field_status=field.field_status,
+                extraction_method=field.extraction_method,
+                confidence=field.confidence,
+                source_anchor=field.source_anchor,
+            ))
+        for finding in structured_parse.findings:
+            db.add(DocumentValidation(
+                document_id=document.id,
+                validation_scope="whole_document",
+                rule_code=finding["rule_code"],
+                status=finding["status"],
+                details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id},
+            ))
+        is_ocr_parse = structured_parse.fields[0].extraction_method == "ocr"
+        failed_rules = [
+            f["rule_code"]
+            for f in structured_parse.findings
+            if f["status"] == "failed" and (is_ocr_parse or f["rule_code"] != "required_fields_present")
+        ]
+        if is_ocr_parse and structured_parse.has_fields_needing_review and run.status == "succeeded":
+            run.status = "needs_review"
+        if failed_rules or structured_parse.has_fields_needing_review:
+            run.metadata_json = {
+                **(run.metadata_json or {}),
+                "fields_needing_review": structured_parse.has_fields_needing_review,
+                "validation_failed_rules": failed_rules,
+            }
+
     db.flush()
 
     if ocr_results and len(unreadable_pages) == result.page_count:
@@ -332,7 +376,12 @@ def _process_image(
     prep_meta = ocr_page.preprocess_metadata or {}
     is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
-    needs_review = (ocr_page.confidence is not None and ocr_page.confidence < threshold) or is_blurry
+    ocr_parse = parse_invoice_ocr_results([ocr_page])
+    needs_review = (
+        (ocr_page.confidence is not None and ocr_page.confidence < threshold)
+        or is_blurry
+        or ocr_parse.has_fields_needing_review
+    )
 
     run = ExtractionRun(
         client_id=document.client_id,
@@ -346,6 +395,8 @@ def _process_image(
             "page_count": 1,
             "ocr_pages": [1],
             "needs_review": needs_review,
+            "fields_needing_review": ocr_parse.has_fields_needing_review,
+            "validation_failed_rules": [f["rule_code"] for f in ocr_parse.findings if f["status"] == "failed"],
             "preprocessing": prep_meta,
         },
     )
@@ -363,6 +414,19 @@ def _process_image(
             source_anchor={"page_number": 1, "char_count": ocr_page.char_count, "reason": ocr_page.reason},
         )
     )
+    for field in ocr_parse.fields:
+        db.add(
+            ExtractedField(
+                extraction_run_id=run.id,
+                field_name=field.field_name,
+                raw_value=field.raw_value,
+                normalized_value=field.normalized_value,
+                field_status=field.field_status,
+                extraction_method=field.extraction_method,
+                confidence=field.confidence,
+                source_anchor=field.source_anchor,
+            )
+        )
     db.add(
         DocumentValidation(
             document_id=document.id,
@@ -378,6 +442,16 @@ def _process_image(
             },
         )
     )
+    for finding in ocr_parse.findings:
+        db.add(
+            DocumentValidation(
+                document_id=document.id,
+                validation_scope="whole_document",
+                rule_code=finding["rule_code"],
+                status=finding["status"],
+                details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id},
+            )
+        )
     db.flush()
     return f"{OCR_ENGINE_NAME} {OCR_ENGINE_VERSION}"
 

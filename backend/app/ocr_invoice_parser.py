@@ -1,0 +1,640 @@
+"""Bóc tách & chuẩn hóa các trường dữ liệu hóa đơn có cấu trúc từ OCR và PDF text-layer (G4T-26, G4T-27, G4T-96).
+
+Tuân thủ:
+- Khớp tên trường canonical với `TCT_HDON_V1` trong `app/xml_parser.py`.
+- Hỗ trợ cả OCR (`extraction_method="ocr"`, có `confidence` theo dòng) và PDF text-layer (`extraction_method="pdf_text"`, `confidence=None`).
+- Lưu song song `raw_value` (bằng chứng gốc, không bao giờ ghi đè) và `normalized_value` (đã chuẩn hóa).
+- Ngưỡng tin cậy OCR dùng để phân luồng `needs_review` (Reviewer kiểm tra), KHÔNG dùng để tự động approve chứng từ.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import unicodedata
+from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from typing import Any, Literal, Sequence
+
+from pydantic import BaseModel
+
+from .ocr_handler import OcrPageResult
+
+OCR_PARSER_NAME = "ocr-invoice-parser"
+OCR_PARSER_VERSION = "0.3.0"
+
+FieldStatus = Literal["present", "missing", "not_present", "needs_review", "conflict"]
+
+TAX_ID_RE = re.compile(r"^\d{10}(?:-\d{3})?$|^\d{12}$")
+
+CRITICAL_INVOICE_FIELDS: frozenset[str] = frozenset(
+    {
+        "seller_tax_id",
+        "buyer_tax_id",
+        "invoice_number",
+        "issue_date",
+        "net_total",
+        "tax_total",
+        "gross_total",
+    }
+)
+
+REQUIRED_OCR_FIELDS: tuple[str, ...] = (
+    "seller_tax_id",
+    "invoice_number",
+    "issue_date",
+    "seller_name",
+    "gross_total",
+)
+
+ALL_OCR_FIELDS: tuple[str, ...] = (
+    "invoice_form",
+    "invoice_series",
+    "invoice_number",
+    "issue_date",
+    "currency",
+    "seller_name",
+    "seller_tax_id",
+    "seller_address",
+    "buyer_name",
+    "buyer_tax_id",
+    "buyer_address",
+    "vat_rate",
+    "net_total",
+    "tax_total",
+    "gross_total",
+    "tax_authority_code",
+    "line_items",
+)
+
+_INVOICE_FORM_RE = re.compile(
+    r"(?:mẫu\s+số|ký\s+hiệu\s+mẫu(?:\s+số)?\s+hóa\s+đơn|mẫu\s+hđ)\s*[:\-]?\s*([A-Z0-9/\-]{1,20})",
+    re.IGNORECASE,
+)
+_INVOICE_SERIES_RE = re.compile(
+    r"(?:ký\s+hiệu(?:\s+hóa\s+đơn|\s+hđ)?)\s*[:\-]?\s*([A-Z0-9/\-]{2,20})",
+    re.IGNORECASE,
+)
+_INVOICE_NUMBER_RE = re.compile(
+    r"(?:số(?:\s+hóa\s+đơn|\s+hđ)?)\s*[:\-]?\s*(\d{1,10})(?![/\w])",
+    re.IGNORECASE,
+)
+_VN_WORDS_DATE_RE = re.compile(
+    r"ngày\s*(\d{1,2})\s*tháng\s*(\d{1,2})\s*năm\s*(\d{4})",
+    re.IGNORECASE,
+)
+_SLASH_DATE_RE = re.compile(
+    r"(?:ngày(?:\s+(?:lập|hóa\s+đơn|hđ))?\s*[:\-]?\s*)(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})",
+    re.IGNORECASE,
+)
+_ISO_DATE_RE = re.compile(
+    r"(?:ngày(?:\s+(?:lập|hóa\s+đơn|hđ))?\s*[:\-]?\s*)(\d{4})[/\-](\d{1,2})[/\-](\d{1,2})",
+    re.IGNORECASE,
+)
+_TAX_ID_LABEL_RE = re.compile(
+    r"(?:mã\s+số\s+thuế|mst)\s*[:\-]?\s*([0-9\s.\-]{8,20})",
+    re.IGNORECASE,
+)
+_SELLER_NAME_RE = re.compile(
+    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:\-]?\s*(.+)",
+    re.IGNORECASE,
+)
+_BUYER_NAME_RE = re.compile(
+    r"(?:tên\s+đơn\s+vị(?:\s+mua)?|đơn\s+vị\s+mua(?:\s+hàng)?|họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)\s*[:\-]?\s*(.+)",
+    re.IGNORECASE,
+)
+_ADDRESS_RE = re.compile(
+    r"(?:địa\s+chỉ(?:\s+(?:bán|mua|trụ\s+sở))?|đ/c)\s*[:\-]?\s*(.+)",
+    re.IGNORECASE,
+)
+_BUYER_SECTION_RE = re.compile(
+    r"(?:người\s+mua|đơn\s+vị\s+mua|khách\s+hàng|họ\s+tên\s+người\s+mua)",
+    re.IGNORECASE,
+)
+_CURRENCY_RE = re.compile(
+    r"(?:đơn\s+vị\s+tiền\s+tệ|loại\s+tiền)\s*[:\-]?\s*([A-ZĐ]{3})",
+    re.IGNORECASE,
+)
+_MCCQT_RE = re.compile(
+    r"(?:mã(?:\s+của)?\s+(?:cơ\s+quan\s+thuế|cqt)|mccqt)\s*[:\-]?\s*([A-Z0-9\-]{10,45})",
+    re.IGNORECASE,
+)
+_VAT_RATE_RE = re.compile(
+    r"(?:thuế\s+suất(?:\s+gtgt)?|tsuat)\s*[:\-]?\s*(\d{1,2}(?:[.,]\d+)?\s*%|không\s+chịu\s+thuế|kct|kkknt)",
+    re.IGNORECASE,
+)
+_TAX_TOTAL_WITH_RATE_RE = re.compile(
+    r"(?:tổng\s+tiền\s+thuế(?:\s+gtgt)?|tiền\s+thuế\s+gtgt|thuế\s+gtgt)\s*\(\s*(\d{1,2}\s*%)\s*\)",
+    re.IGNORECASE,
+)
+_NET_TOTAL_RE = re.compile(
+    r"(?:cộng\s+tiền\s+hàng(?:\s+hóa,?\s+dịch\s+vụ)?|tổng\s+tiền\s+hàng|tiền\s+hàng\s+chưa(?:\s+có)?\s+thuế)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
+    re.IGNORECASE,
+)
+_TAX_TOTAL_RE = re.compile(
+    r"(?:tổng\s+tiền\s+thuế(?:\s+gtgt)?|tiền\s+thuế\s+gtgt|thuế\s+gtgt)(?:\s*\(\s*\d+\s*%\s*\))?\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
+    re.IGNORECASE,
+)
+_GROSS_TOTAL_RE = re.compile(
+    r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán|tổng\s+thanh\s+toán|tổng\s+cộng)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
+    re.IGNORECASE,
+)
+# Dòng hàng hóa dịch vụ: "1 | Dịch vụ tư vấn thuế | Gói | 1 | 10.000.000 | 10.000.000" hoặc tách bằng tab / >=2 khoảng trắng
+_LINE_ITEM_PIPE_RE = re.compile(
+    r"^\s*(\d{1,3})\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*([0-9.,]+)\s*\|\s*([0-9.,]+)\s*\|\s*([0-9.,]+)\s*$"
+)
+_LINE_ITEM_COLS_RE = re.compile(
+    r"^\s*(\d{1,3})\s{2,}(.+?)\s{2,}(\S+)\s{2,}([0-9.,]+)\s{2,}([0-9.,]+)\s{2,}([0-9.,]+)\s*$"
+)
+
+
+def critical_field_threshold() -> float:
+    return float(os.getenv("OCR_CRITICAL_FIELD_THRESHOLD", "0.98"))
+
+
+def other_field_threshold() -> float:
+    return float(os.getenv("OCR_OTHER_FIELD_THRESHOLD", "0.95"))
+
+
+def threshold_for_field(field_name: str) -> float:
+    if field_name in CRITICAL_INVOICE_FIELDS:
+        return critical_field_threshold()
+    return other_field_threshold()
+
+
+class OcrExtractedField(BaseModel):
+    field_name: str
+    raw_value: str | None
+    normalized_value: str | None
+    field_status: FieldStatus
+    confidence: float | None = None
+    extraction_method: Literal["ocr", "pdf_text"] = "ocr"
+    source_anchor: dict[str, Any]
+
+
+class OcrInvoiceParseResult(BaseModel):
+    parser_name: str = OCR_PARSER_NAME
+    parser_version: str = OCR_PARSER_VERSION
+    fields: list[OcrExtractedField]
+    findings: list[dict[str, Any]]
+
+    def field(self, name: str) -> OcrExtractedField | None:
+        return next((f for f in self.fields if f.field_name == name), None)
+
+    @property
+    def has_fields_needing_review(self) -> bool:
+        return any(f.field_status in {"needs_review", "conflict"} for f in self.fields)
+
+
+def _normalize_tax_id(raw: str | None) -> tuple[str | None, FieldStatus]:
+    if raw is None:
+        return None, "missing"
+    cleaned = re.sub(r"[\s.]", "", raw.strip())
+    if not cleaned:
+        return None, "missing"
+    if TAX_ID_RE.match(cleaned):
+        return cleaned, "present"
+    return None, "needs_review"
+
+
+def _normalize_vn_decimal(raw: str | None, scale: int = 2) -> tuple[str | None, FieldStatus]:
+    """Chuẩn hóa số tiền/số lượng tiếng Việt về Decimal chuẩn, làm tròn ROUND_HALF_UP."""
+    if raw is None:
+        return None, "missing"
+    cleaned = re.sub(r"(?:vnd|vnđ|đ|₫|\s)", "", raw.strip(), flags=re.IGNORECASE)
+    if not cleaned:
+        return None, "missing"
+
+    if "." in cleaned and "," in cleaned:
+        if cleaned.rfind(",") > cleaned.rfind("."):
+            cleaned = cleaned.replace(".", "").replace(",", ".")
+        else:
+            cleaned = cleaned.replace(",", "")
+    elif "." in cleaned:
+        parts = cleaned.split(".")
+        unsigned0 = parts[0].lstrip("-")
+        if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and unsigned0.isdigit()):
+            cleaned = "".join(parts)
+    elif "," in cleaned:
+        parts = cleaned.split(",")
+        unsigned0 = parts[0].lstrip("-")
+        if len(parts) > 2 or (len(parts) == 2 and len(parts[1]) == 3 and unsigned0.isdigit()):
+            cleaned = "".join(parts)
+        else:
+            cleaned = cleaned.replace(",", ".")
+
+    try:
+        val = Decimal(cleaned)
+    except InvalidOperation:
+        return None, "needs_review"
+
+    if not val.is_finite():
+        return None, "needs_review"
+
+    quant = Decimal("1").scaleb(-scale)
+    rounded = val.quantize(quant, rounding=ROUND_HALF_UP)
+    normalized = format(rounded.normalize(), "f")
+    if "." in normalized:
+        normalized = normalized.rstrip("0").rstrip(".")
+    if normalized == "-0":
+        normalized = "0"
+    return normalized, "present"
+
+
+def _normalize_currency(raw: str | None) -> tuple[str | None, FieldStatus]:
+    if raw is None or not raw.strip():
+        return None, "missing"
+    up = unicodedata.normalize("NFC", raw).strip().upper()
+    if up in {"VNĐ", "VND", "Đ", "₫"}:
+        return "VND", "present"
+    if re.fullmatch(r"[A-Z]{3}", up):
+        return up, "present"
+    return None, "needs_review"
+
+
+def _normalize_vat_rate(raw: str | None) -> tuple[str | None, FieldStatus]:
+    if raw is None or not raw.strip():
+        return None, "missing"
+    cleaned = " ".join(unicodedata.normalize("NFC", raw).strip().lower().split())
+    if cleaned in {"không chịu thuế", "kct"}:
+        return "KCT", "present"
+    if cleaned == "kkknt":
+        return "KKKNT", "present"
+    m = re.fullmatch(r"(\d{1,2}(?:[.,]\d+)?)\s*%", cleaned)
+    if m:
+        num = m.group(1).replace(",", ".")
+        return f"{num}%", "present"
+    return None, "needs_review"
+
+
+def _build_iso_date(year_s: str, month_s: str, day_s: str) -> tuple[str | None, FieldStatus]:
+    try:
+        parsed = date(int(year_s), int(month_s), int(day_s))
+    except ValueError:
+        return None, "needs_review"
+    return parsed.isoformat(), "present"
+
+
+def _extract_date_from_line(line: str) -> tuple[str, str | None, FieldStatus] | None:
+    m_vn = _VN_WORDS_DATE_RE.search(line)
+    if m_vn:
+        norm, status = _build_iso_date(m_vn.group(3), m_vn.group(2), m_vn.group(1))
+        return m_vn.group(0).strip(), norm, status
+
+    m_iso = _ISO_DATE_RE.search(line)
+    if m_iso:
+        norm, status = _build_iso_date(m_iso.group(1), m_iso.group(2), m_iso.group(3))
+        return f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}", norm, status
+
+    m_slash = _SLASH_DATE_RE.search(line)
+    if m_slash:
+        norm, status = _build_iso_date(m_slash.group(3), m_slash.group(2), m_slash.group(1))
+        return f"{m_slash.group(1)}/{m_slash.group(2)}/{m_slash.group(3)}", norm, status
+
+    return None
+
+
+def _clean_text_value(raw: str | None) -> str:
+    if raw is None:
+        return ""
+    return " ".join(unicodedata.normalize("NFC", raw).split()).strip(" :-")
+
+
+def _parse_line_item_row(line: str) -> dict[str, str] | None:
+    m = _LINE_ITEM_PIPE_RE.match(line) or _LINE_ITEM_COLS_RE.match(line)
+    if not m:
+        return None
+    idx_s, name_s, unit_s, qty_s, price_s, total_s = m.groups()
+    qty_norm, qty_st = _normalize_vn_decimal(qty_s, scale=4)
+    price_norm, price_st = _normalize_vn_decimal(price_s, scale=2)
+    total_norm, total_st = _normalize_vn_decimal(total_s, scale=2)
+    if "needs_review" in {qty_st, price_st, total_st}:
+        return None
+    return {
+        "line_no": str(int(idx_s)),
+        "name": _clean_text_value(name_s),
+        "unit": _clean_text_value(unit_s),
+        "quantity": qty_norm or "",
+        "unit_price": price_norm or "",
+        "amount": total_norm or "",
+    }
+
+
+def _apply_confidence_gate(
+    field_name: str,
+    status: FieldStatus,
+    confidence: float | None,
+    anchor: dict[str, Any],
+    extraction_method: Literal["ocr", "pdf_text"] = "ocr",
+) -> tuple[FieldStatus, dict[str, Any]]:
+    if extraction_method == "pdf_text":
+        # PDF có sẵn lớp chữ đọc trực tiếp từ text-layer, không có điểm tin cậy OCR
+        return status, {**anchor, "extraction_method": "pdf_text"}
+
+    threshold = threshold_for_field(field_name)
+    enriched_anchor = {
+        **anchor,
+        "confidence_threshold": threshold,
+        "is_critical_field": field_name in CRITICAL_INVOICE_FIELDS,
+    }
+    if status != "present":
+        return status, enriched_anchor
+    if confidence is None:
+        return "needs_review", {**enriched_anchor, "review_reason": "missing_confidence"}
+    if confidence < threshold:
+        return "needs_review", {**enriched_anchor, "review_reason": "below_confidence_threshold"}
+    return "present", enriched_anchor
+
+
+def ocr_document_findings(
+    fields: list[OcrExtractedField],
+    extraction_method: Literal["ocr", "pdf_text"] = "ocr",
+) -> list[dict[str, Any]]:
+    """Tạo danh sách kiểm tra chéo tương thích với `document_findings` của XML."""
+    by_name = {f.field_name: f for f in fields}
+    missing = [name for name in REQUIRED_OCR_FIELDS if by_name[name].field_status == "missing"]
+    low_conf = [f.field_name for f in fields if f.field_status == "needs_review"]
+    conflicts = [f.field_name for f in fields if f.field_status == "conflict"]
+
+    findings: list[dict[str, Any]] = [
+        {
+            "rule_code": "required_fields_present",
+            "status": "passed" if not missing else "failed",
+            "details": {"missing": missing, "extraction_method": extraction_method},
+        },
+        {
+            "rule_code": "ocr_field_confidence_thresholds",
+            "status": "passed" if not low_conf else "failed",
+            "details": {
+                "needs_review_fields": low_conf,
+                "critical_threshold": critical_field_threshold(),
+                "other_threshold": other_field_threshold(),
+                "extraction_method": extraction_method,
+            },
+        },
+        {
+            "rule_code": "no_field_conflicts",
+            "status": "passed" if not conflicts else "failed",
+            "details": {"conflicts": conflicts, "extraction_method": extraction_method},
+        },
+    ]
+
+    def _dec(name: str) -> Decimal | None:
+        f = by_name.get(name)
+        if f is None or f.field_status not in {"present", "needs_review"} or f.normalized_value is None:
+            return None
+        try:
+            return Decimal(f.normalized_value)
+        except InvalidOperation:
+            return None
+
+    net, tax, gross = _dec("net_total"), _dec("tax_total"), _dec("gross_total")
+    if None in (net, tax, gross):
+        findings.append(
+            {
+                "rule_code": "totals_consistent",
+                "status": "skipped",
+                "details": {"reason": "thiếu tổng tiền hoặc thuế; không suy ra giá trị thiếu (EXT 06)"},
+            }
+        )
+    else:
+        findings.append(
+            {
+                "rule_code": "totals_consistent",
+                "status": "passed" if net + tax == gross else "failed",
+                "details": {"net_total": str(net), "tax_total": str(tax), "gross_total": str(gross)},
+            }
+        )
+    return findings
+
+
+def _parse_line_stream(
+    page_entries: list[tuple[int, list[tuple[str, float | None]]]],
+    extraction_method: Literal["ocr", "pdf_text"],
+) -> OcrInvoiceParseResult:
+    candidates: dict[str, list[tuple[str, str | None, FieldStatus, float | None, dict[str, Any]]]] = {
+        name: [] for name in ALL_OCR_FIELDS
+    }
+    parsed_items: list[tuple[str, dict[str, str], float | None, int, int]] = []
+
+    for page_number, line_items in page_entries:
+        in_buyer_section = False
+        for line_no, (raw_line, line_conf) in enumerate(line_items, start=1):
+            line = raw_line.strip()
+            if not line:
+                continue
+
+            if _BUYER_SECTION_RE.search(line):
+                in_buyer_section = True
+
+            anchor_base = {"page_number": page_number, "line_number": line_no}
+
+            # Dòng hàng hóa / dịch vụ (line_items)
+            item_obj = _parse_line_item_row(line)
+            if item_obj is not None:
+                parsed_items.append((raw_line.strip(), item_obj, line_conf, page_number, line_no))
+                continue
+
+            m_form = _INVOICE_FORM_RE.search(line)
+            if m_form:
+                raw_v = m_form.group(1).strip()
+                val = raw_v.upper()
+                candidates["invoice_form"].append((raw_v, val, "present", line_conf, {**anchor_base, "label": "invoice_form"}))
+
+            m_series = _INVOICE_SERIES_RE.search(line)
+            if m_series and not m_form:
+                raw_v = m_series.group(1).strip()
+                val = raw_v.upper()
+                candidates["invoice_series"].append((raw_v, val, "present", line_conf, {**anchor_base, "label": "invoice_series"}))
+
+            m_num = _INVOICE_NUMBER_RE.search(line)
+            if m_num and not m_form:
+                raw_v = m_num.group(1).strip()
+                candidates["invoice_number"].append((raw_v, raw_v, "present", line_conf, {**anchor_base, "label": "invoice_number"}))
+
+            date_hit = _extract_date_from_line(line)
+            if date_hit:
+                raw_d, norm_d, status_d = date_hit
+                candidates["issue_date"].append((raw_d, norm_d, status_d, line_conf, {**anchor_base, "label": "issue_date"}))
+
+            m_curr = _CURRENCY_RE.search(line)
+            if m_curr:
+                raw_c = m_curr.group(1).strip()
+                norm_c, status_c = _normalize_currency(raw_c)
+                candidates["currency"].append((raw_c, norm_c, status_c, line_conf, {**anchor_base, "label": "currency"}))
+
+            m_mccqt = _MCCQT_RE.search(line)
+            if m_mccqt:
+                raw_m = m_mccqt.group(1).strip()
+                candidates["tax_authority_code"].append((raw_m, raw_m.upper(), "present", line_conf, {**anchor_base, "label": "mccqt"}))
+
+            m_vat = _VAT_RATE_RE.search(line) or _TAX_TOTAL_WITH_RATE_RE.search(line)
+            if m_vat:
+                raw_vr = m_vat.group(1).strip()
+                norm_vr, status_vr = _normalize_vat_rate(raw_vr)
+                candidates["vat_rate"].append((raw_vr, norm_vr, status_vr, line_conf, {**anchor_base, "label": "vat_rate"}))
+
+            m_seller = _SELLER_NAME_RE.search(line)
+            if m_seller:
+                raw_s = m_seller.group(1).strip()
+                cleaned_seller = _clean_text_value(raw_s)
+                if cleaned_seller:
+                    candidates["seller_name"].append(
+                        (raw_s, cleaned_seller, "present", line_conf, {**anchor_base, "label": "seller_name"})
+                    )
+
+            m_buyer = _BUYER_NAME_RE.search(line)
+            if m_buyer:
+                raw_b = m_buyer.group(1).strip()
+                cleaned_buyer = _clean_text_value(raw_b)
+                if cleaned_buyer:
+                    candidates["buyer_name"].append(
+                        (raw_b, cleaned_buyer, "present", line_conf, {**anchor_base, "label": "buyer_name"})
+                    )
+
+            m_addr = _ADDRESS_RE.search(line)
+            if m_addr:
+                raw_a = m_addr.group(1).strip()
+                cleaned_addr = _clean_text_value(raw_a)
+                if cleaned_addr:
+                    addr_target = "buyer_address" if in_buyer_section else "seller_address"
+                    if addr_target == "seller_address" and candidates["seller_address"] and not in_buyer_section:
+                        addr_target = "buyer_address"
+                    candidates[addr_target].append(
+                        (raw_a, cleaned_addr, "present", line_conf, {**anchor_base, "label": addr_target})
+                    )
+
+            m_mst = _TAX_ID_LABEL_RE.search(line)
+            if m_mst:
+                raw_mst = m_mst.group(1).strip()
+                norm_mst, status_mst = _normalize_tax_id(raw_mst)
+                target = "buyer_tax_id" if in_buyer_section else "seller_tax_id"
+                if target == "seller_tax_id" and candidates["seller_tax_id"] and not in_buyer_section:
+                    first_norm = candidates["seller_tax_id"][0][1]
+                    if norm_mst != first_norm:
+                        target = "buyer_tax_id"
+                candidates[target].append((raw_mst, norm_mst, status_mst, line_conf, {**anchor_base, "label": target}))
+
+            m_gross = _GROSS_TOTAL_RE.search(line)
+            if m_gross:
+                raw_g = m_gross.group(1).strip()
+                norm_g, status_g = _normalize_vn_decimal(raw_g)
+                candidates["gross_total"].append((raw_g, norm_g, status_g, line_conf, {**anchor_base, "label": "gross_total"}))
+            else:
+                m_net = _NET_TOTAL_RE.search(line)
+                if m_net:
+                    raw_n = m_net.group(1).strip()
+                    norm_n, status_n = _normalize_vn_decimal(raw_n)
+                    candidates["net_total"].append((raw_n, norm_n, status_n, line_conf, {**anchor_base, "label": "net_total"}))
+
+                m_tax = _TAX_TOTAL_RE.search(line)
+                if m_tax:
+                    raw_t = m_tax.group(1).strip()
+                    norm_t, status_t = _normalize_vn_decimal(raw_t)
+                    candidates["tax_total"].append((raw_t, norm_t, status_t, line_conf, {**anchor_base, "label": "tax_total"}))
+
+    if parsed_items:
+        raw_joined = "\n".join(x[0] for x in parsed_items)
+        norm_json = json.dumps([x[1] for x in parsed_items], ensure_ascii=False)
+        confs = [x[2] for x in parsed_items if x[2] is not None]
+        min_conf = min(confs) if confs else None
+        candidates["line_items"].append(
+            (
+                raw_joined,
+                norm_json,
+                "present",
+                min_conf,
+                {
+                    "page_number": parsed_items[0][3],
+                    "line_number": parsed_items[0][4],
+                    "line_numbers": [x[4] for x in parsed_items],
+                    "item_count": len(parsed_items),
+                    "label": "line_items",
+                },
+            )
+        )
+
+    resolved_fields: list[OcrExtractedField] = []
+    for name in ALL_OCR_FIELDS:
+        hits = candidates[name]
+        if not hits:
+            resolved_fields.append(
+                OcrExtractedField(
+                    field_name=name,
+                    raw_value=None,
+                    normalized_value=None,
+                    field_status="missing",
+                    confidence=None,
+                    extraction_method=extraction_method,
+                    source_anchor={
+                        "page_number": 1,
+                        "reason": f"not_found_in_{extraction_method}_text",
+                        "confidence_threshold": threshold_for_field(name),
+                    },
+                )
+            )
+            continue
+
+        distinct_norms = {h[1] for h in hits if h[1] is not None}
+        if len(distinct_norms) > 1:
+            resolved_fields.append(
+                OcrExtractedField(
+                    field_name=name,
+                    raw_value=" | ".join(dict.fromkeys(h[0] for h in hits)),
+                    normalized_value=None,
+                    field_status="conflict",
+                    confidence=hits[0][3],
+                    extraction_method=extraction_method,
+                    source_anchor={
+                        **hits[0][4],
+                        "conflict_count": len(distinct_norms),
+                        "confidence_threshold": threshold_for_field(name),
+                    },
+                )
+            )
+            continue
+
+        raw_val, norm_val, base_status, conf, anchor = hits[0]
+        final_status, final_anchor = _apply_confidence_gate(
+            name, base_status, conf, anchor, extraction_method=extraction_method
+        )
+        resolved_fields.append(
+            OcrExtractedField(
+                field_name=name,
+                raw_value=raw_val,
+                normalized_value=norm_val,
+                field_status=final_status,
+                confidence=conf,
+                extraction_method=extraction_method,
+                source_anchor=final_anchor,
+            )
+        )
+
+    findings = ocr_document_findings(resolved_fields, extraction_method=extraction_method)
+    return OcrInvoiceParseResult(fields=resolved_fields, findings=findings)
+
+
+def parse_invoice_ocr_results(pages: list[OcrPageResult]) -> OcrInvoiceParseResult:
+    """Bóc tách các trường hóa đơn từ kết quả OCR (`extraction_method='ocr'`)."""
+    entries: list[tuple[int, list[tuple[str, float | None]]]] = []
+    for page in pages:
+        if not page.has_text:
+            continue
+        lines = (
+            page.lines
+            if page.lines
+            else [(ln.strip(), page.confidence) for ln in page.text.splitlines() if ln.strip()]
+        )
+        entries.append((page.page_number, lines))
+    return _parse_line_stream(entries, extraction_method="ocr")
+
+
+def parse_invoice_pdf_text_results(pages: Sequence[Any]) -> OcrInvoiceParseResult:
+    """Bóc tách các trường hóa đơn từ lớp chữ sẵn có của PDF (`extraction_method='pdf_text'`)."""
+    entries: list[tuple[int, list[tuple[str, float | None]]]] = []
+    for page in pages:
+        if not page.has_text_layer or not page.text.strip():
+            continue
+        lines = [(ln.strip(), None) for ln in page.text.splitlines() if ln.strip()]
+        entries.append((page.page_number, lines))
+    return _parse_line_stream(entries, extraction_method="pdf_text")
