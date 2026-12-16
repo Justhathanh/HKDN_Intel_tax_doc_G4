@@ -3,13 +3,57 @@ info:
   title: THTax Intelligent Tax Document Ingestion
   version: 0.2.0
 paths:
+  /auth/config:
+    get:
+      tags:
+      - auth
+      summary: Auth Config
+      description: 'Thông tin công khai để frontend biết cách đăng nhập (không chứa
+        bí mật).
+
+
+        oidc: Keycloak; password: POST /auth/login; none: chưa cấu hình khóa ký nên
+        chưa đăng nhập được.'
+      operationId: auth_config_auth_config_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthConfigOut'
+  /auth/login:
+    post:
+      tags:
+      - auth
+      summary: Password Login
+      description: Đăng nhập nội bộ bằng username/password.
+      operationId: password_login_auth_login_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordLoginIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /auth/dev-token:
     post:
       tags:
       - auth
       summary: Dev Token
-      description: Cấp token cho môi trường phát triển. Production dùng token của
-        máy chủ xác thực (Keycloak).
+      description: Cấp token cho tài khoản được cho phép trong môi trường phát triển.
       operationId: dev_token_auth_dev_token_post
       requestBody:
         content:
@@ -852,6 +896,32 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AuthConfigOut:
+      properties:
+        mode:
+          type: string
+          title: Mode
+          description: 'oidc: đăng nhập qua Keycloak; password: POST /auth/login bằng
+            tài khoản và mật khẩu; none: chưa cấu hình khóa ký'
+        issuer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Issuer
+        client_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+        audience:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Audience
+      type: object
+      required:
+      - mode
+      title: AuthConfigOut
     BatchIn:
       properties:
         client_id:
@@ -1725,6 +1795,23 @@ components:
       - system_permissions
       - engagements
       title: MeOut
+    PasswordLoginIn:
+      properties:
+        username:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Username
+        password:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Password
+      type: object
+      required:
+      - username
+      - password
+      title: PasswordLoginIn
     RetryPolicyOut:
       properties:
         default_max_attempts:
