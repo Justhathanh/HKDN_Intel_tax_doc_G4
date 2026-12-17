@@ -19,8 +19,8 @@ Hàm dùng chung session của worker (lấy qua `object_session(job)`), nên k�
 commit cùng một transaction: không có job SUCCEEDED mà thiếu kết quả, hoặc ngược lại.
 """
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, TaxEntity
@@ -42,6 +42,7 @@ from .ocr_preprocessing import SUPPORTED_IMAGE_MIMES
 from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_VERSION
 from .pdf_text import PdfTextError, PdfTextResult, extract_pdf_text
 from .xml_parser import PARSER_NAME, PARSER_VERSION, XmlParseError, XmlParseResult, parse_invoice_xml
+from .document_validation import document_findings, not_checked_finding  # G4T-30; giữ tên cũ cho test/script
 
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
@@ -61,68 +62,6 @@ def _client_tax_id(db: Session, document: Document) -> str:
             return entity.tax_id
     client = db.get(Client, document.client_id)
     return client.tax_id if client else ""
-
-
-def _decimal(value: str | None) -> Decimal | None:
-    if value is None:
-        return None
-    try:
-        return Decimal(value)
-    except InvalidOperation:
-        return None
-
-
-def document_findings(result: XmlParseResult) -> list[dict]:
-    """Lớp đánh giá theo CẢ TÀI LIỆU, tách riêng khỏi trạng thái từng trường (nhận xét P0 "hai lớp đánh giá").
-
-    Một tài liệu có thể có mọi trường riêng lẻ đều `present` mà vẫn sai ở mức tài liệu (ví dụ tổng tiền không
-    khớp). Các quy tắc ở đây không đổi `field_status` của trường nào.
-    """
-    by_name = {f.field_name: f for f in result.fields}
-    findings = [
-        {"rule_code": "required_fields_present",
-         "status": "passed" if not result.schema_check.missing_required else "failed",
-         "details": {"missing": result.schema_check.missing_required}},
-        {"rule_code": "no_field_conflicts",
-         "status": "passed" if not result.schema_check.conflicts else "failed",
-         "details": {"conflicts": result.schema_check.conflicts}},
-    ]
-
-    # EXT 07: tiền trước thuế + tiền thuế = tổng thanh toán (số thập phân chính xác, không làm tròn).
-    net, tax, gross = (_decimal(by_name[n].normalized_value) for n in ("net_total", "tax_total", "gross_total"))
-    if None in (net, tax, gross):
-        findings.append({"rule_code": "totals_consistent", "status": "skipped",
-                         "details": {"reason": "thiếu tổng tiền hoặc thuế; không suy ra giá trị thiếu (EXT 06)"}})
-    else:
-        findings.append({"rule_code": "totals_consistent", "status": "passed" if net + tax == gross else "failed",
-                         "details": {"net_total": str(net), "tax_total": str(tax), "gross_total": str(gross)}})
-
-    # Tổng tiền thuế theo từng thuế suất phải bằng tổng tiền thuế của hóa đơn (khi XML có bảng tổng hợp).
-    rows = [f for f in result.fields if f.field_name.startswith("tax_breakdown[") and f.field_name.endswith(".tax_amount")]
-    amounts = [_decimal(f.normalized_value) for f in rows]
-    if not rows or tax is None or None in amounts:
-        findings.append({"rule_code": "tax_breakdown_consistent", "status": "skipped",
-                         "details": {"reason": "không có bảng thuế suất đầy đủ hoặc thiếu tổng thuế"}})
-    else:
-        total = sum(amounts, Decimal(0))
-        findings.append({"rule_code": "tax_breakdown_consistent", "status": "passed" if total == tax else "failed",
-                         "details": {"sum_breakdown": str(total), "tax_total": str(tax)}})
-
-    # Ngày: hóa đơn thay thế/điều chỉnh không thể có ngày lập trước hóa đơn gốc mà nó tham chiếu (EXT 03, VN 02).
-    issued, related = by_name["issue_date"].normalized_value, by_name["related_invoice_date"].normalized_value
-    if issued is None or related is None:
-        findings.append({"rule_code": "related_invoice_date_not_after_issue", "status": "skipped",
-                         "details": {"reason": "không có tham chiếu hóa đơn liên quan hoặc thiếu ngày"}})
-    else:  # đã chuẩn hóa YYYY-MM-DD nên so chuỗi là so ngày
-        findings.append({"rule_code": "related_invoice_date_not_after_issue",
-                         "status": "passed" if related <= issued else "failed",
-                         "details": {"issue_date": issued, "related_invoice_date": related}})
-
-    direction = by_name["direction"]
-    findings.append({"rule_code": "direction_determined",
-                     "status": "passed" if direction.field_status == "present" else "failed",
-                     "details": {"direction": direction.normalized_value}})
-    return findings
 
 
 def save_xml_result(db: Session, job: ProcessingJob, document: Document, result: XmlParseResult) -> ExtractionRun:
@@ -382,6 +321,20 @@ def _process_image(
     return f"{OCR_ENGINE_NAME} {OCR_ENGINE_VERSION}"
 
 
+def record_not_checked(db: Session, job: ProcessingJob, document: Document) -> DocumentValidation:
+    """G4T-30: chứng từ không phải XML chưa được kiểm tra mức tài liệu ở Sprint 4; ghi rõ, không coi là đạt."""
+    run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id)
+                    .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc()).limit(1))
+    finding = not_checked_finding(document.mime_type)
+    row = DocumentValidation(document_id=document.id, validation_scope="whole_document",
+                             rule_code=finding["rule_code"], status=finding["status"],
+                             details={**finding["details"], "extraction_run_id": run.id if run else None,
+                                      "job_id": job.id})
+    db.add(row)
+    db.flush()
+    return row
+
+
 def extract_processor(
     job: ProcessingJob,
     data: bytes,
@@ -391,9 +344,13 @@ def extract_processor(
     db = object_session(job)
     document = db.get(Document, job.document_id)
     if document.mime_type == PDF_MIME:
-        return _process_pdf(db, job, document, data, ocr_backend=ocr_backend)
+        version = _process_pdf(db, job, document, data, ocr_backend=ocr_backend)
+        record_not_checked(db, job, document)
+        return version
     if document.mime_type in IMAGE_MIMES:
-        return _process_image(db, job, document, data, ocr_backend=ocr_backend)
+        version = _process_image(db, job, document, data, ocr_backend=ocr_backend)
+        record_not_checked(db, job, document)
+        return version
     if document.mime_type != XML_MIME:
         raise JobError("unsupported_document")
     try:
