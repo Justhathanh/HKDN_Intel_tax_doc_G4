@@ -1,8 +1,9 @@
-"""Tiến trình chạy nền lấy việc từ hàng đợi processing_jobs (G4T-69, G4T-70).
+"""Tiến trình chạy nền lấy việc từ hàng đợi processing_jobs (G4T-69, G4T-70, G4T-5).
 
 Tuân thủ:
 - Đọc bản gốc ở chế độ chỉ đọc và kiểm tra lại SHA-256 trước khi xử lý (ING 04).
 - Không ghi log hay lưu nội dung tài liệu / stack trace thô vào database (SEC 04).
+- Cập nhật trạng thái Document qua states.transition_document và ghi nhận StateEvent (G4T-5).
 """
 import logging
 import os
@@ -17,7 +18,8 @@ from sqlalchemy.orm import Session, sessionmaker
 from . import jobs
 from .db import SessionLocal
 from .extraction import extract_processor
-from .models import ProcessingJob
+from .models import Document, ProcessingJob
+from .states import State, transition_document
 from .storage import LocalWriteOnceStore
 
 logger = logging.getLogger("thtax.worker")
@@ -26,17 +28,34 @@ ProcessorFn = Callable[[ProcessingJob, bytes], str]
 
 
 def default_processor(job: ProcessingJob, data: bytes) -> str:
-    """Bộ xử lý mặc định: trích xuất thật (app/extraction.py, G4T-61).
-
-    Trước đây hàm này chỉ trả PROCESSOR_VERSION nên job luôn SUCCEEDED dù không trích xuất gì
-    (nhận xét P0 "worker báo thành công giả"). Nay XML hóa đơn được parse (G4T-61), PDF được đọc lớp chữ theo
-    trang (G4T-62); ảnh (chờ OCR) trả lỗi `unsupported_document` thay vì báo thành công.
-    """
+    """Bộ xử lý mặc định: trích xuất thật (app/extraction.py, G4T-61)."""
     return extract_processor(job, data)
 
 
+def _sync_document_processing(db: Session, document: Document, worker_id: str) -> None:
+    """Chuyển tài liệu sang PROCESSING khi worker bắt đầu chạy job."""
+    current = State(document.status)
+    if current in (State.RECEIVED, State.NEEDS_REVIEW, State.FAILED):
+        transition_document(db, document, State.PROCESSING, actor=worker_id, reason="job_started")
+
+
+def _sync_document_finished(
+    db: Session,
+    document: Document,
+    worker_id: str,
+    target: State,
+    reason: str,
+) -> None:
+    """Chuyển tài liệu sang NEEDS_REVIEW (thành công) hoặc FAILED (dead_letter)."""
+    current = State(document.status)
+    if current == State.RECEIVED:
+        transition_document(db, document, State.PROCESSING, actor=worker_id, reason="job_started")
+        current = State.PROCESSING
+    if current == State.PROCESSING:
+        transition_document(db, document, target, actor=worker_id, reason=reason)
+
+
 def _log_job_failure(job: ProcessingJob, retry: ProcessingJob | None) -> None:
-    # Only server-generated UUIDs are emitted as identifiers.
     try:
         correlation_id = str(uuid.UUID(job.correlation_id))
     except (ValueError, TypeError, AttributeError):
@@ -60,9 +79,13 @@ def process_one(
     """Nhận và xử lý tối đa một job đến hạn; trả về job_id nếu có việc, ngược lại trả None."""
     with session_factory() as db:
         job = jobs.claim_next(db, worker_id=worker_id, job_type=job_type)
-        db.commit()
         if job is None:
+            db.commit()
             return None
+        doc = db.get(Document, job.document_id)
+        if doc is not None:
+            _sync_document_processing(db, doc, worker_id)
+        db.commit()
         job_id = job.id
 
     with session_factory() as db:
@@ -74,13 +97,30 @@ def process_one(
             data = jobs.read_original(store, db, job)
             version = processor(job, data)
             jobs.succeed(db, job, processor_version=version)
+            doc = db.get(Document, job.document_id)
+            if doc is not None:
+                _sync_document_finished(
+                    db, doc, worker_id, target=State.NEEDS_REVIEW, reason="processing_succeeded"
+                )
         except jobs.JobError as exc:
             retry = jobs.fail(db, job, exc.code)
+            doc = db.get(Document, job.document_id)
+            if doc is not None and retry is None and job.status == jobs.JobStatus.DEAD_LETTER:
+                safe_code = jobs.safe_error(job.error_code)[0]
+                _sync_document_finished(
+                    db, doc, worker_id, target=State.FAILED, reason=f"processing_failed:{safe_code}"
+                )
         except Exception:
             db.rollback()
             job = db.get(ProcessingJob, job_id)
             if job is not None:
                 retry = jobs.fail(db, job, "internal_error")
+                doc = db.get(Document, job.document_id)
+                if doc is not None and retry is None and job.status == jobs.JobStatus.DEAD_LETTER:
+                    safe_code = jobs.safe_error(job.error_code)[0]
+                    _sync_document_finished(
+                        db, doc, worker_id, target=State.FAILED, reason=f"processing_failed:{safe_code}"
+                    )
         db.commit()
         if job is not None and job.status in (jobs.JobStatus.FAILED, jobs.JobStatus.DEAD_LETTER):
             _log_job_failure(job, retry)
@@ -130,3 +170,4 @@ if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     interval = float(os.getenv("QUEUE_POLL_INTERVAL", "1.0"))
     run_forever(poll_interval=interval)
+    
