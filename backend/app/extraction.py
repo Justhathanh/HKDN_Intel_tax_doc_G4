@@ -24,6 +24,7 @@ from decimal import Decimal, InvalidOperation
 from sqlalchemy.orm import Session, object_session
 
 from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, TaxEntity
+from .field_validation import save_field_validations
 from .jobs import JobError
 from .models import Client, Document, ProcessingJob
 from .ocr_handler import (
@@ -404,6 +405,7 @@ def extract_processor(
                              finished_at=_now(), error_code=err.code))
         db.flush()
         raise JobError(err.code) from err
-    save_xml_result(db, job, document, result)
+    run = save_xml_result(db, job, document, result)
+    save_field_validations(db, run)  # G4T-29: kiểm tra từng trường, không sửa giá trị gốc
     return f"{PARSER_NAME} {PARSER_VERSION}"
     
