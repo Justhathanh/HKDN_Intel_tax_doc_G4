@@ -27,6 +27,7 @@ from .authz import (
     DOCUMENT_REVIEW,
     DOCUMENT_TRIAGE,
     batch_for,
+    client_ids_with_access,
     document_for,
     engagement_permissions,
     visible_documents_condition,
@@ -351,6 +352,11 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
 
     NEEDS_RESUBMISSION là danh sách trả về Requester (theo `review_status`), không phải queue của Reviewer.
     """
+    # Lọc theo khách hàng / lô mà người gọi không được xem -> 404, giống như ID không tồn tại
+    if client_id and client_id not in client_ids_with_access(user):
+        raise ApiError("not_found")
+    if batch_id:
+        batch_for(db, user, batch_id)
     where = [visible_documents_condition(user)]
     if queue == review.NEEDS_RESUBMISSION:
         where.append(Document.review_status == review.NEEDS_RESUBMISSION)
