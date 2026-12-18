@@ -313,6 +313,10 @@ class ExtractedField(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     field_status: Mapped[str] = mapped_column(String(24), nullable=False)
     extraction_method: Mapped[str] = mapped_column(String(24), nullable=False)
+    # G4T-98: giá trị Reviewer sửa; raw_value / normalized_value của bộ trích xuất giữ nguyên
+    corrected_value: Mapped[str | None] = mapped_column(Text)
+    corrected_by: Mapped[str | None] = mapped_column(String(128))
+    corrected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class FieldValidation(Base):
@@ -326,6 +330,8 @@ class FieldValidation(Base):
     expected_value: Mapped[str | None] = mapped_column(Text)
     actual_value: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    # G4T-98: 0 = lần kiểm tra sau trích xuất; tăng 1 mỗi lần kiểm tra lại sau khi Reviewer sửa trường
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
 
 class DocumentValidation(Base):
@@ -338,6 +344,7 @@ class DocumentValidation(Base):
     message: Mapped[str | None] = mapped_column(Text)
     details: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)  # như FieldValidation
 
 
 class ReviewCase(Base):

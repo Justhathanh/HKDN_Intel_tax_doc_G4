@@ -18,6 +18,7 @@ from . import jobs
 from .db import SessionLocal
 from .extraction import extract_processor
 from .models import ProcessingJob
+from .review import route_after_job
 from .storage import LocalWriteOnceStore
 
 logger = logging.getLogger("thtax.worker")
@@ -84,7 +85,16 @@ def process_one(
         db.commit()
         if job is not None and job.status in (jobs.JobStatus.FAILED, jobs.JobStatus.DEAD_LETTER):
             _log_job_failure(job, retry)
+    _route_review_queue(session_factory, job_id, worker_id)
     return job_id
+
+
+def _route_review_queue(session_factory: sessionmaker[Session], job_id: str, worker_id: str) -> None:
+    """G4T-98: xếp tài liệu vào queue review theo kết quả job (transaction riêng, lỗi không làm hỏng job)."""
+    try:
+        route_after_job(session_factory, job_id, actor=worker_id)
+    except Exception as exc:  # noqa: BLE001 - queue tính lại được ở lần thao tác sau; không để worker dừng
+        logger.warning("review_routing_failed job_id=%s error=%s", job_id, type(exc).__name__)
 
 
 def run_forever(

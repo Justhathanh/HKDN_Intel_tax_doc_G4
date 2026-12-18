@@ -215,6 +215,23 @@ class Document(Base):
             name="fk_documents_batch_client",
         ),
         Index("ix_documents_status", "status"),
+        # G4T-98: workflow review tách khỏi `status` của pipeline (G4T-5); NULL = chưa có quyết định / chưa vào queue
+        CheckConstraint(
+            "triage_decision IS NULL OR triage_decision IN "
+            "('ACCEPT', 'DUPLICATE', 'INVALID', 'IRRELEVANT', 'NEEDS_RESUBMISSION')",
+            name="ck_documents_triage_decision",
+        ),
+        CheckConstraint(
+            "review_queue IS NULL OR review_queue IN ('READY_FOR_REVIEW', 'NEEDS_CORRECTION', 'PROCESSING_ERROR')",
+            name="ck_documents_review_queue",
+        ),
+        CheckConstraint(
+            "review_status IS NULL OR review_status IN ('IN_REVIEW', 'WAITING_MANAGER_APPROVAL', "
+            "'NEEDS_RESUBMISSION', 'PROCESSING_RETRY', 'MANUAL_INVESTIGATION', 'APPROVED', 'RETURNED')",
+            name="ck_documents_review_status",
+        ),
+        Index("ix_documents_review_queue", "review_queue"),
+        Index("ix_documents_review_status", "review_status"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
@@ -234,6 +251,13 @@ class Document(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now
     )
+    # G4T-98: quyết định tiếp nhận của Requester và vị trí trong workflow review
+    triage_decision: Mapped[str | None] = mapped_column(String(24))
+    triage_reason: Mapped[str | None] = mapped_column(Text)
+    triage_by: Mapped[str | None] = mapped_column(String(128))
+    triage_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_queue: Mapped[str | None] = mapped_column(String(24))
+    review_status: Mapped[str | None] = mapped_column(String(32))
 
 
 class Submission(Base):
