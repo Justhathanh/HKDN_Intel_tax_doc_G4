@@ -25,6 +25,8 @@ ID_ROUTES = {
     ("GET", "/batches/{batch_id}/manifest"): lambda t: ("get", f"/batches/{t['batch']}/manifest", {}),
     ("GET", "/documents/{document_id}"): lambda t: ("get", f"/documents/{t['document']}", {}),
     ("GET", "/documents/{document_id}/extraction"): lambda t: ("get", f"/documents/{t['document']}/extraction", {}),
+    ("GET", "/documents/{document_id}/original"): lambda t: ("get", f"/documents/{t['document']}/original", {}),
+    ("GET", "/documents/{document_id}/integrity"): lambda t: ("get", f"/documents/{t['document']}/integrity", {}),
     ("GET", "/documents/{document_id}/jobs"): lambda t: ("get", f"/documents/{t['document']}/jobs", {}),
     ("GET", "/jobs/{job_id}"): lambda t: ("get", f"/jobs/{t['job']}", {}),
     ("POST", "/jobs/{job_id}/retry"): lambda t: ("post", f"/jobs/{t['retry_job']}/retry", {}),
@@ -47,6 +49,7 @@ NO_TENANT_ROUTES = {
     ("POST", "/auth/login"): "endpoint xác thực công khai",
     ("GET", "/submissions"): "tự lọc theo quyền trên các batch người dùng được xem",
     ("GET", "/me"): "chỉ trả quyền của chính người gọi",
+    ("GET", "/documents"): "tự lọc theo quyền trước phân trang; test ở test_security_sprint4.py",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
 }
@@ -117,7 +120,7 @@ def test_user_without_any_role_sees_nothing(api, world, route):
 
 
 @pytest.mark.parametrize("route", sorted(set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES
-                                         | {("GET", "/jobs/dead-letter"), ("GET", "/me"), ("GET", "/clients"), ("GET", "/submissions")}))
+                                         | {("GET", "/jobs/dead-letter"), ("GET", "/me"), ("GET", "/clients"), ("GET", "/submissions"), ("GET", "/documents")}))
 def test_requires_login(api, world, route):
     _, a = world
     method, path = route

@@ -219,7 +219,9 @@ def test_corrupted_store_is_not_silently_accepted(api):
     bid, head = setup(api_client)
     with SessionLocal() as db:
         cid = db.scalar(select(main.Batch.client_id).where(main.Batch.id == bid))
-    main.store.put(cid, hashlib.sha256(XML).hexdigest(), b"khac noi dung")
+    path = main.store.root / cid / hashlib.sha256(XML).hexdigest()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"khac noi dung")  # giả lập sửa trực tiếp ở tầng filesystem
     assert send(api_client, bid, head, "a.xml", XML).status_code == 500
 
 
@@ -289,10 +291,11 @@ def test_upload_accepts_pdf_with_incorrect_declared_mime(api):
 
 def test_originals_cannot_be_overwritten(tmp_path):
     s = LocalWriteOnceStore(str(tmp_path))
-    s.put("c", "h", b"one")
+    digest = hashlib.sha256(b"one").hexdigest()
+    s.put("c", digest, b"one")
     with pytest.raises(OriginalExists):
-        s.put("c", "h", b"two")
-    assert s.get("c/h") == b"one"
+        s.put("c", digest, b"two")
+    assert s.get(f"c/{digest}") == b"one"
 
 
 def test_state_machine_has_no_auto_approval():

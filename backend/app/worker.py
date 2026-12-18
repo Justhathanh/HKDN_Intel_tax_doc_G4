@@ -14,11 +14,11 @@ from collections.abc import Callable
 
 from sqlalchemy.orm import Session, sessionmaker
 
-from . import jobs
+from . import audit, jobs, safety
 from .db import SessionLocal
 from .extraction import extract_processor
-from .models import ProcessingJob
-from .storage import LocalWriteOnceStore
+from .models import Document, ProcessingJob
+from .storage import LocalWriteOnceStore, create_store
 
 logger = logging.getLogger("thtax.worker")
 
@@ -72,6 +72,18 @@ def process_one(
         retry = None
         try:
             data = jobs.read_original(store, db, job)
+            document = db.get(Document, job.document_id)
+            # Re-inspect verified bytes before any OCR/classification; legacy originals too.
+            verdict = safety.inspect(document.original_name, data)
+            if not verdict.ok:
+                audit.record(db, client_id=job.client_id, actor="service:worker",
+                             cid=job.correlation_id, action="input_security_checked",
+                             entity_type="document", entity_id=document.id, outcome="failure",
+                             job_id=job.id, error_code=verdict.reason)
+                raise jobs.JobError("unsafe_input")
+            audit.record(db, client_id=job.client_id, actor="service:worker",
+                         cid=job.correlation_id, action="input_security_checked",
+                         entity_type="document", entity_id=document.id, job_id=job.id)
             version = processor(job, data)
             jobs.succeed(db, job, processor_version=version)
         except jobs.JobError as exc:
@@ -96,7 +108,7 @@ def run_forever(
     processor: ProcessorFn = default_processor,
 ) -> None:
     """Vòng lặp chạy nền liên tục; dừng an toàn khi nhận SIGINT hoặc SIGTERM."""
-    store = store or LocalWriteOnceStore()
+    store = store or create_store()
     worker_id = worker_id or f"worker-{socket.gethostname()}-{os.getpid()}"
     stop = False
 
