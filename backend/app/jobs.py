@@ -12,6 +12,7 @@ from enum import StrEnum
 from sqlalchemy import exists, func, select
 from sqlalchemy.orm import Session, aliased
 
+from . import audit, integrity
 from .models import Document, ProcessingJob
 from .states import State
 from .storage import LocalWriteOnceStore
@@ -54,6 +55,8 @@ _BLOCKED_REASON = {
 # Chỉ lưu mã lỗi và câu thông báo trong danh sách này, không bao giờ lưu nội dung exception:
 # exception có thể chứa chữ trong tài liệu, đường dẫn hoặc thông tin cấu hình (SEC 04).
 SAFE_ERRORS: dict[str, tuple[bool, str]] = {
+    "original_storage_unavailable": (True, "Kho bản gốc tạm thời không khả dụng."),
+    "unsafe_input": (False, "Tài liệu không đạt kiểm tra an toàn đầu vào."),
     "original_missing": (False, "Không tìm thấy bản gốc trong kho lưu trữ."),
     "original_tampered": (False, "Mã băm bản gốc không khớp; dừng xử lý."),
     "unsupported_document": (False, "Loại tài liệu chưa được hỗ trợ."),
@@ -183,7 +186,15 @@ def enqueue(db: Session, document: Document, job_type: str = "extract", correlat
                         correlation_id=correlation_id or str(uuid.uuid4()), input_sha256=document.sha256)
     db.add(job)
     db.flush()
+    _job_event(db, job, "job_queued", "success", None)
     return job
+
+
+def _job_event(db, job, action, outcome, from_state, **metadata):
+    audit.record(db, client_id=job.client_id, actor="service:worker", cid=job.correlation_id,
+                 entity_type="processing_job", entity_id=job.id, action=action, outcome=outcome,
+                 document_id=job.document_id, attempt_no=job.attempt_no,
+                 from_state=from_state, to_state=job.status, **metadata)
 
 
 def claim_next(db: Session, worker_id: str, job_type: str = "extract", now: datetime | None = None,
@@ -200,6 +211,7 @@ def claim_next(db: Session, worker_id: str, job_type: str = "extract", now: date
     check_job_transition(job.status, JobStatus.RUNNING)
     job.status, job.locked_by, job.started_at, job.lease_expires_at = JobStatus.RUNNING, worker_id, now, now + lease
     db.flush()
+    _job_event(db, job, "job_started", "success", JobStatus.QUEUED)
     return job
 
 
@@ -207,13 +219,11 @@ def read_original(store: LocalWriteOnceStore, db: Session, job: ProcessingJob) -
     """Đọc bản gốc ở chế độ chỉ đọc và kiểm tra mã băm trước khi xử lý (ING 04)."""
     document = db.get(Document, job.document_id)
     try:
-        data = store.get(document.storage_key)
-    except FileNotFoundError as exc:
-        raise JobError("original_missing") from exc
-    digest = hashlib.sha256(data).hexdigest()
-    if digest != job.input_sha256 or digest != document.sha256:
-        raise JobError("original_tampered")
-    return data
+        return integrity.verified_read(store, document, job.input_sha256)
+    except integrity.IntegrityFailure as exc:
+        integrity.record_failure(db, document, "service:worker", job.correlation_id,
+                                 exc.code, job_id=job.id, attempt_no=job.attempt_no)
+        raise JobError(exc.code) from None
 
 
 def succeed(db: Session, job: ProcessingJob, processor_version: str, now: datetime | None = None) -> None:
@@ -221,6 +231,7 @@ def succeed(db: Session, job: ProcessingJob, processor_version: str, now: dateti
     job.status, job.processor_version, job.finished_at = JobStatus.SUCCEEDED, processor_version, now or _now()
     job.locked_by = job.lease_expires_at = None
     db.flush()
+    _job_event(db, job, "job_completed", "success", JobStatus.RUNNING)
 
 
 def fail(db: Session, job: ProcessingJob, code: str, processor_version: str | None = None,
@@ -235,6 +246,8 @@ def fail(db: Session, job: ProcessingJob, code: str, processor_version: str | No
     job.error_code, job.error_retryable, job.error_message = code, retryable, message
     job.locked_by = job.lease_expires_at = None
     db.flush()
+    _job_event(db, job, "job_failed", "failure", JobStatus.RUNNING,
+               error_code=code, will_retry=will_retry)
     if not will_retry:
         return None
     retry = ProcessingJob(client_id=job.client_id, entity_id=job.entity_id, document_id=job.document_id,
@@ -244,6 +257,7 @@ def fail(db: Session, job: ProcessingJob, code: str, processor_version: str | No
                           next_attempt_at=now + backoff(job.attempt_no))
     db.add(retry)
     db.flush()
+    _job_event(db, retry, "job_auto_retried", "success", None, retry_of_job_id=job.id)
     return retry
 
 

@@ -219,3 +219,9 @@ class RetryPolicyOut(BaseModel):
 class DeadLetterListOut(BaseModel):
     total: int
     items: list[JobOut]
+
+class IntegrityOut(BaseModel):
+    document_id: str
+    sha256: str
+    integrity: str
+    signature_status: str
