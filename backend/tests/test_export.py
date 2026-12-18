@@ -7,10 +7,11 @@ import json
 import pytest
 from sqlalchemy import select
 
-from app import export_api
+from app import export_api, main
 from app.db import SessionLocal
 from app.domain_models import AuditLog, ExportJob
-from tests.authz_world import bearer, build_world
+from app.worker import process_one
+from tests.authz_world import bearer, build_world, clean_copy, upload
 
 INJECTION = "=HYPERLINK(\"http://x\",\"bam\")"
 
@@ -39,13 +40,19 @@ def _audits(entity_id: str, action: str) -> list[AuditLog]:
 
 @pytest.fixture()
 def world(api):
-    """Hai hồ sơ đã review; Reviewer sửa buyer_name của doc_req_a thành chuỗi dạng công thức."""
+    """Hai hóa đơn sạch đã review (doc_req_a, doc_ok2); Reviewer sửa buyer_name của doc_req_a thành chuỗi dạng
+    công thức. doc_req_a2 (INVOICE_3) còn lỗi chặn nên chưa review."""
     w = build_world(api)
+    r = upload(api, "req-a2", w["batch_a1"], "hd_0000046.xml", clean_copy("0000046"))
+    assert r.status_code == 201, r.text
+    w["doc_ok2"] = r.json()["document_id"]
+    while process_one(SessionLocal, main.store, worker_id="w-export"):
+        pass
     r = api.patch(f"/documents/{w['doc_req_a']}/fields/{_field_id(api, w['doc_req_a'], 'buyer_name')}",
                   json={"value": INJECTION, "reason": "kiểm tra CSV injection"}, headers=bearer("rev-a"))
     assert r.status_code == 200, r.text
     _submit(api, w["doc_req_a"])
-    _submit(api, w["doc_req_a2"])
+    _submit(api, w["doc_ok2"])
     return w
 
 
@@ -84,8 +91,9 @@ def test_whole_batch_csv_export_and_download(api, world):
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["status"] == "completed" and body["engagement_id"] == "E1" and body["format"] == "csv"
-    assert set(body["document_ids"]) == {world["doc_req_a"], world["doc_req_a2"]}
-    assert body["excluded"] == [{"document_id": world["doc_dlq"], "reason": "processing_error"}]
+    assert set(body["document_ids"]) == {world["doc_req_a"], world["doc_ok2"]}
+    assert {(e["document_id"], e["reason"]) for e in body["excluded"]} == {
+        (world["doc_dlq"], "processing_error"), (world["doc_req_a2"], "not_reviewed")}
 
     d = api.get(f"/exports/{body['id']}/download", headers=bearer("req-a"))
     assert d.status_code == 200
@@ -110,7 +118,7 @@ def test_whole_batch_csv_export_and_download(api, world):
 
 def test_partial_batch_export_only_approved_documents(api, world):
     _approve(api, world["batch_a1"], [world["doc_req_a"]])
-    r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"], world["doc_req_a2"]])
+    r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"], world["doc_ok2"]])
     assert r.status_code == 409 and r.json()["error_code"] == "export_not_allowed"
     r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"]], format="json")
     assert r.status_code == 201, r.text
