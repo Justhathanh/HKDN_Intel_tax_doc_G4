@@ -136,20 +136,28 @@ def test_manager_can_triage(api, world):
 def test_queue_lists_are_scoped(api, world):
     ready = api.get("/review-queues/READY_FOR_REVIEW", headers=bearer("rev-a")).json()
     ids = {i["document_id"] for i in ready["items"]}
-    assert {world["doc_req_a"], world["doc_req_a2"]} <= ids and world["doc_b"] not in ids
+    assert world["doc_req_a"] in ids and world["doc_b"] not in ids
+    # INVOICE_3 (thuế suất 0%, bán cho nước ngoài) có cảnh báo G4T-30 nên vào NEEDS_CORRECTION
+    fix = api.get("/review-queues/NEEDS_CORRECTION", headers=bearer("rev-a")).json()
+    assert world["doc_req_a2"] in {i["document_id"] for i in fix["items"]}
     own = api.get("/review-queues/READY_FOR_REVIEW", headers=bearer("req-a")).json()
     assert {i["document_id"] for i in own["items"]} == {world["doc_req_a"]}
     assert api.get("/review-queues/READY_FOR_REVIEW", headers=bearer("rev-a-e2")).json()["total"] == 0
     errors = api.get("/review-queues/PROCESSING_ERROR", params={"batch_id": world["batch_a1"]},
                      headers=bearer("rev-a")).json()
     assert [i["document_id"] for i in errors["items"]] == [world["doc_dlq"]]
+    for user in ("mgr-b", "user-no-role"):  # lọc theo lô / khách hàng của người khác -> 404
+        assert api.get("/review-queues/READY_FOR_REVIEW", params={"batch_id": world["batch_a1"]},
+                       headers=bearer(user)).status_code == 404
+        assert api.get("/review-queues/READY_FOR_REVIEW", params={"client_id": world["client"]["A"]},
+                       headers=bearer(user)).status_code == 404
     assert api.get("/review-queues/UNKNOWN", headers=bearer("rev-a")).status_code == 422
 
 
 def test_batch_and_engagement_status(api, world):
     body = api.get(f"/batches/{world['batch_a1']}/review-status", headers=bearer("rev-a")).json()
     assert body["total"] == 4
-    assert body["by_queue"] == {"READY_FOR_REVIEW": 2, "NEEDS_CORRECTION": 1, "PROCESSING_ERROR": 1}
+    assert body["by_queue"] == {"READY_FOR_REVIEW": 1, "NEEDS_CORRECTION": 2, "PROCESSING_ERROR": 1}
     mine = api.get(f"/batches/{world['batch_a1']}/review-status", headers=bearer("req-a2")).json()
     assert mine["total"] == 1
     client_a = world["client"]["A"]
