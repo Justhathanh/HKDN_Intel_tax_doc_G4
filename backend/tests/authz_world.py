@@ -41,6 +41,12 @@ def invoice(name: str) -> bytes:
     return (FIXTURES / GROUND_TRUTH[name]["relative_path"]).read_bytes()
 
 
+def clean_copy(number: str) -> bytes:
+    """Bản sao INVOICE_1 (sạch, đi thẳng READY_FOR_REVIEW) với số hóa đơn khác, để có thêm hồ sơ duyệt được."""
+    return (invoice(INVOICE_1).replace(b"<SHDon>0000045<", f"<SHDon>{number}<".encode())
+            .replace(b"1C26TNN0000045<", f"1C26TNN{number}<".encode()))
+
+
 def upload(api, user: str, batch_id: str, name: str, data: bytes):
     return api.post(f"/batches/{batch_id}/documents", files={"file": (name, data)},
                     headers={**bearer(user), "Idempotency-Key": str(uuid.uuid4())})
