@@ -9,7 +9,7 @@ from app.db import SessionLocal
 from app.domain_models import ApprovalRecord, AuditLog, BatchApproval
 from app.models import Document
 from app.worker import process_one
-from tests.authz_world import INVOICE_1, bearer, build_world, invoice, upload
+from tests.authz_world import INVOICE_1, bearer, build_world, clean_copy, invoice, upload
 
 
 def _drain():
@@ -25,9 +25,15 @@ def _submit(api, document_id: str, user: str = "rev-a"):
 
 @pytest.fixture()
 def world(api):
+    """doc_req_a và doc_ok2 (hai hóa đơn sạch) đã review. doc_req_a2 (INVOICE_3) còn lỗi chặn của G4T-29/G4T-30
+    với khách hàng A nên không gửi Manager được (CI 18/12)."""
     w = build_world(api)
+    r = upload(api, "req-a2", w["batch_a1"], "hd_0000046.xml", clean_copy("0000046"))
+    assert r.status_code == 201, r.text
+    w["doc_ok2"] = r.json()["document_id"]
+    _drain()
     _submit(api, w["doc_req_a"])
-    _submit(api, w["doc_req_a2"])
+    _submit(api, w["doc_ok2"])
     return w
 
 
@@ -45,7 +51,7 @@ def _audits(entity_id: str, action: str) -> list[AuditLog]:
 def test_summary_lists_pending_and_exceptions(api, world):
     body = api.get(f"/batches/{world['batch_a1']}/approval-summary", headers=bearer("mgr-a")).json()
     pending = {p["document_id"]: p for p in body["pending"]}
-    assert set(pending) == {world["doc_req_a"], world["doc_req_a2"]}
+    assert set(pending) == {world["doc_req_a"], world["doc_ok2"]}
     assert all(p["eligible"] and p["reviewed_by"] == ["rev-a"] for p in pending.values())
     assert [(e["document_id"], e["reason"]) for e in body["exceptions"]] == [(world["doc_dlq"], "processing_error")]
     assert body["counts"]["by_review_status"]["WAITING_MANAGER_APPROVAL"] == 2
@@ -70,8 +76,9 @@ def test_approve_whole_batch_records_approved_and_excluded(api, world):
     r = api.post(f"/batches/{world['batch_a1']}/approve", json={"note": "Đủ hồ sơ quý 1"}, headers=bearer("mgr-a"))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert set(body["document_ids"]) == {world["doc_req_a"], world["doc_req_a2"]}
-    assert body["excluded"] == [{"document_id": world["doc_dlq"], "reason": "processing_error"}]
+    assert set(body["document_ids"]) == {world["doc_req_a"], world["doc_ok2"]}
+    assert {(e["document_id"], e["reason"]) for e in body["excluded"]} == {
+        (world["doc_dlq"], "processing_error"), (world["doc_req_a2"], "not_reviewed")}
     assert _doc(world["doc_req_a"]).review_status == "APPROVED"
     assert _doc(world["doc_dlq"]).review_status is None
     with SessionLocal() as db:
@@ -96,7 +103,7 @@ def test_partial_approval(api, world):
     assert body["document_ids"] == [world["doc_req_a"]]
     assert {(e["document_id"], e["reason"]) for e in body["excluded"]} == {
         (world["doc_dlq"], "not_reviewed"), (other, "not_in_batch")}
-    assert _doc(world["doc_req_a2"]).review_status == "WAITING_MANAGER_APPROVAL"
+    assert _doc(world["doc_ok2"]).review_status == "WAITING_MANAGER_APPROVAL"
 
     # duyệt lại hồ sơ đã duyệt: không có gì để duyệt
     r = api.post(f"/batches/{world['batch_a1']}/approve", json={"document_ids": [world["doc_req_a"]]},
