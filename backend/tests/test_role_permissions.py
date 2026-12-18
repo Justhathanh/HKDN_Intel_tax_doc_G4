@@ -223,3 +223,255 @@ def test_no_signing_key_configured_rejects_everyone(api, world, monkeypatch):
     token = bearer("mgr-a")
     monkeypatch.delenv("AUTH_JWT_SECRET")
     assert _status(api.get("/me", headers=token)) == (401, "unauthenticated")
+
+
+def test_role_change_audit(api, world):
+    from sqlalchemy import select
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+
+    headers = bearer(ADMIN)
+    body = {"user_id": "audit-target", "client_id": world["client"]["A"],
+            "engagement_id": "E1", "role": "reviewer"}
+    route = "/admin/engagement-roles"
+    created = api.post(route, json=body, headers=headers)
+    assert created.status_code == 201
+    grant_id = created.json()["id"]
+    assert api.post(route, json=body, headers=headers).status_code == 409
+    revoked = api.delete(f"{route}/{grant_id}", headers=headers)
+    assert revoked.status_code == 204
+    assert api.delete(f"{route}/{grant_id}", headers=headers).status_code == 404
+    with SessionLocal() as db:
+        rows = db.scalars(select(AuditLog).where(
+            AuditLog.entity_type == "user_engagement_role", AuditLog.entity_id == str(grant_id)
+        )).all()
+        assert len(rows) == 2
+        by_action = {row.action: row for row in rows}
+        for action, response, active in [("role_granted", created, True), ("role_revoked", revoked, False)]:
+            row = by_action[action]
+            assert row.actor == ADMIN and row.client_id == body["client_id"]
+            assert row.created_at and row.correlation_id == response.headers["X-Correlation-ID"]
+            assert row.after_data == {"user_id": "audit-target", "engagement_id": "E1",
+                                      "role": "reviewer", "active": active, "outcome": "success"}
+
+
+def test_client_created_audit(api, world):
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+
+    response = api.post(
+        "/clients",
+        json={"name": "Audit Test Client", "tax_id": "0000000095"},
+        headers=bearer(ADMIN),
+    )
+    assert response.status_code == 201, response.text
+    client_id = response.json()["id"]
+    correlation_id = response.headers["X-Correlation-ID"]
+    assert str(UUID(correlation_id)) == correlation_id
+
+    with SessionLocal() as db:
+        event = db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "client_created",
+                AuditLog.entity_id == client_id,
+            )
+        ).one()
+
+        assert event.entity_type == "client"
+        assert event.client_id == client_id
+        assert event.actor == ADMIN
+        assert event.correlation_id == correlation_id
+        assert event.created_at is not None
+        assert event.before_data is None
+        assert event.after_data == {"outcome": "success"}
+
+
+def test_engagement_created_audit(api, world):
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+    from app.models import Client, Engagement
+
+    with SessionLocal() as db:
+        client_id = db.scalars(select(Client.id).order_by(Client.id)).first()
+        assert client_id is not None
+
+    code = "AUDIT-G4T95"
+    payload = {"client_id": client_id, "code": code}
+    response = api.post("/admin/engagements", json=payload, headers=bearer(ADMIN))
+    assert response.status_code == 201, response.text
+
+    correlation_id = response.headers["X-Correlation-ID"]
+    assert str(UUID(correlation_id)) == correlation_id
+
+    duplicate = api.post("/admin/engagements", json=payload, headers=bearer(ADMIN))
+    assert duplicate.status_code == 409, duplicate.text
+
+    with SessionLocal() as db:
+        assert db.get(Engagement, (client_id, code)) is not None
+
+        events = db.scalars(
+            select(AuditLog).where(
+                AuditLog.client_id == client_id,
+                AuditLog.action == "engagement_created",
+            )
+        ).all()
+        matching = [
+            event for event in events
+            if (event.after_data or {}).get("engagement_id") == code
+            and event.after_data.get("outcome") == "success"
+        ]
+        assert len(matching) == 1
+        event = matching[0]
+        assert event.entity_type == "engagement"
+        assert event.actor == ADMIN
+        assert event.correlation_id == correlation_id
+        assert event.after_data == {"engagement_id": code, "outcome": "success"}
+
+
+def test_manual_retry_creates_one_audit_event(api, world):
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+    from app.models import ProcessingJob
+
+    original_id = world["job_dlq"]
+    route = f"/jobs/{original_id}/retry"
+    headers = bearer("mgr-a")
+
+    first = api.post(route, headers=headers)
+    assert first.status_code == 201, first.text
+    again = api.post(route, headers=headers)
+    assert again.status_code == 200, again.text
+    assert again.json() == first.json()
+
+    with SessionLocal() as db:
+        retry = db.scalars(
+            select(ProcessingJob).where(ProcessingJob.retry_of_job_id == original_id)
+        ).one()
+        event = db.scalars(
+            select(AuditLog).where(
+                AuditLog.action == "job_retried",
+                AuditLog.entity_type == "processing_job",
+                AuditLog.entity_id == retry.id,
+            )
+        ).one()
+        assert event.client_id == world["client"]["A"]
+        assert event.actor == "mgr-a"
+        assert event.correlation_id == retry.correlation_id
+        assert event.correlation_id == first.json()["correlation_id"]
+        assert event.after_data == {"retry_of_job_id": original_id, "outcome": "success"}
+
+
+def _audit_rows(**filters):
+    from sqlalchemy import select
+
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+
+    with SessionLocal() as db:
+        return db.scalars(select(AuditLog).filter_by(**filters).order_by(AuditLog.created_at, AuditLog.id)).all()
+
+
+def _only_row(correlation_id, **expected):
+    from app.db import SessionLocal
+    from app.domain_models import AuditLog
+    from sqlalchemy import select
+
+    with SessionLocal() as db:
+        row = db.scalars(select(AuditLog).where(AuditLog.correlation_id == correlation_id)).one()
+        for field, value in expected.items():
+            assert getattr(row, field) == value, (field, getattr(row, field), value)
+        return row.after_data
+
+
+def test_denied_engagement_and_role_changes_are_audited(api, world):
+    client_a = world["client"]["A"]
+    headers = bearer("mgr-a")  # engagement_manager, không phải administrator
+
+    denied_eng = api.post("/admin/engagements", json={"client_id": client_a, "code": "DENIED-E"}, headers=headers)
+    assert _status(denied_eng) == (403, "forbidden")
+    data = _only_row(denied_eng.headers["X-Correlation-ID"], action="engagement_created",
+                     client_id=client_a, actor="mgr-a")
+    assert data == {"engagement_id": "DENIED-E", "outcome": "denied", "error_code": "forbidden"}
+
+    body = {"user_id": "someone", "client_id": client_a, "engagement_id": "E1", "role": "reviewer"}
+    denied_grant = api.post("/admin/engagement-roles", json=body, headers=headers)
+    assert _status(denied_grant) == (403, "forbidden")
+    data = _only_row(denied_grant.headers["X-Correlation-ID"], action="role_granted",
+                     client_id=client_a, actor="mgr-a")
+    assert data["outcome"] == "denied" and data["error_code"] == "forbidden"
+    assert data["user_id"] == "someone" and data["role"] == "reviewer"
+
+    grant_id = world["grant_id"]["rev-a"]
+    denied_revoke = api.delete(f"/admin/engagement-roles/{grant_id}", headers=headers)
+    assert _status(denied_revoke) == (403, "forbidden")
+    _only_row(denied_revoke.headers["X-Correlation-ID"], action="role_revoked", entity_id=str(grant_id),
+              client_id=client_a, actor="mgr-a")
+
+    # Lần bị từ chối không làm thay đổi dữ liệu thật.
+    active = api.get(f"/admin/engagement-roles?client_id={client_a}", headers=bearer(ADMIN)).json()
+    assert any(g["id"] == grant_id for g in active)
+
+
+def test_conflicting_engagement_and_role_are_audited(api, world):
+    client_a = world["client"]["A"]
+    admin = bearer(ADMIN)
+
+    dup_eng = api.post("/admin/engagements", json={"client_id": client_a, "code": "E1"}, headers=admin)
+    assert _status(dup_eng) == (409, "engagement_exists")
+    data = _only_row(dup_eng.headers["X-Correlation-ID"], action="engagement_created", client_id=client_a,
+                     actor=ADMIN)
+    assert data == {"engagement_id": "E1", "outcome": "conflict", "error_code": "engagement_exists"}
+
+    body = {"user_id": "mgr-a", "client_id": client_a, "engagement_id": "E1", "role": "engagement_manager"}
+    dup_role = api.post("/admin/engagement-roles", json=body, headers=admin)
+    assert _status(dup_role) == (409, "role_already_granted")
+    data = _only_row(dup_role.headers["X-Correlation-ID"], action="role_granted", client_id=client_a, actor=ADMIN)
+    assert data["outcome"] == "conflict" and data["error_code"] == "role_already_granted"
+
+
+def test_denied_and_conflicting_retry_are_audited(api, world):
+    client_a = world["client"]["A"]
+    dlq_job = world["job_dlq"]
+
+    denied = api.post(f"/jobs/{dlq_job}/retry", headers=bearer("rev-a"))
+    assert _status(denied) == (403, "forbidden")
+    data = _only_row(denied.headers["X-Correlation-ID"], action="job_retried", entity_id=dlq_job,
+                     client_id=client_a, actor="rev-a")
+    assert data == {"outcome": "denied", "error_code": "forbidden"}
+
+    not_retryable = api.post(f"/jobs/{world['job_req_a']}/retry", headers=bearer("mgr-a"))
+    assert _status(not_retryable) == (409, "job_not_retryable")
+    data = _only_row(not_retryable.headers["X-Correlation-ID"], action="job_retried",
+                     entity_id=world["job_req_a"], client_id=client_a, actor="mgr-a")
+    assert data == {"outcome": "conflict", "error_code": "job_not_retryable"}
+
+    # Không có job retry nào được tạo từ hai lần thất bại trên.
+    assert not [r for r in _audit_rows(action="job_retried") if r.after_data.get("outcome") == "success"]
+
+
+def test_client_creation_denied_returns_correlation_id_without_audit_row(api, world):
+    before = len(_audit_rows(action="client_created"))
+    denied = api.post("/clients", json={"name": "Khong duoc tao", "tax_id": "0000000096"}, headers=bearer("mgr-a"))
+    assert _status(denied) == (403, "forbidden")
+    assert denied.headers["X-Correlation-ID"]
+    assert len(_audit_rows(action="client_created")) == before  # chưa có client_id nên không có dòng audit
+
+
+def test_retry_returns_correlation_id_header(api, world):
+    route = f"/jobs/{world['job_dlq']}/retry"
+    first = api.post(route, headers=bearer("mgr-a"))
+    assert first.status_code == 201, first.text
+    assert first.headers["X-Correlation-ID"] == first.json()["correlation_id"]
+    again = api.post(route, headers=bearer("mgr-a"))
+    assert again.status_code == 200, again.text
+    assert again.headers["X-Correlation-ID"] == again.json()["correlation_id"]

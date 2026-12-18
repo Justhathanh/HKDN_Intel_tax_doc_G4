@@ -34,10 +34,12 @@ ERRORS: dict[str, tuple[int, str]] = {
 class ApiError(Exception):
     def __init__(self, code: str, submission_id: str | None = None, document_id: str | None = None):
         self.code, self.submission_id, self.document_id = code, submission_id, document_id
+        self.correlation_id: str | None = None  # đặt khi lỗi đã được ghi audit (G4T-95)
 
 
 async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
     status, message = ERRORS[exc.code]
-    return JSONResponse(status_code=status, content={
+    headers = {"X-Correlation-ID": exc.correlation_id} if exc.correlation_id else None
+    return JSONResponse(status_code=status, headers=headers, content={
         "error_code": exc.code, "message": message,
         "submission_id": exc.submission_id, "document_id": exc.document_id})
