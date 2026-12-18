@@ -13,7 +13,9 @@ from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 
 from app import main
-from tests.authz_world import NEUTRAL_XML, bearer, build_world
+from app.db import SessionLocal
+from app.worker import process_one
+from tests.authz_world import NEUTRAL_XML, bearer, build_world, clean_copy, upload
 
 # Mọi API có ID trong URL: cách gọi, theo ID của dữ liệu khách hàng `t`.
 ID_ROUTES = {
@@ -93,13 +95,17 @@ def world(api):
     w = build_world(api)
     a = {"client": w["client"]["A"], "batch": w["batch_a1"], "document": w["doc_req_a"], "job": w["job_req_a"],
          "retry_job": w["job_dlq"]}
-    # G4T-60: một export thật của khách hàng A (dùng doc_req_a2 để doc_req_a vẫn ở bước review)
-    assert api.post(f"/documents/{w['doc_req_a2']}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
+    # G4T-60: một export thật của khách hàng A, từ một hóa đơn sạch khác để doc_req_a vẫn ở bước review
+    r = upload(api, "req-a2", w["batch_a1"], "hd_0000046.xml", clean_copy("0000046"))
+    assert r.status_code == 201, r.text
+    ok2 = r.json()["document_id"]
+    while process_one(SessionLocal, main.store, worker_id="w-isolation"):
+        pass
+    assert api.post(f"/documents/{ok2}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                     headers=bearer("rev-a")).status_code == 200
-    assert api.post(f"/batches/{w['batch_a1']}/approve", json={"document_ids": [w["doc_req_a2"]]},
+    assert api.post(f"/batches/{w['batch_a1']}/approve", json={"document_ids": [ok2]},
                     headers=bearer("mgr-a")).status_code == 200
-    r = api.post("/exports", json={"batch_id": w["batch_a1"], "document_ids": [w["doc_req_a2"]]},
-                 headers=bearer("mgr-a"))
+    r = api.post("/exports", json={"batch_id": w["batch_a1"], "document_ids": [ok2]}, headers=bearer("mgr-a"))
     assert r.status_code == 201, r.text
     a["export"] = r.json()["id"]
     return w, a
