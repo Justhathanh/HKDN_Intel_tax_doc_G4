@@ -491,6 +491,11 @@ class ExportJob(Base):
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
+    # G4T-60: phạm vi export và manifest (engagement, lô, hồ sơ, người export, checksum)
+    engagement_id: Mapped[str | None] = mapped_column(String(64))
+    batch_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    checksum: Mapped[str | None] = mapped_column(String(64))
+    manifest: Mapped[dict | None] = mapped_column(JSON)
 
 
 class ExportItem(Base):
