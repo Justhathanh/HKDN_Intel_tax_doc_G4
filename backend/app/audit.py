@@ -36,6 +36,8 @@ _ERROR_OUTCOMES = {
     "review_not_allowed": OUTCOME_CONFLICT,
     "review_blocked": OUTCOME_CONFLICT,
     "nothing_to_approve": OUTCOME_CONFLICT,
+    "export_not_allowed": OUTCOME_CONFLICT,
+    "nothing_to_export": OUTCOME_CONFLICT,
 }
 
 
