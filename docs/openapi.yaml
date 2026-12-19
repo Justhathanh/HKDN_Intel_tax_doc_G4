@@ -585,6 +585,142 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/approval-summary:
+    get:
+      tags:
+      - approval
+      summary: Approval Summary
+      description: 'Tổng hợp lô cho Manager: số hồ sơ theo trạng thái, danh sách chờ
+        duyệt và các hồ sơ ngoại lệ.'
+      operationId: approval_summary_batches__batch_id__approval_summary_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApprovalSummaryOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/approve:
+    post:
+      tags:
+      - approval
+      summary: Approve Batch
+      description: Duyệt cả lô (document_ids = null) hoặc một tập hồ sơ. Hồ sơ không
+        đủ điều kiện bị loại, có lý do.
+      operationId: approve_batch_batches__batch_id__approve_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchDecisionOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/return:
+    post:
+      tags:
+      - approval
+      summary: Return Documents
+      description: Trả hồ sơ đang chờ duyệt về Reviewer (sửa lại) hoặc Requester (gửi
+        lại file). Bắt buộc có lý do.
+      operationId: return_documents_batches__batch_id__return_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReturnIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchDecisionOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/approvals:
+    get:
+      tags:
+      - approval
+      summary: List Batch Decisions
+      description: Lịch sử duyệt / trả của lô (Manager, Reviewer). Requester không
+        xem danh sách hồ sơ của người khác.
+      operationId: list_batch_decisions_batches__batch_id__approvals_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BatchDecisionOut'
+                title: Response List Batch Decisions Batches  Batch Id  Approvals
+                  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /health:
     get:
       summary: Health
@@ -1179,6 +1315,57 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    ApprovalSummaryOut:
+      properties:
+        batch_id:
+          type: string
+          title: Batch Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        counts:
+          $ref: '#/components/schemas/StatusCountsOut'
+        pending:
+          items:
+            $ref: '#/components/schemas/PendingDocumentOut'
+          type: array
+          title: Pending
+        exceptions:
+          items:
+            $ref: '#/components/schemas/ExceptionDocumentOut'
+          type: array
+          title: Exceptions
+      type: object
+      required:
+      - batch_id
+      - client_id
+      - engagement_id
+      - counts
+      - pending
+      - exceptions
+      title: ApprovalSummaryOut
+    ApproveIn:
+      properties:
+        document_ids:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Document Ids
+          description: null = mọi hồ sơ đủ điều kiện trong lô
+        note:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Note
+      type: object
+      title: ApproveIn
     AuthConfigOut:
       properties:
         mode:
@@ -1205,6 +1392,59 @@ components:
       required:
       - mode
       title: AuthConfigOut
+    BatchDecisionOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        batch_id:
+          type: string
+          title: Batch Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        decision:
+          type: string
+          title: Decision
+        document_ids:
+          items:
+            type: string
+          type: array
+          title: Document Ids
+        excluded:
+          items:
+            $ref: '#/components/schemas/ExcludedOut'
+          type: array
+          title: Excluded
+        returned_to:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Returned To
+        actor:
+          type: string
+          title: Actor
+        correlation_id:
+          type: string
+          title: Correlation Id
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+      type: object
+      required:
+      - id
+      - batch_id
+      - engagement_id
+      - decision
+      - document_ids
+      - excluded
+      - returned_to
+      - actor
+      - correlation_id
+      - created_at
+      title: BatchDecisionOut
     BatchIn:
       properties:
         client_id:
@@ -1698,6 +1938,54 @@ components:
       - error_code
       - message
       title: ErrorBody
+    ExceptionDocumentOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        file_name:
+          type: string
+          title: File Name
+        review_queue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Queue
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+        triage_decision:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Decision
+        reason:
+          type: string
+          title: Reason
+      type: object
+      required:
+      - document_id
+      - file_name
+      - review_queue
+      - review_status
+      - triage_decision
+      - reason
+      title: ExceptionDocumentOut
+    ExcludedOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        reason:
+          type: string
+          title: Reason
+      type: object
+      required:
+      - document_id
+      - reason
+      title: ExcludedOut
     ExtractedFieldOut:
       properties:
         id:
@@ -2177,6 +2465,69 @@ components:
       - username
       - password
       title: PasswordLoginIn
+    PendingDocumentOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        file_name:
+          type: string
+          title: File Name
+        review_queue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Queue
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+        blocking:
+          items:
+            type: string
+          type: array
+          title: Blocking
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+        document_verdict:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Document Verdict
+        reviewed_by:
+          items:
+            type: string
+          type: array
+          title: Reviewed By
+        corrections:
+          type: integer
+          title: Corrections
+        eligible:
+          type: boolean
+          title: Eligible
+        ineligible_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ineligible Reason
+      type: object
+      required:
+      - document_id
+      - file_name
+      - review_queue
+      - review_status
+      - blocking
+      - warnings
+      - document_verdict
+      - reviewed_by
+      - corrections
+      - eligible
+      - ineligible_reason
+      title: PendingDocumentOut
     QueueItemOut:
       properties:
         document_id:
@@ -2309,6 +2660,32 @@ components:
       - retryable_errors
       - non_retryable_errors
       title: RetryPolicyOut
+    ReturnIn:
+      properties:
+        document_ids:
+          items:
+            type: string
+          type: array
+          maxItems: 500
+          minItems: 1
+          title: Document Ids
+        to:
+          type: string
+          enum:
+          - reviewer
+          - requester
+          title: To
+        reason:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Reason
+      type: object
+      required:
+      - document_ids
+      - to
+      - reason
+      title: ReturnIn
     ReviewChangeOut:
       properties:
         id:
@@ -2580,6 +2957,39 @@ components:
       - review_queue
       - review_status
       title: ReviewStateOut
+    StatusCountsOut:
+      properties:
+        total:
+          type: integer
+          title: Total
+        by_queue:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Queue
+        by_review_status:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Review Status
+        by_triage:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Triage
+        by_pipeline_status:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Pipeline Status
+      type: object
+      required:
+      - total
+      - by_queue
+      - by_review_status
+      - by_triage
+      - by_pipeline_status
+      title: StatusCountsOut
     SubmissionHistory:
       properties:
         total:
