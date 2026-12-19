@@ -1,0 +1,427 @@
+import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
+import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import React, { useEffect, useRef, useState } from "react";
+import {
+  TRIAGE_OPTIONS, getBatchInspection, getInspectionState,
+  getInspectionDocument, getInspectionJobs, saveTriage, fetchOriginal,
+  requesterScope,
+} from "../../services/triageService";
+import "../../styles/fileApprovalModal.css";
+
+const labels = {
+  ACCEPT: "Đã xác nhận tiếp nhận", DUPLICATE: "Trùng chứng từ",
+  INVALID: "Không hợp lệ", IRRELEVANT: "Không liên quan",
+  NEEDS_RESUBMISSION: "Cần bổ sung / gửi lại",
+  READY_FOR_REVIEW: "Sẵn sàng xem xét", NEEDS_CORRECTION: "Cần chỉnh sửa",
+  PROCESSING_ERROR: "Lỗi xử lý", WAITING_MANAGER_APPROVAL: "Chờ Manager phê duyệt",
+  APPROVED: "Đã phê duyệt", IN_REVIEW: "Đang kiểm tra",
+  MANUAL_INVESTIGATION: "Điều tra thủ công", PROCESSING_RETRY: "Chờ xử lý lại",
+  accepted: "Đã nhận", duplicate: "Trùng file", rejected: "Không tiếp nhận",
+  received: "Đã nhận", queued: "Đang chờ", running: "Đang xử lý",
+  processing: "Đang xử lý", succeeded: "Hoàn tất", failed: "Thất bại",
+  dead_letter: "Lỗi cuối", needs_ocr: "Cần OCR", passed: "Đạt",
+  not_checked: "Chưa kiểm tra", warning: "Cảnh báo", quarantined: "Cách ly",
+};
+const label = (value) => labels[value] || value || "Chưa có";
+const locked = new Set(["WAITING_MANAGER_APPROVAL", "APPROVED"]);
+const date = (value) => value ? new Date(value).toLocaleString("vi-VN") : "Chưa có";
+GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
+
+function PdfPreview({ url }) {
+  const container = useRef(null);
+  const [pdf, setPdf] = useState(null);
+  const [pageNo, setPageNo] = useState(1);
+  const [zoom, setZoom] = useState(1);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setPdf(null);
+    setPageNo(1);
+    setError("");
+
+    const task = getDocument({
+      url,
+      isEvalSupported: false,
+      enableXfa: false,
+    });
+
+    task.promise.then((doc) => {
+      if (active) setPdf(doc);
+    }).catch((err) => {
+      if (active) setError(err.message);
+    });
+
+    return () => {
+      active = false;
+      task.destroy().catch(() => {});
+    };
+  }, [url]);
+
+  useEffect(() => {
+    if (!pdf || !container.current) return;
+
+    let active = true;
+    let renderTask;
+    const host = container.current;
+
+    async function render() {
+      const page = await pdf.getPage(pageNo);
+      if (!active) return;
+
+      const base = page.getViewport({ scale: 1 });
+      const scale = Math.min(
+        (host.clientWidth || 500) / base.width,
+        2
+      ) * zoom;
+
+      const viewport = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      canvas.style.display = "block";
+      canvas.style.background = "white";
+
+      host.replaceChildren(canvas);
+
+      renderTask = page.render({
+        canvasContext: canvas.getContext("2d"),
+        viewport,
+      });
+
+      await renderTask.promise;
+    }
+
+    render().catch((err) => {
+      if (active) setError(err.message);
+    });
+
+    return () => {
+      active = false;
+      renderTask?.cancel();
+    };
+  }, [pdf, pageNo, zoom]);
+
+  return (
+    <div>
+      {error && <p className="g97-error">{error}</p>}
+
+      {pdf && (
+        <div className="g97-actions">
+          <button type="button" className="secondary"
+            disabled={pageNo <= 1}
+            onClick={() => setPageNo(n => n - 1)}>
+            Trước
+          </button>
+
+          <span>{pageNo} / {pdf.numPages}</span>
+
+          <button type="button" className="secondary"
+            disabled={pageNo >= pdf.numPages}
+            onClick={() => setPageNo(n => n + 1)}>
+            Tiếp
+          </button>
+
+          <button type="button" className="secondary"
+            onClick={() => setZoom(z => Math.max(0.5, z - 0.25))}>
+            −
+          </button>
+
+          <button type="button" className="secondary"
+            onClick={() => setZoom(z => Math.min(2, z + 0.25))}>
+            +
+          </button>
+        </div>
+      )}
+
+      {!pdf && !error && <p>Đang tải PDF...</p>}
+
+      <div ref={container} style={{ overflow: "auto" }} />
+    </div>
+  );
+}
+function OriginalPreview({ document }) {
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let url;
+    setPreview(null);
+    setError("");
+    if (!document?.document_id) return;
+    const mime = document.mime_type?.split(";")[0].toLowerCase();
+    const allowed = ["application/pdf", "image/jpeg", "image/png", "application/xml", "text/xml"];
+    if (!allowed.includes(mime)) {
+      setError("Định dạng này không hỗ trợ xem trước.");
+      return;
+    }
+    async function load() {
+      try {
+        const blob = await fetchOriginal(document.document_id, controller.signal);
+        if (controller.signal.aborted) return;
+        if (blob.type.split(";")[0].toLowerCase() !== mime) {
+          throw new Error("Kiểu dữ liệu file gốc không khớp. Không hiển thị bản xem trước.");
+        }
+        if (mime.endsWith("/xml")) {
+          const content = await blob.text();
+          if (!controller.signal.aborted) setPreview({ mime, content });
+        } else {
+          url = URL.createObjectURL(blob);
+          setPreview({ mime, url });
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) setError(err.message);
+      }
+    }
+    load();
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [document?.document_id, document?.mime_type]);
+
+  if (error) return <p role="alert" className="g97-error">{error}</p>;
+  if (!document) return <p>Chưa có tài liệu để xem trước.</p>;
+  if (!preview) return <p>Đang tải file gốc...</p>;
+  if (preview.content != null) return <pre className="g97-xml">{preview.content}</pre>;
+  if (preview.mime === "application/pdf") {
+    return (
+      <>
+        <a href={preview.url} target="_blank" rel="noopener noreferrer">Mở PDF trong tab mới</a>
+        <PdfPreview url={preview.url} />
+      </>
+    );
+  }
+  return <img src={preview.url} alt={document.file_name || "Chứng từ gốc"} />;
+}
+
+export default function FileApprovalModal({
+  batchId, initialDocumentId, initialSubmissionId, me, onClose, onChanged, onSupplement,
+}) {
+  const dialogRef = useRef(null);
+  const [manifest, setManifest] = useState(null);
+  const [batch, setBatch] = useState(null);
+  const [selected, setSelected] = useState("");
+  const [states, setStates] = useState({});
+  const [detail, setDetail] = useState(null);
+  const [document, setDocument] = useState(null);
+  const [jobs, setJobs] = useState([]);
+  const [decision, setDecision] = useState("ACCEPT");
+  const [reason, setReason] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [detailError, setDetailError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [revision, setRevision] = useState(0);
+
+  useEffect(() => {
+    dialogRef.current?.showModal();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      setLoading(true);
+      setError("");
+      try {
+        const result = await getBatchInspection(batchId);
+        if (!active) return;
+        const rows = result.manifest?.items || [];
+        setManifest(result.manifest);
+        setBatch(result.batch);
+        // Keep selection on refresh. Prefer the requested document and accepted receipts.
+        setSelected((current) => rows.some((row) => row.submission_id === current)
+          ? current
+          : (rows.find((row) => row.submission_id === initialSubmissionId)
+            || rows.find((row) => row.document_id === initialDocumentId && row.outcome === "accepted")
+            || rows.find((row) => row.document_id === initialDocumentId)
+            || rows.find((row) => row.outcome === "accepted")
+            || rows[0])?.submission_id || "");
+        // Limit simultaneous requests; the manifest has no per-document review metadata.
+        const ids = [...new Set(rows.filter((row) => row.document_id).map((row) => row.document_id))];
+        const next = {};
+        for (let i = 0; i < ids.length && active; i += 6) {
+          await Promise.all(ids.slice(i, i + 6).map(async (id) => {
+            try { next[id] = await getInspectionState(id); }
+            catch (err) { next[id] = { unavailable: err.message }; }
+          }));
+        }
+        if (active) setStates(next);
+      } catch (err) {
+        if (active) {
+          setManifest(null); setBatch(null); setStates({});
+          setError(err.message || "Không thể tải batch.");
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, [batchId, initialDocumentId, initialSubmissionId, revision]);
+
+  const row = manifest?.items?.find((item) => item.submission_id === selected);
+  const documentId = row?.document_id;
+  useEffect(() => {
+    let active = true;
+    setDocument(null); setDetail(null); setJobs([]); setDetailError("");
+    setDecision("ACCEPT"); setReason("");
+    if (!documentId) { setDetailLoading(false); return; }
+    setDetailLoading(true);
+    Promise.allSettled([
+      getInspectionDocument(documentId), getInspectionState(documentId), getInspectionJobs(documentId),
+    ]).then(([doc, review, history]) => {
+      if (!active) return;
+      if (doc.status === "fulfilled" && doc.value.document_id === documentId) setDocument(doc.value);
+      if (review.status === "fulfilled" && review.value.document_id === documentId) {
+        setDetail(review.value);
+        const old = review.value.triage_decision;
+        setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : "ACCEPT");
+        setReason(review.value.triage_reason || "");
+      }
+      if (history.status === "fulfilled") setJobs(history.value?.items || []);
+      const failed = [doc, review, history].filter((r) => r.status === "rejected");
+      if (failed.length) setDetailError(failed.map((r) => r.reason?.message || "API lỗi").join(" • "));
+      setDetailLoading(false);
+    });
+    return () => { active = false; };
+  }, [documentId, selected, revision]);
+
+  const scope = requesterScope(me, batch);
+  const owned = row?.outcome === "accepted" && row?.uploaded_by === me?.user_id;
+  const canTriage = Boolean(scope && owned && detail?.document_id === documentId &&
+    document?.document_id === documentId && document?.batch_id === batchId &&
+    !locked.has(detail.review_status) && detail.status !== "quarantined" &&
+    !loading && !detailLoading && !busy);
+  const returnNote = detail?.review_status === "NEEDS_RESUBMISSION"
+    ? [...(detail.changes || [])].reverse().find((change) => change.field_name === "__review_note__")?.reason
+    : null;
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!canTriage) return;
+    setBusy(true); setNotice(""); setError("");
+    try {
+      await saveTriage(batchId, documentId, decision, reason);
+      setNotice("Backend đã lưu quyết định tiếp nhận.");
+      setRevision((value) => value + 1);
+      onChanged?.();
+    } catch (err) {
+      setError(err.message || "Không thể lưu quyết định.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <dialog className="g97-dialog" ref={dialogRef} aria-labelledby="g97-title"
+      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+      <div className="g97-head">
+        <div>
+          <h2 id="g97-title">Kiểm tra tiếp nhận chứng từ</h2>
+          <p>Batch: {batchId}</p>
+        </div>
+        <div className="g97-actions">
+          <button type="button" className="secondary" disabled={loading || busy}
+            onClick={() => setRevision((v) => v + 1)}>Làm mới</button>
+          <button type="button" className="secondary" disabled={busy} onClick={onClose}>Đóng</button>
+        </div>
+      </div>
+      {batch && <div className="g97-meta">
+        <span>Client <strong>{scope?.client_name || batch.client_id}</strong></span>
+        <span>Engagement <strong>{batch.engagement_id}</strong></span>
+        <span>Tổng chứng từ <strong>{batch.total}</strong></span>
+        <span>Người tạo batch <strong>{batch.created_by || "API chưa cung cấp"}</strong></span>
+        <span>Thời điểm tạo batch <strong>{batch.created_at ? date(batch.created_at) : "API chưa cung cấp"}</strong></span>
+      </div>}
+      {error && <div role="alert" className="g97-error">{error}</div>}
+      {notice && <div role="status" className="g97-notice">{notice}</div>}
+      {loading && <p role="status">Đang tải trạng thái từ Backend...</p>}
+      <div className="g97-body">
+        <section className="g97-list" aria-label="Danh sách chứng từ">
+          <h3>Danh sách file ({manifest?.items?.length || 0})</h3>
+          {manifest?.items?.map((item) => {
+            const state = states[item.document_id];
+            return (
+              <button key={item.submission_id} type="button" className="g97-file"
+                aria-pressed={selected === item.submission_id} disabled={busy}
+                onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
+                <strong>{item.file_name}</strong>
+                <small>Upload: {label(item.outcome)}</small>
+                <small>Xử lý: {label(state?.status || item.status)}</small>
+                <small>Extraction: {label(state?.extraction_status)}</small>
+                <small>Validation: {label(state?.document_verdict)}</small>
+                <small>{state?.unavailable ? "Không tải được trạng thái review"
+                  : state?.review_status ? label(state.review_status)
+                    : state?.review_queue ? label(state.review_queue)
+                      : item.reason || label(state?.triage_decision)}</small>
+              </button>
+            );
+          })}
+          {!loading && !manifest?.items?.length && <p>Batch chưa có file tiếp nhận.</p>}
+        </section>
+        <section className="g97-preview" aria-label="Bản gốc">
+          <h3>File gốc</h3>
+          {row && <p className="g97-wrap">{row.file_name}</p>}
+          {detailLoading ? <p>Đang tải chi tiết...</p>
+            : <OriginalPreview key={documentId || "empty"} document={document} />}
+        </section>
+        <section className="g97-info" aria-label="Kiểm tra đầu vào">
+          <h3>Thông tin và quyết định tiếp nhận</h3>
+          {row && <>
+            <dl>
+              <dt>Document ID</dt><dd>{documentId || "Không tạo document"}</dd>
+              <dt>Người gửi</dt><dd>{row.uploaded_by || "—"}</dd>
+              <dt>Thời điểm gửi</dt><dd>{date(row.received_at)}</dd>
+              <dt>Upload</dt><dd>{label(row.outcome)}</dd>
+              <dt>Lý do upload</dt><dd>{row.reason || "—"}</dd>
+              <dt>Pipeline</dt><dd>{label(detail?.status || row.status)}</dd>
+              <dt>Extraction</dt><dd>{label(detail?.extraction_status)}</dd>
+              <dt>Validation</dt><dd>{label(detail?.document_verdict)}</dd>
+              <dt>Queue hệ thống</dt><dd>{label(detail?.review_queue)}</dd>
+              <dt>Review status</dt><dd>{label(detail?.review_status)}</dd>
+              <dt>Quyết định đã lưu</dt><dd>{detail?.triage_decision ? label(detail.triage_decision) : "Chưa ghi nhận triage"}</dd>
+              <dt>Lý do triage</dt><dd>{detail?.triage_reason || "—"}</dd>
+              <dt>Người ghi nhận</dt><dd>{detail?.triage_by || "—"}</dd>
+              <dt>Thời điểm</dt><dd>{date(detail?.triage_at)}</dd>
+            </dl>
+            {detailError && <p role="alert" className="g97-error">{detailError}</p>}
+            {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
+            {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
+            {jobs.filter((job) => job.error).map((job, index) =>
+              <p key={job.job_id || job.id || index} className="g97-error">
+                {job.error.code}: {job.error.message}</p>)}
+            {returnNote && <p className="g97-warn">Lý do reviewer yêu cầu bổ sung: {returnNote}</p>}
+            {scope && owned && detail?.review_status === "NEEDS_RESUBMISSION" && onSupplement && (
+              <button type="button" className="secondary" disabled={busy || loading}
+                onClick={() => onSupplement(batch)}>Gửi chứng từ bổ sung vào batch này</button>
+            )}
+            {row.outcome !== "accepted" && <p>Biên nhận này chỉ xem, không thay đổi quyết định của tài liệu gốc.</p>}
+            {locked.has(detail?.review_status) && <p>Chứng từ đã chuyển Manager; không được triage lại.</p>}
+            {canTriage && (
+              <form onSubmit={submit} className="g97-form">
+                <label>Quyết định tiếp nhận
+                  <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+                    {TRIAGE_OPTIONS.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                  </select>
+                </label>
+                <label>Lý do {decision !== "ACCEPT" ? "(bắt buộc)" : "(không bắt buộc)"}
+                  <textarea rows={3} maxLength={1000} required={decision !== "ACCEPT"}
+                    value={reason} onChange={(e) => setReason(e.target.value)} />
+                </label>
+                <button type="submit" disabled={busy || (decision !== "ACCEPT" && !reason.trim())}>
+                  Lưu quyết định
+                </button>
+                <p>Hệ thống tự định tuyến reviewer queue; Requester không quyết định kết quả chuyên môn.</p>
+              </form>
+            )}
+          </>}
+        </section>
+      </div>
+    </dialog>
+  );
+}
