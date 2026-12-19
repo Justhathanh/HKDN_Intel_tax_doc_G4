@@ -16,6 +16,7 @@ from .audit import add_audit, log_audit, reject_unrecorded, reject_with_audit
 from .auth import User, current_user
 from .access_api import router as access_router
 from .review_api import router as review_router
+from .approval_api import router as approval_router
 from .authz import (
     BATCH_CREATE,
     CLIENT_CREATE,
@@ -81,6 +82,7 @@ app.add_middleware(
 app.add_exception_handler(ApiError, api_error_handler)
 app.include_router(access_router)
 app.include_router(review_router)  # G4T-98
+app.include_router(approval_router)  # G4T-33
 store = LocalWriteOnceStore()
 
 # Mô tả viết tường minh để đặc tả không đổi theo phiên bản Python

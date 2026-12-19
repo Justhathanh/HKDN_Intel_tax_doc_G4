@@ -35,6 +35,7 @@ _ERROR_OUTCOMES = {
     "job_not_retryable": OUTCOME_CONFLICT,
     "review_not_allowed": OUTCOME_CONFLICT,
     "review_blocked": OUTCOME_CONFLICT,
+    "nothing_to_approve": OUTCOME_CONFLICT,
 }
 
 
