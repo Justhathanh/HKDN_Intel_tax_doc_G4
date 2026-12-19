@@ -1,8 +1,9 @@
 """Phân quyền theo khách hàng, engagement và role cho mọi API (G4T-94, G4T-65, RFP SEC 01).
 
 Ma trận quyền theo PO (Mạnh Hùng, 06/12):
-- requester: gửi và theo dõi hồ sơ/job do CHÍNH MÌNH gửi trong engagement được giao; không duyệt.
-- reviewer: xem hồ sơ trong engagement được giao (sửa field, approve/reject sẽ thêm khi có API review).
+- requester: gửi, phân loại tiếp nhận (triage) và theo dõi hồ sơ/job do CHÍNH MÌNH gửi trong engagement được
+  giao; không duyệt.
+- reviewer: xem hồ sơ trong engagement được giao, sửa field và gửi kết quả review (G4T-98).
 - engagement_manager: quản lý hồ sơ, retry thủ công trong engagement được giao.
 - administrator (cấp hệ thống): quản lý khách hàng, engagement, phân quyền. KHÔNG mặc nhiên xem nội dung
   chứng từ; muốn xem phải được cấp role trong engagement.
@@ -33,6 +34,8 @@ DOCUMENT_UPLOAD = "document.upload"
 DOCUMENT_READ = "document.read"          # mọi hồ sơ trong engagement
 DOCUMENT_READ_OWN = "document.read_own"  # chỉ hồ sơ do mình gửi
 JOB_RETRY = "job.retry"
+DOCUMENT_TRIAGE = "document.triage"      # G4T-98: quyết định tiếp nhận (ACCEPT, DUPLICATE, ...)
+DOCUMENT_REVIEW = "document.review"      # G4T-98: sửa trường, lưu nháp, gửi kết quả review
 
 # Quyền cấp hệ thống
 CLIENT_CREATE = "client.create"
@@ -42,9 +45,9 @@ ENGAGEMENT_MANAGE = "engagement.manage"
 ROLE_GRANT = "role.grant"
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
-    "requester": frozenset({BATCH_CREATE, DOCUMENT_UPLOAD, DOCUMENT_READ_OWN}),
-    "reviewer": frozenset({DOCUMENT_READ}),
-    "engagement_manager": frozenset({BATCH_CREATE, DOCUMENT_UPLOAD, DOCUMENT_READ, JOB_RETRY}),
+    "requester": frozenset({BATCH_CREATE, DOCUMENT_UPLOAD, DOCUMENT_READ_OWN, DOCUMENT_TRIAGE}),
+    "reviewer": frozenset({DOCUMENT_READ, DOCUMENT_REVIEW}),
+    "engagement_manager": frozenset({BATCH_CREATE, DOCUMENT_UPLOAD, DOCUMENT_READ, JOB_RETRY, DOCUMENT_TRIAGE}),
 }
 SYSTEM_PERMISSIONS: dict[str, frozenset[str]] = {
     "administrator": frozenset({CLIENT_CREATE, CLIENT_LIST_ALL, ENTITY_MANAGE, ENGAGEMENT_MANAGE, ROLE_GRANT}),

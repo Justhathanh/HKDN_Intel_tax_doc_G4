@@ -28,6 +28,27 @@ ID_ROUTES = {
     ("GET", "/documents/{document_id}/jobs"): lambda t: ("get", f"/documents/{t['document']}/jobs", {}),
     ("GET", "/jobs/{job_id}"): lambda t: ("get", f"/jobs/{t['job']}", {}),
     ("POST", "/jobs/{job_id}/retry"): lambda t: ("post", f"/jobs/{t['retry_job']}/retry", {}),
+    # G4T-98: triage, queue và màn hình Reviewer
+    ("POST", "/batches/{batch_id}/documents/{document_id}/triage"): lambda t: (
+        "post", f"/batches/{t['batch']}/documents/{t['document']}/triage", {"json": {"decision": "ACCEPT"}}),
+    ("GET", "/batches/{batch_id}/review-status"): lambda t: ("get", f"/batches/{t['batch']}/review-status", {}),
+    ("GET", "/clients/{client_id}/engagements/{engagement_id}/review-status"): lambda t: (
+        "get", f"/clients/{t['client']}/engagements/E1/review-status", {}),
+    ("GET", "/review-queues/{queue}"): lambda t: ("get", "/review-queues/READY_FOR_REVIEW",
+                                                  {"params": {"batch_id": t["batch"]}}),
+    ("GET", "/documents/{document_id}/review"): lambda t: ("get", f"/documents/{t['document']}/review", {}),
+    ("GET", "/documents/{document_id}/original"): lambda t: ("get", f"/documents/{t['document']}/original", {}),
+    ("PATCH", "/documents/{document_id}/fields/{field_id}"): lambda t: (
+        "patch", f"/documents/{t['document']}/fields/{t['job']}", {"json": {"value": "1", "reason": "x"}}),
+    ("POST", "/documents/{document_id}/submit-review"): lambda t: (
+        "post", f"/documents/{t['document']}/submit-review", {"json": {"outcome": "WAITING_MANAGER_APPROVAL"}}),
+}
+# API mà engagement_manager không phải role thực hiện (Reviewer sửa / gửi), hoặc cần dữ liệu chuẩn bị trước:
+# vẫn test cách ly khách hàng ở trên, còn đường thành công nằm ở file test riêng.
+OWN_PATH_TESTED_ELSEWHERE = {
+    ("POST", "/clients/{client_id}/entities"): "chỉ administrator; test ở test_tax_entities.py",
+    ("PATCH", "/documents/{document_id}/fields/{field_id}"): "role reviewer; test ở test_review_workflow.py",
+    ("POST", "/documents/{document_id}/submit-review"): "role reviewer; test ở test_review_workflow.py",
 }
 # API nhận client_id + engagement_id trong body.
 BODY_CLIENT_ROUTES = {
@@ -101,8 +122,7 @@ def test_other_tenant_looks_like_missing(api, world, route):
     assert (cross.status_code, cross.json()) == (missing.status_code, missing.json())
 
 
-@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - {("POST", "/clients/{client_id}/entities")})
-                         + sorted(BODY_CLIENT_ROUTES))
+@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - set(OWN_PATH_TESTED_ELSEWHERE)) + sorted(BODY_CLIENT_ROUTES))
 def test_own_ids_are_allowed(api, world, route):
     _, a = world
     r = _call(api, bearer("mgr-a"), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
@@ -123,7 +143,9 @@ def test_requires_login(api, world, route):
     method, path = route
     url = path.replace("{grant_id}", "1")
     for key, value in (("{client_id}", a["client"]), ("{batch_id}", a["batch"]),
-                       ("{document_id}", a["document"]), ("{job_id}", a["job"])):
+                       ("{document_id}", a["document"]), ("{job_id}", a["job"]), ("{engagement_id}", "E1"),
+                       ("{queue}", "READY_FOR_REVIEW"), ("{field_id}", a["job"]),
+                       ("{export_id}", a.get("export", a["job"]))):
         url = url.replace(key, value)
     r = api.request(method, url)
     assert (r.status_code, r.json()["error_code"]) == (401, "unauthenticated")
