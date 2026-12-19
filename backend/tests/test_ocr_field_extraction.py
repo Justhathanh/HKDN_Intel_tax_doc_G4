@@ -265,3 +265,100 @@ def test_g4t27_null_empty_and_invalid_values_preserve_raw_without_crash():
     assert res_bad.field("seller_tax_id").raw_value == "12345678"
     assert res_bad.field("seller_tax_id").normalized_value is None
     assert res_bad.field("seller_tax_id").field_status == "needs_review"
+
+
+def test_address_line_starting_with_so_does_not_conflict_invoice_number():
+    from app.ocr_invoice_parser import _parse_line_stream
+
+    lines = [
+        ("Số: 0000123", 0.99),
+        ("Địa chỉ: Số 12 Nguyễn Trãi, Quận 1, TP.HCM", 0.99),
+        ("Đ/c: Số 5 đường Lê Lợi", 0.99),
+    ]
+    result = _parse_line_stream([(1, lines)], extraction_method="ocr")
+    inv_num = result.field("invoice_number")
+    assert inv_num is not None
+    assert inv_num.raw_value == "0000123"
+    assert inv_num.normalized_value == "0000123"
+    assert inv_num.field_status == "present"
+
+
+def test_tax_total_with_unparenthesized_vat_rate():
+    from app.ocr_invoice_parser import _parse_line_stream
+
+    result = _parse_line_stream([(1, [("Thuế GTGT 10%: 100.000", 0.99)])], extraction_method="ocr")
+    tax = result.field("tax_total")
+    vat = result.field("vat_rate")
+    assert tax is not None and vat is not None
+    assert tax.normalized_value == "100000"
+    assert tax.field_status == "present"
+    assert vat.normalized_value == "10%"
+    assert vat.field_status == "present"
+
+    result_rate_only = _parse_line_stream([(1, [("Thuế GTGT: 10%", 0.99)])], extraction_method="ocr")
+    assert result_rate_only.field("tax_total").field_status == "missing"
+
+    result_paren = _parse_line_stream([(1, [("Thuế GTGT (8%): 80.000", 0.99)])], extraction_method="ocr")
+    assert result_paren.field("tax_total").normalized_value == "80000"
+    assert result_paren.field("vat_rate").normalized_value == "8%"
+
+
+def test_pr38_edge_cases_address_tax_and_signature_date():
+    from app.ocr_invoice_parser import _parse_line_stream
+
+    r_addr = _parse_line_stream(
+        [
+            (
+                1,
+                [
+                    ("Mẫu số: 01, Ký hiệu: C24TAA, Số: 0000123", 0.99),
+                    ("Địa chỉ: Số 12 Nguyễn Trãi, Quận 1, TP.HCM", 0.99),
+                    ("Địa chỉ giao hàng: Số 20 đường ABC", 0.99),
+                    ("Số 15 đường Lê Lợi, P. Bến Thành", 0.99),
+                    ("Mã số: 0312345678", 0.99),
+                    ("Hợp đồng số: 45", 0.99),
+                    ("Số ĐT: 0901234567", 0.99),
+                ],
+            )
+        ],
+        extraction_method="ocr",
+    )
+    inv = r_addr.field("invoice_number")
+    assert inv is not None and inv.normalized_value == "0000123" and inv.field_status == "present"
+    r_comma = _parse_line_stream([(1, [("Ký hiệu: C24TAA, Số: 0000123, Ngày 10/12/2026", 0.99)])], extraction_method="ocr")
+    assert r_comma.field("invoice_number").normalized_value == "0000123"
+
+    for line, exp_vat, exp_tax, exp_tax_status in [
+        ("Thuế GTGT 10%: 100.000", "10%", "100000", "present"),
+        ("Thuế GTGT 8,5%: 85.000", "8.5%", "85000", "present"),
+        ("Thuế GTGT (8%): 80.000 VNĐ", "8%", "80000", "present"),
+        ("Thuế GTGT: 10% - 100.000", "10%", "100000", "present"),
+        ("Thuế GTGT: 10% -100.000", "10%", "-100000", "present"),
+        ("Thuế GTGT: 10% - -100.000", "10%", "-100000", "present"),
+        ("Thuế GTGT: 10%", "10%", None, "missing"),
+        ("Thuế GTGT: 10 %", "10%", None, "missing"),
+        ("Thuế GTGT 10%: -", "10%", None, "missing"),
+        ("Thuế GTGT: -100.000", None, "-100000", "present"),
+    ]:
+        r = _parse_line_stream([(1, [(line, 0.99)])], extraction_method="ocr")
+        vr = r.field("vat_rate")
+        tt = r.field("tax_total")
+        assert vr.normalized_value == exp_vat, f"{line}: vat={vr.normalized_value}"
+        assert tt.normalized_value == exp_tax and tt.field_status == exp_tax_status, f"{line}: tax={tt}"
+
+    r_date = _parse_line_stream(
+        [
+            (
+                1,
+                [
+                    ("Ký hiệu: 1C24TAA - Ngày 10 tháng 12 năm 2026", 0.99),
+                    ("Ký ngày 11 tháng 12 năm 2026", 0.99),
+                    ("Ngày ký: 12/12/2026", 0.99),
+                    ("Chữ ký số - ngày 13/12/2026", 0.99),
+                ],
+            )
+        ],
+        extraction_method="ocr",
+    )
+    issue_d = r_date.field("issue_date")
+    assert issue_d is not None and issue_d.normalized_value == "2026-12-10" and issue_d.field_status == "present"

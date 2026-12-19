@@ -1,10 +1,10 @@
-"""Handler nh?n d?ng k? t? quang h?c (OCR) cho trang PDF scan v? ?nh JPG/PNG (G4T-90, G4T-96).
+"""Handler nhận dạng ký tự quang học (OCR) cho trang PDF scan và ảnh JPG/PNG (G4T-90, G4T-96).
 
-Tu?n th?:
-- Kh?ng ghi ?? hay s?a b?n g?c; m?i b??c render v? ti?n x? l? ?nh th?c hi?n tr?n working copy trong RAM.
-- M?i l?i engine/model ho?c file h?ng ???c ?nh x? sang m? c? ??nh trong `jobs.SAFE_ERRORS`.
-- Kh?ng ghi n?i dung v?n b?n t?i li?u ra log hay exception (SEC 04).
-- T?ng th?i gian OCR cho m?t t?i li?u b? gi?i h?n d??i th?i h?n lease c?a job (`DEFAULT_LEASE = 10 ph?t`).
+Tuân thủ:
+- Không ghi đè hay sửa bản gốc; mọi bước render và tiền xử lý ảnh thực hiện trên working copy trong RAM.
+- Mọi lỗi engine/model hoặc file hỏng được ánh xạ sang mã cố định trong `jobs.SAFE_ERRORS`.
+- Không ghi nội dung văn bản tài liệu ra log hay exception (SEC 04).
+- Tổng thời gian OCR cho một tài liệu bị giới hạn dưới thời hạn lease của job (`DEFAULT_LEASE = 10 phút`).
 """
 import io
 import os
@@ -25,7 +25,7 @@ MIN_OCR_CHARS = 5
 
 
 class OcrError(Exception):
-    """L?i OCR v?i m? an to?n thu?c `jobs.SAFE_ERRORS`."""
+    """Lỗi OCR với mã an toàn thuộc `jobs.SAFE_ERRORS`."""
 
     def __init__(self, code: str):
         super().__init__(code)
@@ -49,22 +49,22 @@ OcrBackendFn = Callable[[Image.Image], tuple]
 
 
 def low_confidence_threshold() -> float:
-    """Ng??ng ?? tin c?y t?i thi?u to?n trang; c? th? c?u h?nh qua bi?n m?i tr??ng (G4T-96)."""
+    """Ngưỡng độ tin cậy tối thiểu toàn trang; có thể cấu hình qua biến môi trường (G4T-96)."""
     return float(os.getenv("OCR_LOW_CONFIDENCE_THRESHOLD", "0.60"))
 
 
 def max_document_ocr_seconds() -> float:
-    """T?ng th?i gian OCR t?i ?a cho 1 t?i li?u (m?c ??nh 480s < 600s lease c?a job extract)."""
+    """Tổng thời gian OCR tối đa cho 1 tài liệu (mặc định 480s < 600s lease của job extract)."""
     return float(os.getenv("OCR_MAX_DOCUMENT_SECONDS", "480"))
 
 
 def is_ocr_enabled() -> bool:
-    """C? b?t/t?t OCR t? ??ng trong worker (m?c ??nh t?t ? test c?, b?t qua OCR_ENABLED=1 trong Docker)."""
+    """Cờ bật/tắt OCR tự động trong worker (mặc định tắt ở test cũ, bật qua OCR_ENABLED=1 trong Docker)."""
     return os.getenv("OCR_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def is_ocr_available() -> bool:
-    """Ki?m tra th? vi?n pytesseract v? binary Tesseract OCR c? s?n s?ng tr?n h? th?ng hay kh?ng."""
+    """Kiểm tra thư viện pytesseract và binary Tesseract OCR có sẵn sàng trên hệ thống hay không."""
     try:
         import pytesseract  # noqa: F401
     except ImportError:
@@ -84,7 +84,7 @@ def _normalize_text(raw: str) -> str:
 
 
 def extract_ocr_with_lines(image: Image.Image) -> tuple[str, float | None, list[tuple[str, float | None]]]:
-    """Ch?y Tesseract OCR v? t?nh ?i?m tin c?y cho c? trang l?n t?ng d?ng v?n b?n."""
+    """Chạy Tesseract OCR và tính điểm tin cậy cho cả trang lẫn từng dòng văn bản."""
     try:
         import pytesseract
         from pytesseract import Output, TesseractError, TesseractNotFoundError
@@ -144,7 +144,7 @@ def extract_ocr_with_lines(image: Image.Image) -> tuple[str, float | None, list[
 
 
 def default_ocr_backend(image: Image.Image) -> tuple[str, float | None]:
-    """G?i Tesseract OCR m?c ??nh; c? th? ti?m (inject) backend kh?c ho?c mock trong test."""
+    """Gọi Tesseract OCR mặc định; có thể tiêm (inject) backend khác hoặc mock trong test."""
     full_text, avg_conf, _ = extract_ocr_with_lines(image)
     return full_text, avg_conf
 
@@ -155,7 +155,7 @@ def run_ocr_on_image_bytes(
     backend: OcrBackendFn = default_ocr_backend,
     threshold: float | None = None,
 ) -> OcrPageResult:
-    """Ch?y OCR cho 1 ?nh (JPG/PNG ho?c trang PDF ?? render)."""
+    """Chạy OCR cho 1 ảnh (JPG/PNG hoặc trang PDF đã render)."""
     if not image_bytes:
         raise OcrError("parser_error")
     try:
@@ -205,7 +205,7 @@ def run_ocr_on_image_bytes(
 
 
 def render_pdf_pages_to_png(pdf_bytes: bytes, page_numbers: list[int], dpi: int = 200) -> dict[int, bytes]:
-    """Render c?c trang PDF c?n OCR sang PNG trong RAM b?ng pypdfium2 (Apache-2.0/BSD, kh?ng ch?m b?n g?c)."""
+    """Render các trang PDF cần OCR sang PNG trong RAM bằng pypdfium2 (Apache-2.0/BSD, không chạm bản gốc)."""
     if not page_numbers:
         return {}
     try:
@@ -245,7 +245,7 @@ def ocr_pdf_pages(
     backend: OcrBackendFn = default_ocr_backend,
     max_total_seconds: float | None = None,
 ) -> dict[int, OcrPageResult]:
-    """Render v? ch?y OCR tu?n t? cho c?c trang scan, gi?i h?n t?ng th?i gian nh? h?n lease c?a job."""
+    """Render và chạy OCR tuần tự cho các trang scan, giới hạn tổng thời gian nhỏ hơn lease của job."""
     if not page_numbers:
         return {}
     budget = max_document_ocr_seconds() if max_total_seconds is None else max_total_seconds

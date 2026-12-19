@@ -79,6 +79,39 @@ _INVOICE_NUMBER_RE = re.compile(
     r"(?:số(?:\s+hóa\s+đơn|\s+hđ)?)\s*[:\-]?\s*(\d{1,10})(?![/\w])",
     re.IGNORECASE,
 )
+
+_NON_INVOICE_NUM_PREFIX_RE = re.compile(
+    r"(?:mã|mẫu|cơ\s+sở|phòng|quầy|bàn|nhà|tầng|lô|điện\s+thoại|đt|tài\s+khoản|tk|"
+    r"chứng\s+từ|tham\s+chiếu|biên\s+bản|hợp\s+đồng|đơn\s+hàng|hđ\s+gốc|serial|mã\s+tra\s+cứu)$",
+    re.IGNORECASE,
+)
+_ADDRESS_LIKE_RE = re.compile(r"(?:địa\s+chỉ|đ/c)", re.IGNORECASE)
+_INVOICE_NUMBER_CANDIDATE_RE = re.compile(
+    r"(?<![a-zA-ZÀ-ỹ])(số(?:\s+hóa\s+đơn|\s+hđ)?)\s*([:\-])?\s*(\d{1,10})(?![/\w%]|[.,]\d)",
+    re.IGNORECASE,
+)
+_SIGNATURE_DATE_RE = re.compile(
+    r"(?:(?:đã|chữ|người|bên|ngày|thời\s+gian)\s+ký|ký\s+(?:tên|bởi|số|ngày|duyệt|nhận|xác\s+nhận|đóng\s+dấu)|signature|signed)",
+    re.IGNORECASE,
+)
+
+
+def _extract_invoice_number(line: str, is_address_line: bool = False) -> str | None:
+    """Bắt số hóa đơn, bỏ qua dòng địa chỉ, tiền tố khác (mã số, mẫu số, số ĐT...) và địa chỉ xuống dòng."""
+    if is_address_line or _ADDRESS_LIKE_RE.search(line):
+        return None
+    for m in _INVOICE_NUMBER_CANDIDATE_RE.finditer(line):
+        prefix = line[: m.start()].rstrip()
+        if _NON_INVOICE_NUM_PREFIX_RE.search(prefix):
+            continue
+        kw, sep, num = m.group(1).lower(), m.group(2), m.group(3)
+        after = line[m.end() :].lstrip(" ,")
+        if not sep and "hóa" not in kw and "hđ" not in kw:
+            if after and not re.match(r"^(?:ngày|ký\s+hiệu|mẫu|\||$)", after, re.IGNORECASE):
+                continue
+        return num
+    return None
+
 _VN_WORDS_DATE_RE = re.compile(
     r"ngày\s*(\d{1,2})\s*tháng\s*(\d{1,2})\s*năm\s*(\d{4})",
     re.IGNORECASE,
@@ -124,7 +157,8 @@ _VAT_RATE_RE = re.compile(
     re.IGNORECASE,
 )
 _TAX_TOTAL_WITH_RATE_RE = re.compile(
-    r"(?:tổng\s+tiền\s+thuế(?:\s+gtgt)?|tiền\s+thuế\s+gtgt|thuế\s+gtgt)\s*\(\s*(\d{1,2}\s*%)\s*\)",
+    r"(?:tổng\s+tiền\s+thuế(?:\s+gtgt)?|tiền\s+thuế\s+gtgt|thuế\s+gtgt)"
+    r"\s*(?:\(\s*(\d{1,2}(?:[.,]\d+)?\s*%)\s*\)|[:\-]?\s*(\d{1,2}(?:[.,]\d+)?\s*%))",
     re.IGNORECASE,
 )
 _NET_TOTAL_RE = re.compile(
@@ -132,7 +166,9 @@ _NET_TOTAL_RE = re.compile(
     re.IGNORECASE,
 )
 _TAX_TOTAL_RE = re.compile(
-    r"(?:tổng\s+tiền\s+thuế(?:\s+gtgt)?|tiền\s+thuế\s+gtgt|thuế\s+gtgt)(?:\s*\(\s*\d+\s*%\s*\))?\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
+    r"(?:tổng\s+tiền\s+thuế(?:\s+gtgt)?|tiền\s+thuế\s+gtgt|thuế\s+gtgt)"
+    r"(?:\s*(?:\(\s*\d{1,2}(?:[.,]\d+)?\s*%\s*\)|[:\-]?\s*\d{1,2}(?:[.,]\d+)?\s*%))?"
+    r"\s*(?:[:]|-(?=\s))?\s*(-?[0-9][0-9.,\s]*(?:vnđ|vnd|đ|₫)?)(?![0-9.,\s]*%)",
     re.IGNORECASE,
 )
 _GROSS_TOTAL_RE = re.compile(
@@ -447,12 +483,13 @@ def _parse_line_stream(
                 val = raw_v.upper()
                 candidates["invoice_series"].append((raw_v, val, "present", line_conf, {**anchor_base, "label": "invoice_series"}))
 
-            m_num = _INVOICE_NUMBER_RE.search(line)
-            if m_num and not m_form:
-                raw_v = m_num.group(1).strip()
+            m_addr = _ADDRESS_RE.search(line)
+            inv_num_val = _extract_invoice_number(line, is_address_line=bool(m_addr))
+            if inv_num_val is not None:
+                raw_v = inv_num_val
                 candidates["invoice_number"].append((raw_v, raw_v, "present", line_conf, {**anchor_base, "label": "invoice_number"}))
 
-            date_hit = _extract_date_from_line(line)
+            date_hit = None if _SIGNATURE_DATE_RE.search(line) else _extract_date_from_line(line)
             if date_hit:
                 raw_d, norm_d, status_d = date_hit
                 candidates["issue_date"].append((raw_d, norm_d, status_d, line_conf, {**anchor_base, "label": "issue_date"}))
@@ -470,7 +507,7 @@ def _parse_line_stream(
 
             m_vat = _VAT_RATE_RE.search(line) or _TAX_TOTAL_WITH_RATE_RE.search(line)
             if m_vat:
-                raw_vr = m_vat.group(1).strip()
+                raw_vr = next((g for g in m_vat.groups() if g is not None), "").strip()
                 norm_vr, status_vr = _normalize_vat_rate(raw_vr)
                 candidates["vat_rate"].append((raw_vr, norm_vr, status_vr, line_conf, {**anchor_base, "label": "vat_rate"}))
 
@@ -492,7 +529,6 @@ def _parse_line_stream(
                         (raw_b, cleaned_buyer, "present", line_conf, {**anchor_base, "label": "buyer_name"})
                     )
 
-            m_addr = _ADDRESS_RE.search(line)
             if m_addr:
                 raw_a = m_addr.group(1).strip()
                 cleaned_addr = _clean_text_value(raw_a)

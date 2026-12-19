@@ -1,5 +1,7 @@
 # G4T-96: OCR Field-Level Quality Benchmark (Synthetic Ground Truth)
 
+> **Lưu ý phạm vi benchmark:** Kết quả **100%** hiện tại được chạy ở **chế độ `fixture`** (`_simulated_ocr_backend_factory` dựng dòng chữ trực tiếp từ `ground_truth` với confidence cố định `0.985` / `0.96`) để kiểm chứng pipeline Worker, parser và normalization trên chữ sạch — **chưa đo độ chính xác OCR thật của Tesseract**. Chế độ `--mode tesseract` trong Docker hiện **chưa chạy**.
+
 ## 1. Mục tiêu & Phạm vi mẫu (Scope)
 - **Mục tiêu:** Đo lường độ chính xác OCR ở cấp độ từng trường (`field-level`) trên bộ dữ liệu thuế tổng hợp (`ground_truth.json`), tách biệt độ chính xác của từng trường khỏi trạng thái đúng/sai của toàn bộ chứng từ.
 - **Phạm vi mẫu:** Chỉ chọn các chứng từ hình ảnh (`.png`, `.jpg`, `.jpeg`) và PDF scan không có text-layer (`ocr_pages > 0`) trong `ground_truth.json`; tự động loại trừ file XML và PDF điện tử đã có sẵn lớp chữ.
@@ -55,3 +57,12 @@ Hệ thống phân loại mọi sai lệch thành 4 nhóm nguyên nhân:
 - **Hạn chế hiện tại & Đề xuất cải thiện có ưu tiên:**
   1. *Ưu tiên P1:* Bảng `line_items` dạng nhiều dòng hoặc không có ký tự phân cách cột rõ ràng trên ảnh scan nghiêng có thể giảm độ chính xác; cần bổ sung gom cột theo tọa độ bounding-box (`word_boxes`).
   2. *Ưu tiên P2:* Mở rộng đánh giá với Tesseract thật trên toàn bộ tập synthetic dataset lớn (50+ mẫu đa mẫu hóa đơn) khi chạy trên môi trường Docker có cài sẵn `tesseract-ocr-vie`.
+
+## Lưu ý phạm vi số liệu benchmark & tương thích Validation (G4T-29 / G4T-30)
+
+- **Chế độ `fixture` vs `tesseract`:** Số liệu 100% trong báo cáo này sinh từ `_simulated_ocr_backend_factory` (đầu vào text lấy từ `ground_truth`, confidence cố định `0.985` cho trường trọng yếu và `0.96` cho trường còn lại). Mục đích là kiểm chứng end-to-end luồng Worker, bộ parser `ocr_invoice_parser.py` và bước chuẩn hóa dữ liệu VN; chưa phản ánh tỷ lệ nhận dạng thực tế của Tesseract.
+- **Trạng thái chạy `--mode tesseract` trong Docker:** Chưa chạy (môi trường Windows hiện chưa cài Tesseract native và chưa bật Virtual Machine Platform cho Docker Desktop).
+- **Khác biệt schema cần lưu ý cho G4T-29 / G4T-30:**
+  - `vat_rate` và `line_items` chỉ được sinh từ parser OCR / PDF text-layer, không có trong `TCT_HDON_V1` của XML.
+  - `line_items` được lưu dưới dạng chuỗi JSON (`json.dumps(..., ensure_ascii=False)`) trong `normalized_value`.
+  - `rule_code = "required_fields_present"` dùng chung tên với XML nhưng danh sách trường bắt buộc khác (`REQUIRED_OCR_FIELDS`: `seller_tax_id`, `invoice_number`, `issue_date`, `seller_name`, `gross_total`).
