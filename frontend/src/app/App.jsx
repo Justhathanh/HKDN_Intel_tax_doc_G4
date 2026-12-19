@@ -21,6 +21,8 @@ import { apiRequest } from "../services/api";
 import { createBatch, listClients } from "../services/clientService";
 import { ACCEPT, messageFor, uploadDocument, validateFile } from "../uploadDocument";
 import Clients from "../pages/Clients/Clients";
+import FileApprovalModal from "../pages/Upload/FileApprovalModal";
+import { listReturnedDocuments, requesterScope } from "../services/triageService";
 import "../styles/portal.css";
 
 const icons = {
@@ -318,7 +320,16 @@ function Dashboard({ me, menus }) {
   );
 }
 
-function UploadPage({ activeBatch, setActiveBatch, results, setResults }) {
+function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
+  const [inspection, setInspection] = useState(null);
+  const isRequester = (me?.engagements || []).some((scope) => scope.roles?.includes("requester"));
+
+  function refreshInspectionResults(batchId) {
+    apiRequest(`/batches/${encodeURIComponent(batchId)}/manifest`)
+      .then((manifest) => setResults((current) =>
+        mergeResults(current, (manifest?.items || []).map((item) => fromManifest(item, batchId)))))
+      .catch((err) => setError(err.message));
+  }
   const [clients, setClients] = useState([]);
   const [clientId, setClientId] = useState("");
   const [engagementId, setEngagementId] = useState("");
@@ -570,6 +581,9 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults }) {
         setResults((current) =>
           mergeResults(current, [...persisted, ...localFailures])
         );
+        if (requesterScope(me, { client_id: clientId, engagement_id: engagementId }) && persisted.length) {
+          setInspection({ batchId: batch.id });
+        }
       } catch (manifestError) {
         setError(`Upload đã chạy nhưng không tải được lịch sử batch: ${manifestError.message}`);
         setResults((current) => mergeResults(current, localResults));
@@ -754,9 +768,30 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults }) {
                   ? `Đã nhận — ${item.status || item.outcome || "accepted"}`
                   : item.error}
               </span>
+              {isRequester && item.batchId && !item.local && (
+                <button className="secondary" type="button"
+                  onClick={() => setInspection({ batchId: item.batchId, documentId: item.documentId, submissionId: item.submissionId })}>
+                  Kiểm tra tiếp nhận
+                </button>
+              )}
             </div>
           ))}
         </div>
+      )}
+      {inspection && (
+        <FileApprovalModal
+          key={inspection.batchId} batchId={inspection.batchId}
+          initialDocumentId={inspection.documentId} initialSubmissionId={inspection.submissionId} me={me}
+          onClose={() => setInspection(null)}
+          onChanged={() => refreshInspectionResults(inspection.batchId)}
+          onSupplement={(batch) => {
+            setClientId(batch.client_id);
+            setEngagementId(batch.engagement_id);
+            setFiles([]);
+            setActiveBatch({ id: batch.batch_id, clientId: batch.client_id, engagementId: batch.engagement_id });
+            setInspection(null);
+          }}
+        />
       )}
     </section>
   );
@@ -1012,7 +1047,29 @@ function DocumentDetail({ item, onClose }) {
   );
 }
 
-function DocumentsPage() {
+function DocumentsPage({ me, setActiveBatch }) {
+  const navigate = useNavigate();
+  const [inspection, setInspection] = useState(null);
+  const [returned, setReturned] = useState(null);
+  const [returnedOffset, setReturnedOffset] = useState(0);
+  const [returnedError, setReturnedError] = useState("");
+  const [returnedLoading, setReturnedLoading] = useState(false);
+  const isRequester = (me?.engagements || []).some((scope) => scope.roles?.includes("requester"));
+
+  async function loadReturned(nextOffset = 0) {
+    setReturnedLoading(true);
+    setReturnedError("");
+    try {
+      const data = await listReturnedDocuments(nextOffset);
+      setReturned(data);
+      setReturnedOffset(nextOffset);
+    } catch (err) {
+      setReturned(null);
+      setReturnedError(err.message);
+    } finally {
+      setReturnedLoading(false);
+    }
+  }
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
@@ -1068,6 +1125,41 @@ function DocumentsPage() {
         </button>
       </div>
 
+      {isRequester && (
+        <div className="panel">
+          <div className="g97-actions">
+            <button type="button" className="secondary" disabled={returnedLoading}
+              onClick={() => loadReturned(0)}>Chứng từ cần bổ sung / gửi lại</button>
+            {returned && <button type="button" className="secondary"
+              onClick={() => setReturned(null)}>Ẩn danh sách</button>}
+          </div>
+          {returnedError && <p role="alert" className="g97-error">{returnedError}</p>}
+          {returnedLoading && <p>Đang tải danh sách trả về...</p>}
+          {!returnedLoading && returned && (
+            <>
+              {returned.items?.filter((item) => requesterScope(me, item) && item.uploaded_by === me.user_id)
+                .map((item) => (
+                  <div className="file" key={item.batch_id + ":" + item.document_id}>
+                    <strong>{item.file_name}</strong>
+                    <span>{item.engagement_id} · Cần bổ sung</span>
+                    <button type="button" className="secondary"
+                      onClick={() => setInspection({ batchId: item.batch_id, documentId: item.document_id, submissionId: item.submission_id })}>
+                      Xem yêu cầu
+                    </button>
+                  </div>
+                ))}
+              {returned.total === 0 && <p>Không có chứng từ cần bổ sung.</p>}
+              <div className="g97-actions">
+                <button type="button" className="secondary" disabled={!returnedOffset}
+                  onClick={() => loadReturned(Math.max(0, returnedOffset - 50))}>Trước</button>
+                <button type="button" className="secondary" disabled={returnedOffset + 50 >= returned.total}
+                  onClick={() => loadReturned(returnedOffset + 50)}>Tiếp</button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       <div className="panel">
         <div className="thtax-toolbar">
           <input
@@ -1113,11 +1205,13 @@ function DocumentsPage() {
                     <td>{item.uploaded_by || "—"}</td>
                     <td>{formatDate(item.received_at)}</td>
                     <td>
-                      {item.document_id ? (
+                      {(item.document_id || (isRequester && item.batch_id)) ? (
                         <button
                           className="secondary"
                           type="button"
-                          onClick={() => setSelected(item)}
+                          onClick={() => isRequester && item.batch_id
+                            ? setInspection({ batchId: item.batch_id, documentId: item.document_id, submissionId: item.submission_id })
+                            : setSelected(item)}
                         >
                           Xem
                         </button>
@@ -1159,6 +1253,19 @@ function DocumentsPage() {
         <DocumentDetail
           item={selected}
           onClose={() => setSelected(null)}
+        />
+      )}
+      {inspection && (
+        <FileApprovalModal
+          key={inspection.batchId} batchId={inspection.batchId}
+          initialDocumentId={inspection.documentId} initialSubmissionId={inspection.submissionId} me={me}
+          onClose={() => setInspection(null)}
+          onChanged={() => { load(); if (returned) loadReturned(returnedOffset); }}
+          onSupplement={(batch) => {
+            setActiveBatch({ id: batch.batch_id, clientId: batch.client_id, engagementId: batch.engagement_id });
+            setInspection(null);
+            navigate("/upload");
+          }}
         />
       )}
     </section>
@@ -1602,13 +1709,14 @@ function Portal() {
                     <Clients />
                     ) : id === "upload" ? (
                            <UploadPage
+                              me={auth.me}
                               activeBatch={activeBatch}
                               setActiveBatch={setActiveBatch}
                               results={uploadResults}
                               setResults={setUploadResults}
                                                      />
                     ) : id === "documents" ? (
-                           <DocumentsPage />
+                           <DocumentsPage me={auth.me} setActiveBatch={setActiveBatch} />
                                ) : id === "jobs" ? (
                            <ProcessingHistoryPage /> ) : (
                            <Placeholder title={pages[id]} />
