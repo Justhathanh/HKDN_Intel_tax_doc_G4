@@ -21,6 +21,7 @@ import { apiRequest } from "../services/api";
 import { createBatch, listClients } from "../services/clientService";
 import { ACCEPT, messageFor, uploadDocument, validateFile } from "../uploadDocument";
 import Clients from "../pages/Clients/Clients";
+import Review from "../pages/Review/Review";
 import "../styles/portal.css";
 
 const icons = {
@@ -1609,10 +1610,13 @@ function Portal() {
                                                      />
                     ) : id === "documents" ? (
                            <DocumentsPage />
-                               ) : id === "jobs" ? (
-                           <ProcessingHistoryPage /> ) : (
-                           <Placeholder title={pages[id]} />
-                        )
+                              ) : id === "jobs" ? (
+    <ProcessingHistoryPage />
+) : id === "review" ? (
+    <Review me={auth.me} />
+) : (
+    <Placeholder title={pages[id]} />
+)
 
                 }
               />
