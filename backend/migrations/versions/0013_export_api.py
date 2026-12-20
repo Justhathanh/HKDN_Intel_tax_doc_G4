@@ -3,7 +3,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "g4t60_export_api"
-down_revision = "g4t33_batch_approvals"
+down_revision = "merge_approval_audit_heads"
 branch_labels = None
 depends_on = None
 

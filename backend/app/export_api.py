@@ -137,7 +137,8 @@ def _store_export(client_id: str, data: bytes) -> tuple[str, str]:
 
     digest = hashlib.sha256(data).hexdigest()
     try:
-        key = store.put(client_id, f"exports/{digest}", data)
+        # Kho ghi một lần chỉ nhận khóa <client_id>/<sha256> (G4T-36/37): file export cũng định danh theo mã băm nội dung.
+        key = store.put(client_id, digest, data)
     except OriginalExists as exc:  # cùng nội dung -> cùng file, dùng lại
         key = str(exc)
     return key, digest
