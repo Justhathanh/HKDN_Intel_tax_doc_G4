@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app import main, safety
 from app.db import Base
-from app.domain_models import ExtractionRun
+from app.domain_models import ExtractionRun, TaxEntity
 from app.errors import ApiError
 from app.jobs import JobError, JobStatus
 from app.models import Batch, Client, Document, ProcessingJob
@@ -32,6 +32,13 @@ def _setup_env(tmp_path):
     with SessionTesting() as db:
         client = Client(name="Cong ty Test", tax_id="0101234567")
         db.add(client)
+        db.flush()
+        db.add(TaxEntity(
+            client_id=client.id,
+            tax_id="0101234567",
+            legal_name="CONG TY TEST",
+            is_active=True,
+        ))
         db.flush()
         batch = Batch(client_id=client.id, engagement_id="ENG-2026", created_by="thuan")
         db.add(batch)
@@ -143,11 +150,11 @@ def test_worker_rejects_non_invoice_xml_instead_of_false_success(tmp_path, monke
         job = db.get(ProcessingJob, processed_id)
         doc = db.get(Document, job.document_id)
         assert (job.status, job.error_code, job.error_retryable) == (
-            JobStatus.DEAD_LETTER, "client_tax_id_unverified", False)
+            JobStatus.DEAD_LETTER, "xml_unsupported_variant", False)
         assert doc.status == State.QUARANTINED
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id))
         assert run is None
-        assert "status=dead_letter error_code=client_tax_id_unverified will_retry=False" in caplog.text
+        assert "status=dead_letter error_code=xml_unsupported_variant will_retry=False" in caplog.text
         assert f"correlation_id={job.correlation_id}" in caplog.text
 
 
