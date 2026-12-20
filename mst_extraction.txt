@@ -1,0 +1,149 @@
+﻿
+> backend\app\extraction.py:93:def save_pdf_text_result(
+  backend\app\extraction.py:94:    db: Session,
+  backend\app\extraction.py:95:    job: ProcessingJob,
+  backend\app\extraction.py:96:    document: Document,
+  backend\app\extraction.py:97:    result: PdfTextResult,
+  backend\app\extraction.py:98:    ocr_results: dict[int, OcrPageResult] | None = None,
+  backend\app\extraction.py:99:) -> ExtractionRun:
+  backend\app\extraction.py:100:    """Lưu chữ từng trang. Gắn document_id + job_id qua extraction_run; page_number nằm trong source_anchor."""
+  backend\app\extraction.py:101:    ocr_results = ocr_results or {}
+  backend\app\extraction.py:102:    threshold = low_confidence_threshold()
+  backend\app\extraction.py:103:    unreadable_pages: list[int] = []
+  backend\app\extraction.py:104:    low_conf_pages: list[int] = []
+  backend\app\extraction.py:105:
+  backend\app\extraction.py:106:    for page in result.pages:
+  backend\app\extraction.py:107:        if page.has_text_layer:
+  backend\app\extraction.py:108:            continue
+  backend\app\extraction.py:109:        ocr_page = ocr_results.get(page.page_number)
+  backend\app\extraction.py:110:        if ocr_page is None or not ocr_page.has_text:
+  backend\app\extraction.py:111:            unreadable_pages.append(page.page_number)
+  backend\app\extraction.py:112:        elif ocr_page.confidence is not None and ocr_page.confidence < threshold:
+  backend\app\extraction.py:113:            low_conf_pages.append(page.page_number)
+  backend\app\extraction.py:114:
+  backend\app\extraction.py:115:    if not ocr_results:
+  backend\app\extraction.py:116:        run_status = "succeeded" if result.outcome == "parsed" else "needs_ocr"
+  backend\app\extraction.py:117:        outcome = result.outcome
+  backend\app\extraction.py:118:    elif len(unreadable_pages) == result.page_count:
+  backend\app\extraction.py:119:        run_status = "failed"
+  backend\app\extraction.py:120:        outcome = "unreadable"
+  backend\app\extraction.py:121:    elif unreadable_pages or low_conf_pages:
+  backend\app\extraction.py:122:        run_status = "needs_review"
+  backend\app\extraction.py:123:        outcome = "partial_ocr"
+  backend\app\extraction.py:124:    else:
+  backend\app\extraction.py:125:        run_status = "succeeded"
+  backend\app\extraction.py:126:        outcome = "parsed"
+  backend\app\extraction.py:127:
+  backend\app\extraction.py:128:    extractor_name = f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}" if ocr_results else PDF_EXTRACTOR
+  backend\app\extraction.py:129:    run = ExtractionRun(
+  backend\app\extraction.py:130:        client_id=document.client_id, document_id=document.id, job_id=job.id,
+  backend\app\extraction.py:131:        extractor_name=extractor_name, extractor_version=PDF_VERSION,
+  backend\app\extraction.py:132:        status=run_status,
+  backend\app\extraction.py:133:        finished_at=_now(),
+  backend\app\extraction.py:134:        metadata_json={
+  backend\app\extraction.py:135:            "outcome": outcome,
+  backend\app\extraction.py:136:            "page_count": result.page_count,
+  backend\app\extraction.py:137:            "text_pages": result.text_pages,
+  backend\app\extraction.py:138:            "ocr_pages": result.ocr_pages,
+  backend\app\extraction.py:139:            "unreadable_pages": unreadable_pages,
+  backend\app\extraction.py:140:            "low_confidence_pages": low_conf_pages,
+  backend\app\extraction.py:141:        },
+  backend\app\extraction.py:142:    )
+  backend\app\extraction.py:143:    db.add(run)
+  backend\app\extraction.py:144:    db.flush()
+  backend\app\extraction.py:145:
+  backend\app\extraction.py:146:    for page in result.pages:
+  backend\app\extraction.py:147:        if page.has_text_layer:
+  backend\app\extraction.py:148:            db.add(ExtractedField(
+> backend\app\extraction.py:255:def _process_pdf(
+  backend\app\extraction.py:256:    db: Session,
+  backend\app\extraction.py:257:    job: ProcessingJob,
+  backend\app\extraction.py:258:    document: Document,
+  backend\app\extraction.py:259:    data: bytes,
+  backend\app\extraction.py:260:    ocr_backend: OcrBackendFn | None = None,
+  backend\app\extraction.py:261:) -> str:
+  backend\app\extraction.py:262:    try:
+  backend\app\extraction.py:263:        result = extract_pdf_text(data)
+  backend\app\extraction.py:264:    except PdfTextError as err:
+  backend\app\extraction.py:265:        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
+  backend\app\extraction.py:266:                             extractor_name=PDF_EXTRACTOR, extractor_version=PDF_VERSION, status="failed",
+  backend\app\extraction.py:267:                             finished_at=_now(), error_code=err.code))
+  backend\app\extraction.py:268:        db.flush()
+  backend\app\extraction.py:269:        raise JobError(err.code) from err
+  backend\app\extraction.py:270:
+  backend\app\extraction.py:271:    active_backend = _resolve_ocr_backend(ocr_backend)
+  backend\app\extraction.py:272:    ocr_results: dict[int, OcrPageResult] = {}
+  backend\app\extraction.py:273:    if result.ocr_pages and active_backend is not None:
+  backend\app\extraction.py:274:        try:
+  backend\app\extraction.py:275:            ocr_results = ocr_pdf_pages(data, result.ocr_pages, backend=active_backend)
+  backend\app\extraction.py:276:        except OcrError as err:
+  backend\app\extraction.py:277:            db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
+  backend\app\extraction.py:278:                                 extractor_name=f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}", extractor_version=PDF_VERSION,
+  backend\app\extraction.py:279:                                 status="failed", finished_at=_now(), error_code=err.code))
+  backend\app\extraction.py:280:            db.flush()
+  backend\app\extraction.py:281:            raise JobError(err.code) from err
+  backend\app\extraction.py:282:
+  backend\app\extraction.py:283:    save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
+  backend\app\extraction.py:284:    if ocr_results:
+  backend\app\extraction.py:285:        return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}"
+  backend\app\extraction.py:286:    return f"{PDF_EXTRACTOR} {PDF_VERSION}"
+  backend\app\extraction.py:287:
+  backend\app\extraction.py:288:
+> backend\app\extraction.py:289:def _process_image(
+  backend\app\extraction.py:290:    db: Session,
+  backend\app\extraction.py:291:    job: ProcessingJob,
+  backend\app\extraction.py:292:    document: Document,
+  backend\app\extraction.py:293:    data: bytes,
+  backend\app\extraction.py:294:    ocr_backend: OcrBackendFn | None = None,
+  backend\app\extraction.py:295:) -> str:
+  backend\app\extraction.py:296:    active_backend = _resolve_ocr_backend(ocr_backend)
+  backend\app\extraction.py:297:    if active_backend is None:
+  backend\app\extraction.py:298:        raise JobError("unsupported_document")
+  backend\app\extraction.py:299:
+  backend\app\extraction.py:300:    try:
+  backend\app\extraction.py:301:        ocr_page = run_ocr_on_image_bytes(data, page_number=1, backend=active_backend)
+  backend\app\extraction.py:302:    except OcrError as err:
+  backend\app\extraction.py:303:        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
+  backend\app\extraction.py:304:                             extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION, status="failed",
+  backend\app\extraction.py:305:                             finished_at=_now(), error_code=err.code))
+  backend\app\extraction.py:306:        db.flush()
+  backend\app\extraction.py:307:        raise JobError(err.code) from err
+  backend\app\extraction.py:308:
+  backend\app\extraction.py:309:    if not ocr_page.has_text:
+  backend\app\extraction.py:310:        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
+  backend\app\extraction.py:311:                             extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION, status="failed",
+  backend\app\extraction.py:312:                             finished_at=_now(), error_code="parser_error"))
+  backend\app\extraction.py:313:        db.flush()
+  backend\app\extraction.py:314:        raise JobError("parser_error")
+  backend\app\extraction.py:315:
+  backend\app\extraction.py:316:    prep_meta = ocr_page.preprocess_metadata or {}
+  backend\app\extraction.py:317:    is_blurry = bool(prep_meta.get("is_blurry"))
+  backend\app\extraction.py:318:    threshold = low_confidence_threshold()
+  backend\app\extraction.py:319:    ocr_parse = parse_invoice_ocr_results([ocr_page])
+  backend\app\extraction.py:320:    needs_review = (
+  backend\app\extraction.py:321:        (ocr_page.confidence is not None and ocr_page.confidence < threshold)
+  backend\app\extraction.py:322:        or is_blurry
+  backend\app\extraction.py:323:        or ocr_parse.has_fields_needing_review
+  backend\app\extraction.py:324:    )
+  backend\app\extraction.py:325:
+  backend\app\extraction.py:326:    run = ExtractionRun(
+  backend\app\extraction.py:327:        client_id=document.client_id,
+  backend\app\extraction.py:328:        document_id=document.id,
+  backend\app\extraction.py:329:        job_id=job.id,
+  backend\app\extraction.py:330:        extractor_name=OCR_ENGINE_NAME,
+  backend\app\extraction.py:331:        extractor_version=OCR_ENGINE_VERSION,
+  backend\app\extraction.py:332:        status="needs_review" if needs_review else "succeeded",
+  backend\app\extraction.py:333:        finished_at=_now(),
+  backend\app\extraction.py:334:        metadata_json={
+  backend\app\extraction.py:335:            "page_count": 1,
+  backend\app\extraction.py:336:            "ocr_pages": [1],
+  backend\app\extraction.py:337:            "needs_review": needs_review,
+  backend\app\extraction.py:338:            "fields_needing_review": ocr_parse.has_fields_needing_review,
+  backend\app\extraction.py:339:            "validation_failed_rules": [f["rule_code"] for f in ocr_parse.findings if f["status"] == "failed"],
+  backend\app\extraction.py:340:            "preprocessing": prep_meta,
+  backend\app\extraction.py:341:        },
+  backend\app\extraction.py:342:    )
+  backend\app\extraction.py:343:    db.add(run)
+  backend\app\extraction.py:344:    db.flush()
+
+

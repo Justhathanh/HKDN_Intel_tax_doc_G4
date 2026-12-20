@@ -125,6 +125,8 @@ class BatchReviewStatusOut(StatusCountsOut):
     batch_id: str
     client_id: str
     engagement_id: str
+    created_by: str | None = None  # chỉ trả cho người tạo hoặc vai trò đọc toàn bộ
+    created_at: str | None = None
 
 
 class EngagementReviewStatusOut(StatusCountsOut):
@@ -320,8 +322,10 @@ def batch_review_status(batch_id: str, db: Session = Depends(get_db), user: User
     """Số hồ sơ theo queue, trạng thái review, triage và trạng thái pipeline trong lô."""
     batch, perms = batch_for(db, user, batch_id)
     counts = _scoped_counts(db, _batch_scope(user, batch, perms))
+    # Requester không thấy tên người dùng khác: chỉ lộ người tạo khi là chính mình hoặc có quyền đọc toàn bộ.
+    creator = batch.created_by if DOCUMENT_READ in perms or batch.created_by == user.name else None
     return BatchReviewStatusOut(batch_id=batch.id, client_id=batch.client_id, engagement_id=batch.engagement_id,
-                                **counts.model_dump())
+                                created_by=creator, created_at=_iso(batch.created_at), **counts.model_dump())
 
 
 @router.get("/clients/{client_id}/engagements/{engagement_id}/review-status",

@@ -1,0 +1,49 @@
+﻿        db,
+        user,
+        job.document_id,
+        permission,
+    )
+
+    return job
+
+
+def visible_documents_condition(user: User):
+    """Äiá»u kiá»‡n SQL lá»c há»“ sÆ¡ theo engagement vÃ  ngÆ°á»i gá»­i."""
+
+    clauses = []
+
+    for client_id, engagement_id in user.engagement_roles:
+        perms = engagement_permissions(
+            user,
+            client_id,
+            engagement_id,
+        )
+
+        same_engagement = and_(
+            Batch.client_id == client_id,
+            Batch.engagement_id == engagement_id,
+        )
+
+        if DOCUMENT_READ in perms:
+            clauses.append(same_engagement)
+
+        elif DOCUMENT_READ_OWN in perms:
+            clauses.append(
+                and_(
+                    same_engagement,
+                    Submission.actor == user.name,
+                )
+            )
+
+    return or_(*clauses) if clauses else false()
+
+
+def visible_document_ids(user: User):
+    return (
+        select(Submission.document_id)
+        .join(Batch, Batch.id == Submission.batch_id)
+        .where(
+            Submission.document_id.is_not(None),
+            visible_documents_condition(user),
+        )
+    )

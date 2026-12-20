@@ -1777,6 +1777,16 @@ components:
         engagement_id:
           type: string
           title: Engagement Id
+        created_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created By
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
       type: object
       required:
       - total

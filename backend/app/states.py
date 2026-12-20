@@ -22,11 +22,11 @@ class State(StrEnum):
 
 ALLOWED: dict[State, set[State]] = {
     State.RECEIVED: {State.PROCESSING, State.QUARANTINED, State.REJECTED},
-    State.PROCESSING: {State.NEEDS_REVIEW, State.FAILED, State.REJECTED},
+    State.PROCESSING: {State.NEEDS_REVIEW, State.FAILED, State.REJECTED, State.QUARANTINED},
     State.NEEDS_REVIEW: {State.APPROVED, State.REJECTED, State.PROCESSING},
     State.FAILED: {State.PROCESSING, State.REJECTED},
     State.APPROVED: {State.SUPERSEDED},
-    State.QUARANTINED: set(),
+    State.QUARANTINED: {State.PROCESSING, State.REJECTED},
     State.REJECTED: set(),
     State.SUPERSEDED: set(),
 }

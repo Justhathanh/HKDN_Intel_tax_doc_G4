@@ -167,6 +167,17 @@ def test_batch_and_engagement_status(api, world):
     assert api.get(f"/batches/{world['batch_a1']}/review-status", headers=bearer("mgr-b")).status_code == 404
 
 
+def test_batch_status_exposes_creator_only_to_allowed_users(api, world):
+    url = f"/batches/{world['batch_a1']}/review-status"
+    full = api.get(url, headers=bearer("rev-a")).json()
+    assert full["created_at"] and full["created_by"]
+    other = api.get(url, headers=bearer("req-a2")).json()
+    assert other["created_at"]
+    assert other["created_by"] in (None, "req-a2")  # requester không thấy tên người tạo khác
+    if full["created_by"] != "req-a2":
+        assert other["created_by"] is None
+
+
 # ---------------------------------------------------------------- sửa trường, nháp, gửi review
 
 def test_correction_keeps_original_and_revalidates(api, world):

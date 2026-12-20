@@ -62,3 +62,20 @@
   .g97-body > section { max-height: none; border-right: 0; border-bottom: 1px solid #e2e8f0; }
   .g97-dialog .g97-head { align-items: flex-start; flex-direction: column; }
 }
+
+.g97-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 22px; border-bottom: 1px solid #e2e8f0; font-size: 13px; }
+.g97-chip { padding: 3px 10px; border-radius: 999px; font-weight: 600; }
+.g97-chip-ok { background: #ecfdf5; color: #065f46; }
+.g97-chip-warn { background: #fff7ed; color: #9a3412; }
+.g97-chip-err { background: #fff1f2; color: #9f1239; }
+.g97-chip-dup { background: #eef2ff; color: #3730a3; }
+.g97-chip-muted { background: #f1f5f9; color: #475569; }
+.g97-dialog .g97-file-dup { background: #f8fafc; border-style: dashed; }
+.g97-info h4 { margin: 14px 0 6px; font-size: 13px; }
+.g97-issue { display: grid; gap: 3px; margin: 8px 0; font-size: 13px; }
+.g97-issue small { opacity: .75; }
+.g97-muted { color: #64748b; font-size: 13px; }
+.g97-fields table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.g97-fields th, .g97-fields td { text-align: left; vertical-align: top; padding: 5px 6px; border-bottom: 1px solid #e2e8f0; overflow-wrap: anywhere; }
+.g97-fields small { color: #64748b; }
+.g97-fields .g97-row-bad td { background: #fff7ed; }

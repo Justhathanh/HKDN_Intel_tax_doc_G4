@@ -25,6 +25,138 @@ const labels = {
 const label = (value) => labels[value] || value || "Chưa có";
 const locked = new Set(["WAITING_MANAGER_APPROVAL", "APPROVED"]);
 const date = (value) => value ? new Date(value).toLocaleString("vi-VN") : "Chưa có";
+
+const reasonLabels = {
+  same_hash_in_client: "File có nội dung trùng với chứng từ đã có của cùng khách hàng",
+};
+const fieldLabels = {
+  invoice_form: "Mẫu số hóa đơn", invoice_series: "Ký hiệu hóa đơn", invoice_number: "Số hóa đơn",
+  issue_date: "Ngày lập", currency: "Loại tiền", exchange_rate: "Tỷ giá",
+  seller_name: "Tên người bán", seller_tax_id: "MST người bán", seller_address: "Địa chỉ người bán",
+  buyer_name: "Tên người mua", buyer_tax_id: "MST người mua", buyer_address: "Địa chỉ người mua",
+  vat_rate: "Thuế suất", net_total: "Tiền trước thuế", tax_total: "Tiền thuế",
+  gross_total: "Tổng thanh toán", gross_total_in_words: "Tổng thanh toán (bằng chữ)",
+  tax_authority_code: "Mã cơ quan thuế", related_invoice_nature: "Tính chất HĐ liên quan",
+  related_invoice_form: "Mẫu số HĐ liên quan", related_invoice_series: "Ký hiệu HĐ liên quan",
+  related_invoice_number: "Số HĐ liên quan", related_invoice_date: "Ngày HĐ liên quan",
+};
+const fieldLabel = (name) => (fieldLabels[name] ? `${fieldLabels[name]} (${name})` : name);
+const fieldStatusLabels = {
+  present: "Có dữ liệu", missing: "Thiếu", not_present: "Không có trên chứng từ",
+  needs_review: "Cần kiểm tra", conflict: "Xung đột",
+};
+const ruleLabels = {
+  required_fields_present: "Thiếu trường bắt buộc",
+  no_field_conflicts: "Có trường xung đột giữa các nguồn dữ liệu",
+  ocr_field_confidence_thresholds: "Độ tin cậy OCR thấp ở một số trường",
+  totals_consistent: "Tiền trước thuế + tiền thuế không khớp tổng thanh toán",
+  field_conflict: "Có trường xung đột",
+};
+const ruleLabel = (code) => ruleLabels[code] || code;
+const confidenceText = (value) => value == null ? "—"
+  : value <= 1 ? `${Math.round(value * 100)}%` : String(value);
+const SKIPPED = new Set(["passed", "skipped", "not_checked"]);
+
+// Phân loại một biên nhận để gom số liệu tổng quát.
+function summarize(items, states) {
+  const result = { duplicate: 0, rejected: 0, ready: 0, correction: 0, error: 0, other: 0, loaded: true };
+  for (const item of items || []) {
+    if (item.outcome === "duplicate") { result.duplicate += 1; continue; }
+    if (item.outcome === "rejected") { result.rejected += 1; continue; }
+    const state = states[item.document_id];
+    if (!state) { result.loaded = false; continue; }
+    if (state.review_queue === "READY_FOR_REVIEW") result.ready += 1;
+    else if (state.review_queue === "NEEDS_CORRECTION") result.correction += 1;
+    else if (state.review_queue === "PROCESSING_ERROR" || state.unavailable) result.error += 1;
+    else result.other += 1;
+  }
+  return result;
+}
+
+function BatchSummary({ items, states }) {
+  const sum = summarize(items, states);
+  const chips = [
+    ["ok", "Sẵn sàng xem xét", sum.ready], ["warn", "Cần chỉnh sửa", sum.correction],
+    ["err", "Lỗi xử lý", sum.error], ["dup", "Trùng file", sum.duplicate],
+    ["err", "Không tiếp nhận", sum.rejected], ["muted", "Khác / đã chuyển bước", sum.other],
+  ].filter(([, , count]) => count > 0);
+  return (
+    <div className="g97-summary" role="status" aria-label="Tóm tắt kết quả xử lý batch">
+      <strong>Kết quả tổng quát ({items?.length || 0} file)</strong>
+      {chips.map(([tone, name, count]) =>
+        <span key={name} className={`g97-chip g97-chip-${tone}`}>{name}: {count}</span>)}
+      {!sum.loaded && <span className="g97-chip g97-chip-muted">Đang tải trạng thái từng file...</span>}
+    </div>
+  );
+}
+
+function ValidationIssues({ detail }) {
+  const fieldById = new Map((detail?.fields || []).map((f) => [f.id, f]));
+  const blocking = new Set(detail?.blocking || []);
+  const issues = (detail?.validations || []).filter((v) => !SKIPPED.has(v.status));
+  if (!issues.length) return null;
+  return (
+    <div className="g97-issues">
+      <h4>Chi tiết kiểm tra dữ liệu</h4>
+      {issues.map((v) => {
+        const d = v.details || {};
+        const field = v.extracted_field_id ? fieldById.get(v.extracted_field_id) : null;
+        const lines = [];
+        if (field) lines.push(`Trường: ${fieldLabel(field.field_name)}`);
+        if (d.missing?.length) lines.push(`Thiếu: ${d.missing.map(fieldLabel).join(", ")}`);
+        if (d.conflicts?.length) lines.push(`Xung đột: ${d.conflicts.map(fieldLabel).join(", ")}`);
+        if (d.needs_review_fields?.length) {
+          lines.push(`Cần kiểm tra: ${d.needs_review_fields.map(fieldLabel).join(", ")}`);
+        }
+        if (d.expected_value != null || d.actual_value != null) {
+          lines.push(`Giá trị mong đợi: ${d.expected_value ?? "—"} • Thực tế: ${d.actual_value ?? "—"}`);
+        }
+        if (d.difference != null) lines.push(`Chênh lệch: ${d.difference} (cho phép ${d.tolerance ?? "—"})`);
+        return (
+          <div key={v.id} className={`g97-issue ${blocking.has(v.rule_code) ? "g97-error" : "g97-warn"}`}>
+            <strong>{blocking.has(v.rule_code) ? "Chặn" : "Cảnh báo"}: {ruleLabel(v.rule_code)}</strong>
+            {v.message && <div>{v.message}</div>}
+            {lines.map((line) => <div key={line}>{line}</div>)}
+            <small>Mã quy tắc: {v.rule_code}</small>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ExtractedFields({ detail, title }) {
+  const fields = detail?.fields || [];
+  const failed = new Set((detail?.validations || [])
+    .filter((v) => v.extracted_field_id && !SKIPPED.has(v.status)).map((v) => v.extracted_field_id));
+  if (!fields.length) {
+    return <p className="g97-muted">{detail?.extraction_status
+      ? "Chưa có trường dữ liệu nào được trích xuất." : "Chưa có kết quả trích xuất."}</p>;
+  }
+  return (
+    <div className="g97-fields">
+      <h4>{title}</h4>
+      <table>
+        <thead><tr><th>Trường</th><th>Giá trị</th><th>Trạng thái</th></tr></thead>
+        <tbody>
+          {fields.map((f) => {
+            const bad = failed.has(f.id) || ["missing", "conflict", "needs_review"].includes(f.field_status);
+            const value = f.effective_value ?? f.normalized_value ?? f.raw_value;
+            return (
+              <tr key={f.id} className={bad ? "g97-row-bad" : ""}>
+                <td>{fieldLabel(f.field_name)}</td>
+                <td>{value ?? "—"}{f.corrected_value != null && <small> (đã sửa)</small>}
+                  {f.raw_value != null && f.raw_value !== value && <small> Gốc: {f.raw_value}</small>}</td>
+                <td>{fieldStatusLabels[f.field_status] || f.field_status}
+                  <small>{` • ${confidenceText(f.confidence)}`}</small></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
 function PdfPreview({ url }) {
@@ -159,11 +291,10 @@ function OriginalPreview({ document }) {
     }
     async function load() {
       try {
-        const blob = await fetchOriginal(document.document_id, controller.signal);
+        const raw = await fetchOriginal(document.document_id, controller.signal);
         if (controller.signal.aborted) return;
-        if (blob.type.split(";")[0].toLowerCase() !== mime) {
-          throw new Error("Kiểu dữ liệu file gốc không khớp. Không hiển thị bản xem trước.");
-        }
+        // Backend cố ý trả application/octet-stream (attachment, nosniff); kiểu thật lấy từ mime_type đã xác thực lúc upload.
+        const blob = new Blob([raw], { type: mime });
         if (mime.endsWith("/xml")) {
           const content = await blob.text();
           if (!controller.signal.aborted) setPreview({ mime, content });
@@ -334,10 +465,11 @@ export default function FileApprovalModal({
       {batch && <div className="g97-meta">
         <span>Client <strong>{scope?.client_name || batch.client_id}</strong></span>
         <span>Engagement <strong>{batch.engagement_id}</strong></span>
-        <span>Tổng chứng từ <strong>{batch.total}</strong></span>
-        <span>Người tạo batch <strong>{batch.created_by || "API chưa cung cấp"}</strong></span>
-        <span>Thời điểm tạo batch <strong>{batch.created_at ? date(batch.created_at) : "API chưa cung cấp"}</strong></span>
+        <span>Tổng file <strong>{manifest?.items?.length ?? batch.total}</strong></span>
+        <span>Người tạo batch <strong>{batch.created_by || "Ẩn theo phân quyền"}</strong></span>
+        <span>Thời điểm tạo batch <strong>{batch.created_at ? date(batch.created_at) : "Chưa có"}</strong></span>
       </div>}
+      {manifest && <BatchSummary items={manifest.items} states={states} />}
       {error && <div role="alert" className="g97-error">{error}</div>}
       {notice && <div role="status" className="g97-notice">{notice}</div>}
       {loading && <p role="status">Đang tải trạng thái từ Backend...</p>}
@@ -347,18 +479,23 @@ export default function FileApprovalModal({
           {manifest?.items?.map((item) => {
             const state = states[item.document_id];
             return (
-              <button key={item.submission_id} type="button" className="g97-file"
+              <button key={item.submission_id} type="button"
+                className={`g97-file${item.outcome === "duplicate" ? " g97-file-dup" : ""}`}
                 aria-pressed={selected === item.submission_id} disabled={busy}
                 onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
                 <strong>{item.file_name}</strong>
                 <small>Upload: {label(item.outcome)}</small>
-                <small>Xử lý: {label(state?.status || item.status)}</small>
-                <small>Extraction: {label(state?.extraction_status)}</small>
-                <small>Validation: {label(state?.document_verdict)}</small>
-                <small>{state?.unavailable ? "Không tải được trạng thái review"
-                  : state?.review_status ? label(state.review_status)
-                    : state?.review_queue ? label(state.review_queue)
-                      : item.reason || label(state?.triage_decision)}</small>
+                {item.outcome === "duplicate" ? (
+                  <small>Biên nhận trùng — không tạo xử lý mới</small>
+                ) : (<>
+                  <small>Xử lý: {label(state?.status || item.status)}</small>
+                  <small>Extraction: {label(state?.extraction_status)}</small>
+                  <small>Validation: {label(state?.document_verdict)}</small>
+                  <small>{state?.unavailable ? "Không tải được trạng thái review"
+                    : state?.review_status ? label(state.review_status)
+                      : state?.review_queue ? label(state.review_queue)
+                        : reasonLabels[item.reason] || item.reason || label(state?.triage_decision)}</small>
+                </>)}
               </button>
             );
           })}
@@ -373,25 +510,37 @@ export default function FileApprovalModal({
         <section className="g97-info" aria-label="Kiểm tra đầu vào">
           <h3>Thông tin và quyết định tiếp nhận</h3>
           {row && <>
+            {row.outcome === "duplicate" && (
+              <p className="g97-warn" role="note">
+                <strong>Biên nhận trùng file.</strong> {reasonLabels[row.reason] || row.reason}. Hệ thống không tạo
+                xử lý mới; các thông tin Pipeline, Extraction, Validation và dữ liệu trích xuất bên dưới là của
+                chứng từ gốc đã có trong hệ thống.
+              </p>
+            )}
             <dl>
-              <dt>Document ID</dt><dd>{documentId || "Không tạo document"}</dd>
+              <dt>{row.outcome === "duplicate" ? "Chứng từ gốc" : "Document ID"}</dt><dd>{documentId || "Không tạo document"}</dd>
               <dt>Người gửi</dt><dd>{row.uploaded_by || "—"}</dd>
               <dt>Thời điểm gửi</dt><dd>{date(row.received_at)}</dd>
               <dt>Upload</dt><dd>{label(row.outcome)}</dd>
-              <dt>Lý do upload</dt><dd>{row.reason || "—"}</dd>
-              <dt>Pipeline</dt><dd>{label(detail?.status || row.status)}</dd>
-              <dt>Extraction</dt><dd>{label(detail?.extraction_status)}</dd>
-              <dt>Validation</dt><dd>{label(detail?.document_verdict)}</dd>
-              <dt>Queue hệ thống</dt><dd>{label(detail?.review_queue)}</dd>
-              <dt>Review status</dt><dd>{label(detail?.review_status)}</dd>
+              <dt>Lý do upload</dt><dd>{reasonLabels[row.reason] || row.reason || "—"}</dd>
+              <dt>{row.outcome === "duplicate" ? "Pipeline (gốc)" : "Pipeline"}</dt><dd>{label(detail?.status || row.status)}</dd>
+              <dt>{row.outcome === "duplicate" ? "Extraction (gốc)" : "Extraction"}</dt><dd>{label(detail?.extraction_status)}</dd>
+              <dt>{row.outcome === "duplicate" ? "Validation (gốc)" : "Validation"}</dt><dd>{label(detail?.document_verdict)}</dd>
+              <dt>{row.outcome === "duplicate" ? "Queue hệ thống (gốc)" : "Queue hệ thống"}</dt><dd>{label(detail?.review_queue)}</dd>
+              <dt>{row.outcome === "duplicate" ? "Review status (gốc)" : "Review status"}</dt><dd>{label(detail?.review_status)}</dd>
               <dt>Quyết định đã lưu</dt><dd>{detail?.triage_decision ? label(detail.triage_decision) : "Chưa ghi nhận triage"}</dd>
               <dt>Lý do triage</dt><dd>{detail?.triage_reason || "—"}</dd>
               <dt>Người ghi nhận</dt><dd>{detail?.triage_by || "—"}</dd>
               <dt>Thời điểm</dt><dd>{date(detail?.triage_at)}</dd>
             </dl>
             {detailError && <p role="alert" className="g97-error">{detailError}</p>}
-            {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
-            {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
+            {!detail?.validations?.length && !!detail?.blocking?.length &&
+              <p className="g97-error">Chặn: {detail.blocking.map(ruleLabel).join(", ")}</p>}
+            {!detail?.validations?.length && !!detail?.warnings?.length &&
+              <p className="g97-warn">Cảnh báo: {detail.warnings.map(ruleLabel).join(", ")}</p>}
+            <ValidationIssues detail={detail} />
+            <ExtractedFields detail={detail}
+              title={row.outcome === "duplicate" ? "Dữ liệu trích xuất của chứng từ gốc" : "Dữ liệu trích xuất (OCR)"} />
             {jobs.filter((job) => job.error).map((job, index) =>
               <p key={job.job_id || job.id || index} className="g97-error">
                 {job.error.code}: {job.error.message}</p>)}
