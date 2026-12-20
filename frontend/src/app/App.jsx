@@ -1729,7 +1729,7 @@ function Portal() {
                 path={id}
                 element={
                   id === "clients" ? (
-                    <Clients />
+                    <Clients me={auth.me} />
                   ) : id === "upload" ? (
                     <UploadPage
                       me={auth.me}
