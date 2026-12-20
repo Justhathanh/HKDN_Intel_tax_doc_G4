@@ -66,9 +66,11 @@ def _client_tax_id(db: Session, document: Document) -> str:
 
 def _verify_ownership(db: Session, document: Document, fields) -> None:
     try:
-        verify_invoice_ownership(db, document, fields)
+        verdict = verify_invoice_ownership(db, document, fields)
     except OwnershipCheckError as exc:
         raise JobError(exc.code) from exc
+    if verdict.status == "MISMATCH":
+        raise JobError("client_tax_id_mismatch")
 
 
 def save_xml_result(db: Session, job: ProcessingJob, document: Document, result: XmlParseResult) -> ExtractionRun:
