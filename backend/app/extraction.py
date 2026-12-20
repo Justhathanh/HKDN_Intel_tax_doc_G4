@@ -269,10 +269,8 @@ def _process_pdf(
     try:
         result = extract_pdf_text(data)
     except PdfTextError as err:
-        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                             extractor_name=PDF_EXTRACTOR, extractor_version=PDF_VERSION, status="failed",
-                             finished_at=_now(), error_code=err.code))
-        db.flush()
+        if err.code in {"pdf_encrypted", "pdf_unreadable"}:
+            raise JobError("client_tax_id_unverified") from err
         raise JobError(err.code) from err
 
     active_backend = _resolve_ocr_backend(ocr_backend)
@@ -311,7 +309,7 @@ def _process_image(
 ) -> str:
     active_backend = _resolve_ocr_backend(ocr_backend)
     if active_backend is None:
-        raise JobError("unsupported_document")
+        raise JobError("client_tax_id_unverified")
 
     try:
         ocr_page = run_ocr_on_image_bytes(data, page_number=1, backend=active_backend)
@@ -323,11 +321,7 @@ def _process_image(
         raise JobError(err.code) from err
 
     if not ocr_page.has_text:
-        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                             extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION, status="failed",
-                             finished_at=_now(), error_code="parser_error"))
-        db.flush()
-        raise JobError("parser_error")
+        raise JobError("client_tax_id_unverified")
 
     prep_meta = ocr_page.preprocess_metadata or {}
     is_blurry = bool(prep_meta.get("is_blurry"))
@@ -454,6 +448,8 @@ def extract_processor(
     except JobError:
         raise
     except XmlParseError as err:
+        if err.code in {"xml_malformed", "xml_unsupported_variant", "xml_schema_invalid"}:
+            raise JobError("client_tax_id_unverified") from err
         db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
                              extractor_name=PARSER_NAME, extractor_version=PARSER_VERSION, status="failed",
                              finished_at=_now(), error_code=err.code))
