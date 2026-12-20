@@ -32,6 +32,9 @@ const reasonLabels = {
   reprocessing_existing_original: "Đang xử lý lại bản gốc bằng bộ trích xuất hiện tại",
   client_tax_id_mismatch: "Mã số thuế hóa đơn không thuộc pháp nhân được giao",
   client_tax_id_unverified: "Không đủ bằng chứng xác minh mã số thuế; hồ sơ được cách ly",
+  ocr_timeout: "OCR quá thời gian xử lý; hồ sơ được cách ly",
+  ocr_unavailable: "Dịch vụ OCR không khả dụng; hồ sơ được cách ly",
+  parser_error: "Không thể phân tích cấu trúc chứng từ; hồ sơ được cách ly",
 };
 const fieldLabel = (name) => name;
 const fieldStatusLabels = {
@@ -55,11 +58,16 @@ function summarize(items, states) {
   const result = { duplicate: 0, rejected: 0, ready: 0, correction: 0, error: 0, other: 0, loaded: true };
   for (const item of items || []) {
     if (item.outcome === "duplicate") { result.duplicate += 1; continue; }
-    if (item.outcome === "rejected" || (item.outcome === "quarantined" && !item.document_id)) {
+    if (item.outcome === "rejected" || (item.outcome === "quarantined" && !item.pipeline_reason)) {
       result.rejected += 1;
       continue;
     }
     const state = states[item.document_id];
+    const pipelineStatus = state?.status || item.status;
+    if (pipelineStatus === "quarantined" || pipelineStatus === "rejected") {
+      result.error += 1;
+      continue;
+    }
     if (!state) { result.loaded = false; continue; }
     if (state.review_queue === "READY_FOR_REVIEW") result.ready += 1;
     else if (state.review_queue === "NEEDS_CORRECTION") result.correction += 1;
@@ -615,7 +623,9 @@ export default function FileApprovalModal({
                     <small>{state?.unavailable ? "Không tải được trạng thái review"
                       : state?.review_status ? label(state.review_status)
                         : state?.review_queue ? label(state.review_queue)
-                          : reasonLabels[item.reason] || item.reason || label(state?.triage_decision)}</small>
+                          : item.pipeline_reason
+                            ? (reasonLabels[item.pipeline_reason] || item.pipeline_reason)
+                            : reasonLabels[item.reason] || item.reason || label(state?.triage_decision)}</small>
                   </>)}
                 </button>
               </div>
@@ -645,6 +655,7 @@ export default function FileApprovalModal({
               <dt>Thời điểm gửi</dt><dd>{date(row.received_at)}</dd>
               <dt>Upload</dt><dd>{label(row.outcome)}</dd>
               <dt>Lý do upload</dt><dd>{reasonLabels[row.reason] || row.reason || "—"}</dd>
+              <dt>Lý do xử lý</dt><dd>{reasonLabels[row.pipeline_reason] || row.pipeline_reason || "—"}</dd>
               <dt>{row.outcome === "duplicate" ? "Pipeline (gốc)" : "Pipeline"}</dt><dd>{label(detail?.status || row.status)}</dd>
               <dt>{row.outcome === "duplicate" ? "Extraction (gốc)" : "Extraction"}</dt><dd>{label(detail?.extraction_status)}</dd>
               <dt>{row.outcome === "duplicate" ? "Validation (gốc)" : "Validation"}</dt><dd>{label(detail?.document_verdict)}</dd>
