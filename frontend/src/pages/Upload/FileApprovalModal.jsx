@@ -31,17 +31,6 @@ const reasonLabels = {
   client_tax_id_mismatch: "Mã số thuế hóa đơn không thuộc pháp nhân được giao",
   client_tax_id_unverified: "Không đủ bằng chứng xác minh mã số thuế; hồ sơ được cách ly",
 };
-const fieldLabels = {
-  invoice_form: "Mẫu số hóa đơn", invoice_series: "Ký hiệu hóa đơn", invoice_number: "Số hóa đơn",
-  issue_date: "Ngày lập", currency: "Loại tiền", exchange_rate: "Tỷ giá",
-  seller_name: "Tên người bán", seller_tax_id: "MST người bán", seller_address: "Địa chỉ người bán",
-  buyer_name: "Tên người mua", buyer_tax_id: "MST người mua", buyer_address: "Địa chỉ người mua",
-  vat_rate: "Thuế suất", net_total: "Tiền trước thuế", tax_total: "Tiền thuế",
-  gross_total: "Tổng thanh toán", gross_total_in_words: "Tổng thanh toán (bằng chữ)",
-  tax_authority_code: "Mã cơ quan thuế", related_invoice_nature: "Tính chất HĐ liên quan",
-  related_invoice_form: "Mẫu số HĐ liên quan", related_invoice_series: "Ký hiệu HĐ liên quan",
-  related_invoice_number: "Số HĐ liên quan", related_invoice_date: "Ngày HĐ liên quan",
-};
 const fieldLabel = (name) => name;
 const fieldStatusLabels = {
   present: "Có dữ liệu", missing: "Thiếu", not_present: "Không có trên chứng từ",
