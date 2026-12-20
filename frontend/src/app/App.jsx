@@ -1726,28 +1726,26 @@ function Portal() {
                 element={
                   id === "clients" ? (
                     <Clients />
-                    ) : id === "upload" ? (
-                           <UploadPage
-                              me={auth.me}
-                              activeBatch={activeBatch}
-                              setActiveBatch={setActiveBatch}
-                              results={uploadResults}
-                              setResults={setUploadResults}
-                                                     />
-                    ) : id === "documents" ? (
-                           <DocumentsPage />
-                              ) : id === "jobs" ? (
-    <ProcessingHistoryPage />
-) : id === "review" ? (
-    <Review me={auth.me} />
-) : (
-    <Placeholder title={pages[id]} />
-)
-                           <DocumentsPage me={auth.me} setActiveBatch={setActiveBatch} />
-                               ) : id === "jobs" ? (
-                           <ProcessingHistoryPage /> ) : (
-                           <Placeholder title={pages[id]} />
-                        )
+                  ) : id === "upload" ? (
+                    <UploadPage
+                      me={auth.me}
+                      activeBatch={activeBatch}
+                      setActiveBatch={setActiveBatch}
+                      results={uploadResults}
+                      setResults={setUploadResults}
+                    />
+                  ) : id === "documents" ? (
+                    <DocumentsPage
+                      me={auth.me}
+                      setActiveBatch={setActiveBatch}
+                    />
+                  ) : id === "jobs" ? (
+                    <ProcessingHistoryPage />
+                  ) : id === "review" ? (
+                    <Review me={auth.me} />
+                  ) : (
+                    <Placeholder title={pages[id]} />
+                  )
 
                 }
               />
