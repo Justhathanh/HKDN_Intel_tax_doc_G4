@@ -16,6 +16,10 @@ export const REVIEW_QUEUES = [
     value: "PROCESSING_ERROR",
     label: "Lỗi xử lý",
   },
+  {
+    value: "DONE",
+    label: "Done",
+  },
 ];
 
 // Kết quả kiểm duyệt theo API G4T-98
@@ -166,4 +170,9 @@ export function getEngagementReviewStatus(
   return apiRequest(
     `/clients/${encodeURIComponent(clientId)}/engagements/${encodeURIComponent(engagementId)}/review-status`
   );
+}
+
+
+export function setReviewDoneBulk(documentIds, action) {
+  return apiRequest("/review-documents/bulk-state", { method: "POST", body: JSON.stringify({ document_ids: documentIds, action }) });
 }
