@@ -279,10 +279,7 @@ def _process_pdf(
         try:
             ocr_results = ocr_pdf_pages(data, result.ocr_pages, backend=active_backend)
         except OcrError as err:
-            db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                                 extractor_name=f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME}", extractor_version=PDF_VERSION,
-                                 status="failed", finished_at=_now(), error_code=err.code))
-            db.flush()
+            # Không tạo ExtractionRun khi chưa đủ bằng chứng ownership; worker chỉ lưu mã lỗi an toàn.
             raise JobError(err.code) from err
 
     # Ownership gate chạy trên dữ liệu RAM trước save_pdf_text_result (page_text/fields/run).
@@ -314,10 +311,7 @@ def _process_image(
     try:
         ocr_page = run_ocr_on_image_bytes(data, page_number=1, backend=active_backend)
     except OcrError as err:
-        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                             extractor_name=OCR_ENGINE_NAME, extractor_version=OCR_ENGINE_VERSION, status="failed",
-                             finished_at=_now(), error_code=err.code))
-        db.flush()
+        # Không lưu ExtractionRun/page_text nếu OCR không đủ dữ liệu để xác minh MST.
         raise JobError(err.code) from err
 
     if not ocr_page.has_text:
