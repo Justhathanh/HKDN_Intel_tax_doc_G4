@@ -64,7 +64,10 @@ function summarize(items, states) {
   const result = { duplicate: 0, rejected: 0, ready: 0, correction: 0, error: 0, other: 0, loaded: true };
   for (const item of items || []) {
     if (item.outcome === "duplicate") { result.duplicate += 1; continue; }
-    if (item.outcome === "rejected") { result.rejected += 1; continue; }
+    if (item.outcome === "rejected" || (item.outcome === "quarantined" && !item.document_id)) {
+      result.rejected += 1;
+      continue;
+    }
     const state = states[item.document_id];
     if (!state) { result.loaded = false; continue; }
     if (state.review_queue === "READY_FOR_REVIEW") result.ready += 1;
