@@ -327,6 +327,33 @@ def create_client(
     return ClientOut(id=client.id, name=client.name, tax_id=client.tax_id)
 
 
+@app.get("/clients/{client_id}/entities", response_model=list[TaxEntityOut], responses=_errors(401, 403, 404))
+def list_tax_entities(
+    client_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Danh sách pháp nhân và MST; chỉ administrator có quyền quản lý entity."""
+    client_for(db, user, client_id, ENTITY_MANAGE)
+    rows = db.scalars(
+        select(TaxEntity)
+        .where(TaxEntity.client_id == client_id)
+        .order_by(TaxEntity.created_at, TaxEntity.id)
+    ).all()
+    return [
+        TaxEntityOut(
+            id=row.id,
+            client_id=row.client_id,
+            tax_id=row.tax_id,
+            legal_name=row.legal_name,
+            address=row.address,
+            representative_name=row.representative_name,
+            is_active=row.is_active,
+        )
+        for row in rows
+    ]
+
+
 @app.post("/clients/{client_id}/entities", status_code=201, response_model=TaxEntityOut,
           responses=_errors(401, 403, 404, 409, overrides={409: "Mã số thuế đã tồn tại trong khách hàng."},))
 def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(get_db),
