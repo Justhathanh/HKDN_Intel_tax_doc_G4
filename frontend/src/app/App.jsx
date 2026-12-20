@@ -21,6 +21,9 @@ import { apiRequest } from "../services/api";
 import { createBatch, listClients } from "../services/clientService";
 import { ACCEPT, messageFor, uploadDocument, validateFile } from "../uploadDocument";
 import Clients from "../pages/Clients/Clients";
+import ApprovalsPage from "../pages/Approvals/Approvals";
+import EngagementsPage from "../pages/Engagements/Engagements";
+import PermissionsPage from "../pages/Permissions/Permissions";
 import Review from "../pages/Review/Review";
 import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
@@ -36,6 +39,7 @@ const icons = {
   review: FileCheck,
   engagements: Users,
   permissions: ShieldCheck,
+  approvals: FileCheck,
 };
 
 function rolesFor(me) {
@@ -1743,6 +1747,12 @@ function Portal() {
                     <ProcessingHistoryPage />
                   ) : id === "review" ? (
                     <Review me={auth.me} />
+                  ) : id === "approvals" ? (
+                    <ApprovalsPage />
+                  ) : id === "engagements" ? (
+                    <EngagementsPage />
+                  ) : id === "permissions" ? (
+                    <PermissionsPage />
                   ) : (
                     <Placeholder title={pages[id]} />
                   )
