@@ -69,6 +69,7 @@ class ManifestItem(BaseModel):
     outcome: str
     reason: str | None
     document_id: str | None
+    pipeline_reason: str | None = None
     status: str | None
     uploaded_by: str
     received_at: str
@@ -90,6 +91,7 @@ class SubmissionHistoryItem(BaseModel):
     outcome: str
     reason: str | None
     document_id: str | None
+    pipeline_reason: str | None = None
     status: str | None
     uploaded_by: str
     received_at: str
