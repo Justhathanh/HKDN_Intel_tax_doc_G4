@@ -101,7 +101,7 @@ def _client(db, company: dict[str, str]) -> Client:
         )
     entity = entities[0] if entities else None
     if entity is None:
-        entity = TaxEntity(client_id=client.id, tax_id=tax_id, legal_name=name)
+        entity = TaxEntity(client_id=client.id, tax_id=tax_id, legal_name=name, address=company["address"], is_active=True)
         db.add(entity)
     else:
         entity.tax_id = tax_id
