@@ -330,13 +330,13 @@ export default function FileApprovalModal({
   const [batch, setBatch] = useState(null);
   const [selected, setSelected] = useState("");
   const [selectedSubmissionIds, setSelectedSubmissionIds] = useState([]);
-  const [bulkDecision, setBulkDecision] = useState("ACCEPT");
+  const [bulkDecision, setBulkDecision] = useState("");
   const [bulkReason, setBulkReason] = useState("");
   const [states, setStates] = useState({});
   const [detail, setDetail] = useState(null);
   const [document, setDocument] = useState(null);
   const [jobs, setJobs] = useState([]);
-  const [decision, setDecision] = useState("ACCEPT");
+  const [decision, setDecision] = useState("");
   const [reason, setReason] = useState("");
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(true);
@@ -397,7 +397,7 @@ export default function FileApprovalModal({
   useEffect(() => {
     let active = true;
     setDocument(null); setDetail(null); setJobs([]); setDetailError("");
-    setDecision("ACCEPT"); setReason("");
+    setDecision(""); setReason("");
     if (!documentId) { setDetailLoading(false); return; }
     setDetailLoading(true);
     Promise.allSettled([
@@ -408,7 +408,7 @@ export default function FileApprovalModal({
       if (review.status === "fulfilled" && review.value.document_id === documentId) {
         setDetail(review.value);
         const old = review.value.triage_decision;
-        setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : "ACCEPT");
+        setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : "");
         setReason(review.value.triage_reason || "");
       }
       if (history.status === "fulfilled") setJobs(history.value?.items || []);
@@ -435,7 +435,7 @@ export default function FileApprovalModal({
   const triageableIds = new Set(triageableRows.map((item) => item.submission_id));
   const selectedBulkRows = (manifest?.items || []).filter((item) =>
     selectedSubmissionIds.includes(item.submission_id) && triageableIds.has(item.submission_id));
-  const canBulkTriage = Boolean(scope && !loading && !busy && selectedBulkRows.length > 0 &&
+  const canBulkTriage = Boolean(scope && bulkDecision && !loading && !busy && selectedBulkRows.length > 0 &&
     selectedBulkRows.length === selectedSubmissionIds.length &&
     (bulkDecision === "ACCEPT" || bulkReason.trim()));
 
@@ -445,7 +445,7 @@ export default function FileApprovalModal({
 
   async function submit(event) {
     event.preventDefault();
-    if (!canTriage) return;
+    if (!canTriage || !decision) return;
     setBusy(true); setNotice(""); setError("");
     try {
       await saveTriage(batchId, documentId, decision, reason);
@@ -461,7 +461,7 @@ export default function FileApprovalModal({
 
   async function submitBulk(event) {
     event.preventDefault();
-    if (!canBulkTriage) return;
+    if (!canBulkTriage || !bulkDecision) return;
     setBusy(true); setNotice(""); setError("");
     const results = await Promise.allSettled(selectedBulkRows.map((item) =>
       saveTriage(batchId, item.document_id, bulkDecision, bulkReason)));
@@ -519,7 +519,8 @@ export default function FileApprovalModal({
             </label>
             <label>Quyết định cho các file đã chọn
               <select value={bulkDecision} onChange={(event) => setBulkDecision(event.target.value)}
-                disabled={busy}>
+                disabled={busy} required>
+                <option value="">-- Chọn quyết định --</option>
                 {TRIAGE_OPTIONS.map(([key, name]) =>
                   <option key={key} value={key}>{name}</option>)}
               </select>
@@ -621,7 +622,8 @@ export default function FileApprovalModal({
             {canTriage && (
               <form onSubmit={submit} className="g97-form">
                 <label>Quyết định tiếp nhận
-                  <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+                  <select value={decision} onChange={(e) => setDecision(e.target.value)} required>
+                    <option value="">-- Chọn quyết định --</option>
                     {TRIAGE_OPTIONS.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
                   </select>
                 </label>
@@ -629,7 +631,7 @@ export default function FileApprovalModal({
                   <textarea rows={3} maxLength={1000} required={decision !== "ACCEPT"}
                     value={reason} onChange={(e) => setReason(e.target.value)} />
                 </label>
-                <button type="submit" disabled={busy || (decision !== "ACCEPT" && !reason.trim())}>
+                <button type="submit" disabled={busy || !decision || (decision !== "ACCEPT" && !reason.trim())}>
                   Lưu quyết định
                 </button>
                 <p>Hệ thống tự định tuyến reviewer queue; Requester không quyết định kết quả chuyên môn.</p>
