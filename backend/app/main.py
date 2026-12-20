@@ -611,9 +611,10 @@ def verify_document(document_id: str, db: Session = Depends(get_db), user: User 
 def download_original(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     cid = audit.correlation()
     doc = _access_document(db, user, document_id, cid, "original_downloaded")
-    if doc.status == State.QUARANTINED:
-        _document_access_event(db, doc, user, cid, "original_downloaded", "denied", error_code="quarantined")
-        exc = ApiError("quarantined")
+    if doc.status in (State.QUARANTINED, State.REJECTED):
+        _document_access_event(db, doc, user, cid, "original_downloaded", "denied",
+                               error_code="ownership_blocked")
+        exc = ApiError("not_found")
         exc.correlation_id = cid
         raise exc
     try:
@@ -733,8 +734,14 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
         in_scope.append(Submission.actor == user.name)
     rows = db.execute(select(Submission, Document.status).outerjoin(Document, Submission.document_id == Document.id)
                       .where(*in_scope).order_by(Submission.received_at)).all()
-    counts = dict(db.execute(select(Submission.outcome, func.count()).where(*in_scope)
-                             .group_by(Submission.outcome)).all())
+    counts: dict[str, int] = {}
+    for submission, status in rows:
+        outcome = (
+            "rejected" if status == "rejected"
+            else "quarantined" if status == "quarantined"
+            else submission.outcome
+        )
+        counts[outcome] = counts.get(outcome, 0) + 1
     audit.record(db, client_id=batch.client_id, actor=user.name, cid=cid,
                  action="manifest_accessed", entity_type="batch", entity_id=batch.id)
     db.commit()
