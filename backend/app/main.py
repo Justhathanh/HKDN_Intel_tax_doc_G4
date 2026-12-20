@@ -231,12 +231,11 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
         db.commit()
         raise ApiError(verdict.reason, sub.id)
 
-    # Deduplication nằm trong đúng Client, TaxEntity và Engagement. Cùng bytes nhưng
-    # khác pháp nhân/hồ sơ là ngữ cảnh ownership và workflow khác, không dùng Document cũ.
+    # Deduplication nằm trong đúng Client và TaxEntity. Cùng bytes nhưng khác pháp nhân
+    # là ngữ cảnh ownership khác, không được dùng lại Document cũ.
     existing = db.scalar(select(Document).where(
         Document.client_id == batch.client_id,
         Document.entity_id == batch.entity_id,
-        Document.engagement_id == batch.engagement_id,
         Document.sha256 == digest))
     if existing is not None:
         sub.document_id = existing.id
@@ -301,7 +300,7 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
             db.commit()
             raise ApiError(sub.reason, sub.id, existing.id)
 
-        sub.outcome, sub.reason = "duplicate", "same_hash_in_client_entity_engagement"
+        sub.outcome, sub.reason = "duplicate", "same_hash_in_client_entity"
         _upload_event(db, batch, user, cid, sub.outcome, sub)
         db.commit()
         return _receipt(sub, existing, True, 200)
