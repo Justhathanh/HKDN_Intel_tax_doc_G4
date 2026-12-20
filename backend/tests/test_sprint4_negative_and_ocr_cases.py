@@ -198,3 +198,29 @@ def test_revoked_user_token_immediately_blocked_from_batch_creation(api):
         headers=bearer,
     )
     assert blocked_res.status_code in (403, 404)
+
+def test_submission_history_does_not_rewrite_upload_outcome(api):
+    client_id, batch_id = _setup_client_and_batch(api, "Cty History", "0108877665", "ENG-S4-HISTORY")
+    headers = {"X-User": "sprint4.tester", "X-Client-Ids": client_id, "Idempotency-Key": "history-preserve-1"}
+    uploaded = api.post(f"/batches/{batch_id}/documents", headers=headers,
+                        files={"file": ("invoice.xml", SAMPLE_XML, "application/xml")})
+    assert uploaded.status_code == 201
+    document_id = uploaded.json()["document_id"]
+    with SessionLocal() as db:
+        document = db.get(Document, document_id)
+        job = db.scalar(select(ProcessingJob).where(ProcessingJob.document_id == document_id))
+        document.status = "quarantined"
+        job.error_code = "client_tax_id_unverified"
+        db.commit()
+    manifest = api.get(f"/batches/{batch_id}/manifest", headers=headers)
+    assert manifest.status_code == 200
+    item = manifest.json()["items"][0]
+    assert item["outcome"] == "accepted"
+    assert item["status"] == "quarantined"
+    assert item["file_name"] == "invoice.xml"
+    assert item["document_id"] is None
+    assert manifest.json()["by_outcome"] == {"accepted": 1}
+    history = api.get("/submissions", headers=headers)
+    row = next(x for x in history.json()["items"] if x["submission_id"] == item["submission_id"])
+    assert row["outcome"] == "accepted"
+    assert row["status"] == "quarantined"
