@@ -204,6 +204,8 @@ def set_review_state(db: Session, document: Document, *, actor: str, action: str
 def apply_routing(db: Session, document: Document, *, actor: str, correlation_id: str | None = None,
                   force: bool = False) -> str | None:
     """Tính lại queue và lưu. Hồ sơ đã gửi Manager / đã duyệt chỉ đổi khi `force` (Manager trả về)."""
+    if document.status in ("rejected", "quarantined"):
+        return None
     if document.review_status in LOCKED_REVIEW_STATUSES and not force:
         return None
     queue, reason = compute_queue(db, document)
@@ -227,7 +229,7 @@ def route_after_job(session_factory, job_id: str, actor: str = "worker") -> None
         if job.status == jobs.JobStatus.FAILED:
             return  # còn lần thử tự động: chưa kết luận
         document = db.get(Document, job.document_id)
-        if document is None:
+        if document is None or document.status in ("rejected", "quarantined"):
             return
         apply_routing(db, document, actor=actor, correlation_id=job.correlation_id)
         db.commit()
