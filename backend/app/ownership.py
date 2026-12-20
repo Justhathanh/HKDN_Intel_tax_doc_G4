@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from .domain_models import TaxEntity
 from .models import Client, Document
-from .ocr_invoice_parser import threshold_for_field
+from .ocr_invoice_parser import ownership_tax_id_threshold
 
 TAX_ID_RE = re.compile(r"^(?:\d{10}(?:-\d{3})?|\d{12})$")
 
@@ -69,14 +69,14 @@ def verify_invoice_ownership(db: Session, document: Document, fields) -> Ownersh
         values: set[str] = set()
         has_conflict = any(getattr(field, "field_status", None) == "conflict" for field in candidates)
         for field in candidates:
-            if getattr(field, "field_status", None) != "present":
+            if getattr(field, "field_status", None) not in {"present", "needs_review"}:
                 continue
             value = normalize_tax_id(getattr(field, "normalized_value", None))
             method = getattr(field, "extraction_method", None)
             confidence = getattr(field, "confidence", None)
             # OCR must provide a confidence score at the critical-field threshold.
             confidence_ok = method != "ocr" or (
-                confidence is not None and float(confidence) >= threshold_for_field(name)
+                confidence is not None and float(confidence) >= ownership_tax_id_threshold()
             )
             if value is not None and confidence_ok:
                 values.add(value)
