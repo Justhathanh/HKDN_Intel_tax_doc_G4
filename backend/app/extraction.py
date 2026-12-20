@@ -79,7 +79,8 @@ def save_xml_result(db: Session, job: ProcessingJob, document: Document, result:
                         extractor_name=PARSER_NAME, extractor_version=PARSER_VERSION, status="succeeded",
                         finished_at=_now(),
                         metadata_json={"mapping_version": result.mapping_version,
-                                       "schema_passed": result.schema_check.passed})
+                                       "schema_passed": result.schema_check.passed,
+                                       "schema_verified": result.mapping_version != "thtax-synthetic-internal-v1"})
     db.add(run)
     db.flush()
     for field in result.fields:
@@ -446,8 +447,6 @@ def extract_processor(
     except JobError:
         raise
     except XmlParseError as err:
-        if err.code in {"xml_malformed", "xml_unsupported_variant", "xml_schema_invalid"}:
-            raise JobError("client_tax_id_unverified") from err
         db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
                              extractor_name=PARSER_NAME, extractor_version=PARSER_VERSION, status="failed",
                              finished_at=_now(), error_code=err.code))
