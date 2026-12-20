@@ -330,6 +330,9 @@ function Dashboard({ me, menus }) {
 function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
   const [inspection, setInspection] = useState(null);
   const isRequester = (me?.engagements || []).some((scope) => scope.roles?.includes("requester"));
+  const visibleResults = activeBatch?.id
+    ? results.filter((item) => String(item.batchId) === String(activeBatch.id))
+    : results.filter((item) => item.local);
 
   function refreshInspectionResults(batchId) {
     apiRequest(`/batches/${encodeURIComponent(batchId)}/manifest`)
@@ -796,11 +799,11 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         )}
       </div>
 
-      {results.length > 0 && (
+      {visibleResults.length > 0 && (
         <div className="panel">
           <h2>Kết quả tiếp nhận</h2>
 
-          {results.map((item, index) => (
+          {visibleResults.map((item, index) => (
             <div className="file" key={`${resultKey(item)}-${index}`}>
               <strong>{item.file}</strong>
               <span>
