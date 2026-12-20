@@ -25,7 +25,7 @@ function ApprovalDocumentModal({ batchId, item, onClose, onChanged }) {
       setLoading(true);
       setError("");
       try {
-        const [doc, result, original] = await Promise.all([
+        const [doc, result, rawOriginal] = await Promise.all([
           apiRequest(`/documents/${encodeURIComponent(item.document_id)}`),
           getDocumentExtraction(item.document_id),
           getDocumentOriginal(item.document_id, controller.signal),
@@ -34,6 +34,7 @@ function ApprovalDocumentModal({ batchId, item, onClose, onChanged }) {
         setDocument(doc);
         setExtraction(result);
         const mime = (doc.mime_type || "").toLowerCase();
+        const original = new Blob([rawOriginal], { type: doc.mime_type || rawOriginal.type });
         if (mime.includes("xml")) {
           setXmlText(await original.text());
         } else {
