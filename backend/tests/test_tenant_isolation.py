@@ -43,6 +43,13 @@ ID_ROUTES = {
         "patch", f"/documents/{t['document']}/fields/{t['job']}", {"json": {"value": "1", "reason": "x"}}),
     ("POST", "/documents/{document_id}/submit-review"): lambda t: (
         "post", f"/documents/{t['document']}/submit-review", {"json": {"outcome": "WAITING_MANAGER_APPROVAL"}}),
+    # G4T-33: Manager duyệt / trả hồ sơ
+    ("GET", "/batches/{batch_id}/approval-summary"): lambda t: ("get", f"/batches/{t['batch']}/approval-summary", {}),
+    ("GET", "/batches/{batch_id}/approvals"): lambda t: ("get", f"/batches/{t['batch']}/approvals", {}),
+    ("POST", "/batches/{batch_id}/approve"): lambda t: ("post", f"/batches/{t['batch']}/approve", {"json": {}}),
+    ("POST", "/batches/{batch_id}/return"): lambda t: (
+        "post", f"/batches/{t['batch']}/return",
+        {"json": {"document_ids": [t["document"]], "to": "reviewer", "reason": "x"}}),
 }
 # API mà engagement_manager không phải role thực hiện (Reviewer sửa / gửi), hoặc cần dữ liệu chuẩn bị trước:
 # vẫn test cách ly khách hàng ở trên, còn đường thành công nằm ở file test riêng.
@@ -50,6 +57,8 @@ OWN_PATH_TESTED_ELSEWHERE = {
     ("POST", "/clients/{client_id}/entities"): "chỉ administrator; test ở test_tax_entities.py",
     ("PATCH", "/documents/{document_id}/fields/{field_id}"): "role reviewer; test ở test_review_workflow.py",
     ("POST", "/documents/{document_id}/submit-review"): "role reviewer; test ở test_review_workflow.py",
+    ("POST", "/batches/{batch_id}/approve"): "cần hồ sơ đã review; test ở test_approval.py",
+    ("POST", "/batches/{batch_id}/return"): "cần hồ sơ đã review; test ở test_approval.py",
 }
 # API nhận client_id + engagement_id trong body.
 BODY_CLIENT_ROUTES = {
