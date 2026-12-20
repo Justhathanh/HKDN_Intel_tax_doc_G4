@@ -236,6 +236,7 @@ def document_for(
     user: User,
     document_id: str,
     permission: str | None = None,
+    allow_blocked: bool = False,
 ) -> Document:
     """Kiểm tra quyền đọc và quyền thao tác trên tài liệu."""
 
@@ -255,7 +256,7 @@ def document_for(
 
     # Rejected/quarantined records are not readable as documents, even by an otherwise
     # authorized engagement member. Generic submission history is handled separately.
-    if document.status in ("rejected", "quarantined"):
+    if document.status in ("rejected", "quarantined") and not allow_blocked:
         raise ApiError("not_found")
 
     if permission is not None and permission not in perms:
