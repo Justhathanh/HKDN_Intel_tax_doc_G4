@@ -1,4 +1,4 @@
-"""Handler nhận dạng ký tự quang học (OCR) cho trang PDF scan và ảnh JPG/PNG (G4T-90).
+"""Handler nhận dạng ký tự quang học (OCR) cho trang PDF scan và ảnh JPG/PNG (G4T-90, G4T-96).
 
 Tuân thủ:
 - Không ghi đè hay sửa bản gốc; mọi bước render và tiền xử lý ảnh thực hiện trên working copy trong RAM.
@@ -12,7 +12,7 @@ import shutil
 import time
 import unicodedata
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from PIL import Image
 
@@ -20,7 +20,7 @@ from .jobs import JobError
 from .ocr_preprocessing import preprocess_image_bytes
 
 OCR_ENGINE_NAME = "tesseract-ocr"
-OCR_ENGINE_VERSION = "0.1.0"
+OCR_ENGINE_VERSION = "0.2.0"
 MIN_OCR_CHARS = 5
 
 
@@ -42,13 +42,14 @@ class OcrPageResult:
     has_text: bool
     reason: str | None = None
     preprocess_metadata: dict | None = None
+    lines: list[tuple[str, float | None]] = field(default_factory=list)
 
 
-OcrBackendFn = Callable[[Image.Image], tuple[str, float | None]]
+OcrBackendFn = Callable[[Image.Image], tuple]
 
 
 def low_confidence_threshold() -> float:
-    """Ngưỡng độ tin cậy tối thiểu; có thể cấu hình qua biến môi trường (G4T-96)."""
+    """Ngưỡng độ tin cậy tối thiểu toàn trang; có thể cấu hình qua biến môi trường (G4T-96)."""
     return float(os.getenv("OCR_LOW_CONFIDENCE_THRESHOLD", "0.60"))
 
 
@@ -71,14 +72,19 @@ def is_ocr_available() -> bool:
     return shutil.which("tesseract") is not None
 
 
+def _normalize_line(raw: str) -> str:
+    text = unicodedata.normalize("NFC", raw or "")
+    return " ".join(text.split()).strip()
+
+
 def _normalize_text(raw: str) -> str:
     text = unicodedata.normalize("NFC", raw or "")
     lines = [" ".join(line.split()) for line in text.splitlines()]
     return "\n".join(line for line in lines if line).strip()
 
 
-def default_ocr_backend(image: Image.Image) -> tuple[str, float | None]:
-    """Gọi Tesseract OCR mặc định; có thể tiêm (inject) backend khác hoặc mock trong test."""
+def extract_ocr_with_lines(image: Image.Image) -> tuple[str, float | None, list[tuple[str, float | None]]]:
+    """Chạy Tesseract OCR và tính điểm tin cậy cho cả trang lẫn từng dòng văn bản."""
     try:
         import pytesseract
         from pytesseract import Output, TesseractError, TesseractNotFoundError
@@ -94,22 +100,53 @@ def default_ocr_backend(image: Image.Image) -> tuple[str, float | None]:
     except (TesseractNotFoundError, TesseractError, OSError) as exc:
         raise OcrError("ocr_unavailable") from exc
 
-    words: list[str] = []
-    confs: list[float] = []
-    for word, conf in zip(data.get("text", []), data.get("conf", [])):
-        cleaned = (word or "").strip()
+    n_items = len(data.get("text", []))
+    blocks = data.get("block_num", [0] * n_items)
+    pars = data.get("par_num", [0] * n_items)
+    lines_idx = data.get("line_num", [0] * n_items)
+
+    grouped_words: dict[tuple[int, int, int], list[str]] = {}
+    grouped_confs: dict[tuple[int, int, int], list[float]] = {}
+    line_order: list[tuple[int, int, int]] = []
+    all_confs: list[float] = []
+
+    for i in range(n_items):
+        cleaned = (data["text"][i] or "").strip()
         if not cleaned:
             continue
-        words.append(cleaned)
+        key = (int(blocks[i]), int(pars[i]), int(lines_idx[i]))
+        if key not in grouped_words:
+            grouped_words[key] = []
+            grouped_confs[key] = []
+            line_order.append(key)
+        grouped_words[key].append(cleaned)
         try:
-            score = float(conf)
+            score = float(data["conf"][i])
             if score >= 0:
-                confs.append(score / 100.0)
+                norm_score = score / 100.0
+                grouped_confs[key].append(norm_score)
+                all_confs.append(norm_score)
         except (ValueError, TypeError):
             pass
 
-    avg_conf = round(sum(confs) / len(confs), 4) if confs else None
-    return " ".join(words), avg_conf
+    line_results: list[tuple[str, float | None]] = []
+    for key in line_order:
+        line_text = _normalize_line(" ".join(grouped_words[key]))
+        if not line_text:
+            continue
+        l_confs = grouped_confs[key]
+        line_conf = round(sum(l_confs) / len(l_confs), 4) if l_confs else None
+        line_results.append((line_text, line_conf))
+
+    full_text = "\n".join(item[0] for item in line_results)
+    avg_conf = round(sum(all_confs) / len(all_confs), 4) if all_confs else None
+    return full_text, avg_conf, line_results
+
+
+def default_ocr_backend(image: Image.Image) -> tuple[str, float | None]:
+    """Gọi Tesseract OCR mặc định; có thể tiêm (inject) backend khác hoặc mock trong test."""
+    full_text, avg_conf, _ = extract_ocr_with_lines(image)
+    return full_text, avg_conf
 
 
 def run_ocr_on_image_bytes(
@@ -126,8 +163,20 @@ def run_ocr_on_image_bytes(
     except JobError as exc:
         raise OcrError(exc.code) from exc
 
-    raw_text, confidence = backend(prep.working_image)
-    text = _normalize_text(raw_text)
+    if backend is default_ocr_backend:
+        raw_text, confidence, line_entries = extract_ocr_with_lines(prep.working_image)
+        text = _normalize_text(raw_text)
+    else:
+        backend_out = backend(prep.working_image)
+        if len(backend_out) == 3:
+            raw_text, confidence, raw_lines = backend_out
+            text = _normalize_text(raw_text)
+            line_entries = [(_normalize_line(lt), lc) for lt, lc in raw_lines if _normalize_line(lt)]
+        else:
+            raw_text, confidence = backend_out
+            text = _normalize_text(raw_text)
+            line_entries = [(line, confidence) for line in text.splitlines() if line]
+
     char_count = len([c for c in text if not c.isspace()])
     conf_threshold = low_confidence_threshold() if threshold is None else threshold
     if char_count < MIN_OCR_CHARS:
@@ -140,6 +189,7 @@ def run_ocr_on_image_bytes(
             has_text=False,
             reason="ocr_empty_text",
             preprocess_metadata=prep.to_metadata(),
+            lines=line_entries,
         )
     return OcrPageResult(
         page_number=page_number,
@@ -150,6 +200,7 @@ def run_ocr_on_image_bytes(
         has_text=True,
         reason="low_confidence" if (confidence is not None and confidence < conf_threshold) else None,
         preprocess_metadata=prep.to_metadata(),
+        lines=line_entries,
     )
 
 
@@ -212,4 +263,3 @@ def ocr_pdf_pages(
             threshold=threshold,
         )
     return results
-    

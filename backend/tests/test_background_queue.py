@@ -127,9 +127,8 @@ def test_worker_processes_queued_job_and_verifies_original(tmp_path, monkeypatch
         assert job.processor_version.startswith("xml-parser ")
         runs = db.scalars(select(ExtractionRun).where(ExtractionRun.job_id == job.id)).all()
         assert len(runs) == 1 and runs[0].status == "succeeded"
-        # Trạng thái tài liệu (received -> processing -> needs_review) chưa đổi: phần chuyển trạng thái
-        # tài liệu của worker (G4T-67 mục 6) chưa làm.
-        assert doc.status == State.RECEIVED
+        # Trạng thái tài liệu chuyển sang NEEDS_REVIEW sau khi worker xử lý xong (G4T-5).
+        assert doc.status == State.NEEDS_REVIEW
 
 
 def test_worker_rejects_non_invoice_xml_instead_of_false_success(tmp_path, monkeypatch, caplog):
@@ -205,3 +204,4 @@ def test_worker_logs_safe_retry_metadata(tmp_path, monkeypatch, caplog):
             "status=failed error_code=ocr_unavailable will_retry=True"
         )
         assert records[0].exc_info is None
+        
