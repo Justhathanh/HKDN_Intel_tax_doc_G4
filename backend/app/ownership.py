@@ -91,7 +91,15 @@ def verify_invoice_ownership(db: Session, document: Document, fields) -> Ownersh
     # Dataset Generator có biến thể issuer/recipient thay cho seller/buyer.
     # Chỉ dùng Recipient làm buyer khi KHÔNG có Buyer đáng tin cậy; nếu có cả hai,
     # MST người nhận không được thay thế MST pháp nhân mua hàng.
-    if not reliable.get("buyer_tax_id") and reliable.get("recipient_tax_id"):
+    buyer_observed_value = any(
+        getattr(field, "raw_value", None)
+        for field in by_name.get("buyer_tax_id", [])
+    )
+    if (
+        not reliable.get("buyer_tax_id")
+        and not buyer_observed_value
+        and reliable.get("recipient_tax_id")
+    ):
         party_values["buyer_tax_id"] = party_values["recipient_tax_id"]
         reliable["buyer_tax_id"] = True
 
