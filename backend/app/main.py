@@ -221,8 +221,8 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
         db.commit()
         raise ApiError(verdict.reason, sub.id)
 
-    # Deduplication phải nằm trong đúng pháp nhân. Cùng bytes nhưng Client có nhiều
-    # TaxEntity là các ngữ cảnh ownership khác nhau, không được dùng lại Document cũ.
+    # Deduplication nằm trong đúng Client, TaxEntity và Engagement. Cùng bytes nhưng
+    # khác pháp nhân/hồ sơ là ngữ cảnh ownership và workflow khác, không dùng Document cũ.
     existing = db.scalar(select(Document).where(
         Document.client_id == batch.client_id,
         Document.entity_id == batch.entity_id,
