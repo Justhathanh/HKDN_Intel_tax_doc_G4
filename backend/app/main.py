@@ -28,6 +28,8 @@ from .authz import (
     batch_for,
     can_read_all,
     client_for,
+    client_ids_with_access,
+    system_permissions,
     document_for,
     job_for,
     visible_documents_condition,
@@ -333,8 +335,9 @@ def list_tax_entities(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    """Danh sách pháp nhân và MST; chỉ administrator có quyền quản lý entity."""
-    client_for(db, user, client_id, ENTITY_MANAGE)
+    """Danh sách pháp nhân/MST trong phạm vi client được giao; Admin có thể xem toàn bộ."""
+    if ENTITY_MANAGE not in system_permissions(user) and client_id not in client_ids_with_access(user):
+        raise ApiError("not_found")
     rows = db.scalars(
         select(TaxEntity)
         .where(TaxEntity.client_id == client_id)
