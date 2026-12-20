@@ -21,6 +21,8 @@ import { apiRequest } from "../services/api";
 import { createBatch, listClients } from "../services/clientService";
 import { ACCEPT, messageFor, uploadDocument, validateFile } from "../uploadDocument";
 import Clients from "../pages/Clients/Clients";
+import ClassificationPanel from "../pages/DocumentDetail/ClassificationPanel";
+import { getClassification } from "../pages/DocumentDetail/classification.js";
 import "../styles/portal.css";
 
 const icons = {
@@ -810,6 +812,7 @@ function DocumentDetail({ item, onClose }) {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [classificationUnavailable, setClassificationUnavailable] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -817,6 +820,10 @@ function DocumentDetail({ item, onClose }) {
     async function load() {
       setLoading(true);
       setError("");
+      setDocument(null);
+      setExtraction(null);
+      setJobs([]);
+      setClassificationUnavailable(false);
 
       const id = encodeURIComponent(item.document_id);
 
@@ -835,6 +842,10 @@ function DocumentDetail({ item, onClose }) {
       if (results[1].status === "fulfilled") {
         setExtraction(results[1].value);
       }
+
+      setClassificationUnavailable(
+        results[0].status === "rejected" || results[1].status === "rejected"
+      );
 
       if (results[2].status === "fulfilled") {
         setJobs(results[2].value?.items || []);
@@ -900,6 +911,11 @@ function DocumentDetail({ item, onClose }) {
 
       {!loading && (
         <>
+          <ClassificationPanel
+            classification={getClassification(item.document_id, document, extraction)}
+            unavailable={classificationUnavailable}
+          />
+
           <h3>Kết quả trích xuất OCR</h3>
 
           {!run ? (
@@ -1157,6 +1173,7 @@ function DocumentsPage() {
 
       {selected && (
         <DocumentDetail
+          key={selected.document_id}
           item={selected}
           onClose={() => setSelected(null)}
         />
@@ -1277,6 +1294,7 @@ function ProcessingHistoryPage() {
 
       {selected && (
         <DocumentDetail
+          key={selected}
           item={{ document_id: selected, file_name: rows.find((row) => row.document_id === selected)?.file_name }}
           onClose={() => setSelected(null)}
         />

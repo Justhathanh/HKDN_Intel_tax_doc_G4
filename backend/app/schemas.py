@@ -237,3 +237,10 @@ class DocumentStatusOut(BaseModel):
     latest_error: JobErrorOut | None
     events: list[StateEventOut]
     
+
+class IntegrityOut(BaseModel):
+    document_id: str
+    sha256: str
+    integrity: str
+    signature_status: str
+    

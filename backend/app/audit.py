@@ -8,11 +8,13 @@
 """
 import logging
 from typing import NoReturn
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
-from .domain_models import AuditLog
+from .domain_models import ApprovalRecord, AuditLog, ReviewCase, ReviewChange
+from .models import Document, StateEvent
 from .errors import ApiError
 
 logger = logging.getLogger("thtax.audit")
@@ -119,3 +121,69 @@ def reject_with_audit(
               correlation_id=correlation_id)
     exc.correlation_id = correlation_id
     raise exc
+
+
+# Sprint 4 – metadata-only helpers for document and worker events; preserve the PR #37 API.
+def correlation(value=None):
+    try:
+        return str(UUID(str(value)))
+    except (ValueError, TypeError, AttributeError):
+        return str(uuid4())
+
+
+def record(db, *, client_id, actor, action, entity_type, entity_id, cid,
+           outcome="success", **metadata):
+    # Callers must supply only server-derived ids, enum codes and counters.
+    # Unknown metadata keys are rejected rather than persisting arbitrary payloads.
+    allowed = {"document_id", "job_id", "submission_id", "batch_id",
+               "attempt_no", "from_state", "to_state", "error_code",
+               "sha256", "size", "retry_of_job_id", "will_retry",
+               "review_case_id", "approval_id", "replay", "signature_status"}
+    if not metadata.keys() <= allowed:
+        raise ValueError("Unsupported audit metadata")
+    return add_audit(db, client_id=client_id, actor=actor, action=action,
+                     entity_type=entity_type, entity_id=str(entity_id),
+                     correlation_id=correlation(cid), outcome=outcome, data=metadata)
+
+
+def denied(action, cid, code):
+    # No attacker-controlled resource identifier, token, file name or tenant lookup.
+    logger.warning("security_denied action=%s correlation_id=%s error_code=%s", action, cid, code)
+
+
+@event.listens_for(Session, "after_flush")
+def audit_workflow_records(db, flush_context):
+    """Hook actual persisted workflow records; never copy review text or reason.
+    Uses the same transaction, including if another module adds a review record.
+    """
+    connection = db.connection()
+    for item in tuple(db.new):
+        if isinstance(item, StateEvent):
+            tenant = connection.scalar(select(Document.client_id).where(Document.id == item.document_id))
+            if tenant:
+                action, kind, resource = "document_state_changed", "document", item.document_id
+                metadata = {"from_state": item.from_state, "to_state": item.to_state}
+            else:
+                continue
+        elif isinstance(item, ReviewChange):
+            case = connection.execute(select(ReviewCase.client_id, ReviewCase.document_id)
+                                      .where(ReviewCase.id == item.review_case_id)).first()
+            if not case:
+                continue
+            tenant, document_id = case
+            action, kind, resource = "document_reviewed", "document", document_id
+            metadata = {"review_case_id": item.review_case_id}
+        elif isinstance(item, ApprovalRecord):
+            tenant, resource = item.client_id, item.document_id
+            if item.decision not in ("approved", "rejected", "approve", "reject"):
+                continue
+            action = "document_approved" if item.decision in ("approved", "approve") else "document_rejected"
+            kind = "document"
+            metadata = {"approval_id": item.id}
+        else:
+            continue
+        connection.execute(AuditLog.__table__.insert().values(
+            client_id=tenant, actor=item.actor, action=action,
+            entity_type=kind, entity_id=resource,
+            correlation_id=correlation(db.info.get("audit_correlation_id")),
+            after_data={"outcome": "success", **metadata}))

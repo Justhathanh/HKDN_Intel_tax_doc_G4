@@ -18,6 +18,13 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://thtax:${POSTGRES_PASSWORD:-dev_only_change_me}@db/thtax
       ORIGINALS_DIR: /data/originals
+      ORIGINALS_BACKEND: ${ORIGINALS_BACKEND:-local}
+      ORIGINALS_S3_ENDPOINT: ${ORIGINALS_S3_ENDPOINT:-}
+      ORIGINALS_S3_BUCKET: ${ORIGINALS_S3_BUCKET:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
       # G4T-94: mặc định đăng nhập bằng tài khoản + mật khẩu (POST /auth/login), token ký HS256 bằng AUTH_JWT_SECRET.
       # Dùng Keycloak: `docker compose --profile keycloak up` và đặt trong .env:
       #   AUTH_JWKS_URL=http://keycloak:8080/realms/thtax/protocol/openid-connect/certs
@@ -61,6 +68,13 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://thtax:${POSTGRES_PASSWORD:-dev_only_change_me}@db/thtax
       ORIGINALS_DIR: /data/originals
+      ORIGINALS_BACKEND: ${ORIGINALS_BACKEND:-local}
+      ORIGINALS_S3_ENDPOINT: ${ORIGINALS_S3_ENDPOINT:-}
+      ORIGINALS_S3_BUCKET: ${ORIGINALS_S3_BUCKET:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      AWS_SESSION_TOKEN: ${AWS_SESSION_TOKEN:-}
+      AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-us-east-1}
       QUEUE_POLL_INTERVAL: "1.0"
     volumes:
       - originals:/data/originals:ro

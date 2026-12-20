@@ -3,6 +3,12 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 ERRORS: dict[str, tuple[int, str]] = {
+    "original_storage_unavailable": (503, "Kho bản gốc tạm thời không khả dụng."),
+    "image_too_large": (422, "Kích thước ảnh vượt giới hạn cho phép."),
+    "original_tampered": (409, "Mã băm bản gốc không khớp; đã dừng truy cập."),
+    "original_missing": (409, "Không tìm thấy bản gốc trong kho lưu trữ."),
+    "original_storage_conflict": (500, "Không thể xác minh kho lưu bản gốc."),
+    "duplicate_entity_conflict": (409, "Tài liệu trùng thuộc pháp nhân khác trong khách hàng."),
     "duplicate_tax_id": (409, "Mã số thuế đã tồn tại trong khách hàng."),
     "unauthenticated": (401, "Bạn chưa đăng nhập."),
     "forbidden": (403, "Bạn không có quyền thực hiện thao tác này."),
