@@ -353,3 +353,11 @@ def test_unverified_invoice_is_quarantined_without_persisting_extraction(api, wo
                          .where(ExtractionRun.document_id == document_id)) == 0
     assert api.get(f"/documents/{document_id}/review", headers=bearer("rev-a")).status_code == 404
     assert api.get(f"/documents/{document_id}/original", headers=bearer("rev-a")).status_code == 404
+
+
+def test_requester_can_list_tax_entities_only_inside_assigned_client(api, world):
+    own = api.get(f"/clients/{world['client']['A']}/entities", headers=bearer("req-a"))
+    foreign = api.get(f"/clients/{world['client']['B']}/entities", headers=bearer("req-a"))
+    assert own.status_code == 200, own.text
+    assert len(own.json()) >= 1
+    assert foreign.status_code == 404
