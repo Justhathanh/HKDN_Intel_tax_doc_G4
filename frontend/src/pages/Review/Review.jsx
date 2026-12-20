@@ -356,6 +356,8 @@ useEffect(() => {
             </div>
 
       {selectedDocument && (
+        <div className="review-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setSelectedDocument(null); }}>
+        <div className="review-modal" role="dialog" aria-modal="true" aria-label="Chi tiết kiểm duyệt">
         <ReviewDetail
           key={selectedDocument.document_id}
           document={selectedDocument}
@@ -365,6 +367,8 @@ useEffect(() => {
             setRefresh((value) => value + 1);
           }}
         />
+        </div>
+        </div>
       )}
 
     </section>
