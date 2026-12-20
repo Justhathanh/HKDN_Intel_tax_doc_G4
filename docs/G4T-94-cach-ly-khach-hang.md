@@ -172,17 +172,22 @@ Script hỏi mật khẩu quản trị Keycloak (mặc định dev ở `KEYCLOAK
 cho các tài khoản demo (tối thiểu 12 ký tự, có chữ hoa, chữ thường, chữ số). Không có mật khẩu nào lưu trong repo;
 mật khẩu demo gửi riêng cho từng người, không gửi trong nhóm. Chạy lại được nhiều lần, phần đã có thì bỏ qua.
 
-Bộ tài khoản theo phân công của Thành (09/12), engagement `DEMO-2026`. Ba công ty là bên mua trong dataset G4T-42 (tên và
-MST giả lập), nên mỗi requester upload được hóa đơn của chính công ty mình (hóa đơn 01, 02, 05):
+Bộ tài khoản theo phân công, engagement `DEMO-2026`. Ba công ty demo phải đồng bộ với
+`DEFAULT_COMPANIES` của Dataset Generator; tên pháp lý là tên hiển thị chính, MST giữ nguyên dạng chuỗi:
 
-| Tên đăng nhập | Role | Phạm vi |
-|---|---|---|
-| `demo.requester1` | requester (người gửi chứng từ) | chỉ CÔNG TY TNHH PHẦN MỀM MẪU THỬ THĂNG LONG (0108877665) |
-| `demo.requester2` | requester | chỉ CÔNG TY CỔ PHẦN XÂY DỰNG MẪU THỬ KHANG ĐIỀN (0317665544) |
-| `demo.requester3` | requester | chỉ CÔNG TY CỔ PHẦN LOGISTICS MẪU THỬ HẢI PHÒNG (0201889900) |
-| `demo.reviewer` | reviewer (kiểm tra, xác nhận dữ liệu) | cả 3 công ty |
-| `demo.manager` | engagement_manager (quản lý engagement, xung đột, ngoại lệ) | cả 3 công ty |
-| `demo.admin` | administrator (quản trị hệ thống) | xem tổng quát mọi công ty, tạo công ty, cấp quyền; không mặc định xem hồ sơ |
+| Tài khoản | Tên pháp lý hiển thị | MST | Phạm vi |
+|---|---|---|---|
+| `demo.requester1` | CÔNG TY TNHH THƯƠNG MẠI MẪU A (DỮ LIỆU GIẢ LẬP) | `9901111222` | chỉ Công ty A |
+| `demo.requester2` | CÔNG TY CỔ PHẦN DỊCH VỤ MẪU B (DỮ LIỆU GIẢ LẬP) | `9902222333` | chỉ Công ty B |
+| `demo.requester3` | CÔNG TY TNHH SẢN XUẤT MẪU C (DỮ LIỆU GIẢ LẬP) | `9903333444` | chỉ Công ty C |
+| `demo.reviewer` | — | — | cả 3 công ty |
+| `demo.manager` | — | — | cả 3 công ty |
+| `demo.admin` | — | — | quản trị toàn hệ thống; không mặc định xem nội dung chứng từ |
+
+Script seed đồng bộ `clients.name`, `clients.tax_id` và TaxEntity đang hoạt động.
+TaxEntity cũ được giữ nguyên để bảo toàn liên kết chứng từ lịch sử và chuyển inactive; không sửa MST của
+entity mà chứng từ cũ đang tham chiếu. Grant requester demo ở engagement `DEMO-2026` được thu hồi theo
+`revoked_at` nếu thuộc công ty cũ, sau đó cấp đúng công ty A/B/C.
 
 Lần đăng nhập đầu, mỗi tài khoản phải quét mã QR bằng app OTP (Google/Microsoft Authenticator). `--skip-mfa` chỉ dùng
 khi test giao diện cục bộ, không dùng cho buổi demo.
