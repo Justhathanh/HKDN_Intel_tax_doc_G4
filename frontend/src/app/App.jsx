@@ -819,9 +819,10 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
           onSupplement={(batch) => {
             setClientId(batch.client_id);
             setEngagementId(batch.engagement_id);
-            setEntityId(batch.entity_id || "");
+            setEntityId(batch.entity_id || entities[batch.client_id]?.find((entity) => entity.is_active)?.id || "");
             setFiles([]);
-            setActiveBatch({ id: batch.batch_id, clientId: batch.client_id, engagementId: batch.engagement_id, entityId: batch.entity_id || "" });
+            setActiveBatch({ id: batch.batch_id, clientId: batch.client_id, engagementId: batch.engagement_id,
+              entityId: batch.entity_id || entities[batch.client_id]?.find((entity) => entity.is_active)?.id || "" });
             setInspection(null);
           }}
         />
@@ -1310,7 +1311,8 @@ function DocumentsPage({ me, setActiveBatch }) {
           onClose={() => setInspection(null)}
           onChanged={() => { load(); if (returned) loadReturned(returnedOffset); }}
           onSupplement={(batch) => {
-            setActiveBatch({ id: batch.batch_id, clientId: batch.client_id, engagementId: batch.engagement_id });
+            setActiveBatch({ id: batch.batch_id, clientId: batch.client_id, engagementId: batch.engagement_id,
+              entityId: batch.entity_id || "" });
             setInspection(null);
             navigate("/upload");
           }}
