@@ -147,7 +147,7 @@ _ADDRESS_RE = re.compile(
     re.IGNORECASE,
 )
 _RECIPIENT_NAME_RE = re.compile(
-    r"(?:đơn\s+vị\s+nhận(?:\s*/\s*người\s+nộp)?(?:\s*/\s*người\s+mua)?|"
+    r"(?:đơn\s+vị\s+nhận(?:\s+hàng)?(?:\s*/\s*người\s+nộp)?(?:\s*/\s*người\s+mua)?|"
     r"tên\s+đơn\s+vị\s+nhận(?:\s+hàng)?|đơn\s+vị\s+nhận(?:\s+hàng)?|"
     r"(?:tên\s+)?người\s+nhận(?:\s+hàng)?|(?:tên\s+)?bên\s+nhận(?:\s+hàng)?|recipient)\s*[:\-]?\s*(.+)",
     re.IGNORECASE,
