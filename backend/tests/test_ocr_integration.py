@@ -68,7 +68,7 @@ def test_image_ocr_succeeds_and_saves_extracted_field(api):
     doc_id = _upload(api, SCAN_IMAGE, _official(SCAN_IMAGE), _tax_id(SCAN_IMAGE))
 
     def neutral_ocr(_img):
-        return ("kiem tra ocr", 0.94)
+        return (f"MST: {_tax_id(SCAN_IMAGE)}\\nkiem tra ocr", 0.99)
 
     job_id = worker.process_one(
         SessionLocal,
@@ -82,11 +82,11 @@ def test_image_ocr_succeeds_and_saves_extracted_field(api):
         job = db.get(ProcessingJob, job_id)
         assert job.status == jobs.JobStatus.SUCCEEDED
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
-        assert run.status == "succeeded"
+        assert run.status == "needs_review"
         field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"))
         assert field.extraction_method == "ocr"
-        assert float(field.confidence) == pytest.approx(0.94)
-        assert field.normalized_value == "kiem tra ocr"
+        assert float(field.confidence) == pytest.approx(0.99)
+        assert "kiem tra ocr" in field.normalized_value
 
 
 def test_digital_pdf_skips_ocr_and_keeps_pdf_text_method(api):
@@ -124,7 +124,7 @@ def test_mixed_pdf_uses_pdf_text_and_ocr_by_page(api):
 
     with SessionLocal() as db:
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
-        assert run.status == "succeeded"
+        assert run.status == "needs_review"
         fields = list(db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text")))
         by_page = {f.source_anchor["page_number"]: f for f in fields}
         assert by_page[1].extraction_method == "pdf_text"
@@ -132,7 +132,7 @@ def test_mixed_pdf_uses_pdf_text_and_ocr_by_page(api):
         assert by_page[2].normalized_value == "kiem tra ocr"
 
 
-def test_low_confidence_ocr_marks_run_needs_review(api, monkeypatch):
+def test_low_confidence_ocr_is_quarantined_without_extraction_run(api, monkeypatch):
     monkeypatch.setenv("OCR_LOW_CONFIDENCE_THRESHOLD", "0.75")
     doc_id = _upload(api, SCAN_IMAGE, _official(SCAN_IMAGE), _tax_id(SCAN_IMAGE))
 
@@ -140,13 +140,18 @@ def test_low_confidence_ocr_marks_run_needs_review(api, monkeypatch):
         SessionLocal,
         main.store,
         worker_id="test-worker",
-        processor=lambda j, d: extract_processor(j, d, ocr_backend=lambda _img: ("kiem tra ocr", 0.55)),
+        processor=lambda j, d: extract_processor(
+            j, d, ocr_backend=lambda _img: (f"MST: {_tax_id(SCAN_IMAGE)}\\nkiem tra ocr", 0.55)
+        ),
     )
 
     with SessionLocal() as db:
+        job = db.get(ProcessingJob, job_id)
+        doc = db.get(Document, doc_id)
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
-        assert run.status == "needs_review"
-        assert run.metadata_json["needs_review"] is True
+        assert job.error_code == "client_tax_id_unverified"
+        assert doc.status == "quarantined"
+        assert run is None
 
 
 def test_ocr_transient_error_and_budget_timeout_trigger_retry(api, monkeypatch):
@@ -233,7 +238,8 @@ def test_scan_pages_keep_order_and_original_bytes(api):
     doc_id = _upload(api, "two_scans.pdf", data, _tax_id(SCANNED_PDF))
 
     def read_shape(image):
-        return ("square page" if abs(image.width - image.height) < 5 else "rectangular page", 0.98)
+        shape = "square page" if abs(image.width - image.height) < 5 else "rectangular page"
+        return (f"MST: {_tax_id(SCANNED_PDF)}\\n{shape}", 0.99)
 
     job_id = worker.process_one(
         SessionLocal, main.store, worker_id="qa-49",
@@ -246,7 +252,7 @@ def test_scan_pages_keep_order_and_original_bytes(api):
         assert run is not None and run.status == "succeeded"
         fields = db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id))
         pages = sorted((f.source_anchor["page_number"], f.raw_value) for f in fields)
-        assert pages == [(1, "rectangular page"), (2, "square page")]
+        assert "rectangular page" in pages[0][1] and "square page" in pages[1][1]
         doc = db.get(Document, doc_id)
         assert doc.sha256 == hashlib.sha256(data).hexdigest()
         assert main.store.get(doc.storage_key) == data
@@ -263,10 +269,12 @@ def test_empty_ocr_output_fails_without_inventing_fields(api):
     with SessionLocal() as db:
         job = db.get(ProcessingJob, job_id)
         assert job.status == jobs.JobStatus.DEAD_LETTER
-        assert job.error_code == "parser_error"
+        assert job.error_code == "client_tax_id_unverified"
+        doc = db.get(Document, doc_id)
+        assert doc.status == "quarantined"
         run = db.scalar(select(ExtractionRun).where(
             ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id,
         ))
-        assert run is not None and run.status == "failed"
-        assert db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)) is None
+        assert run is None
+        assert db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)) is None if run else True
         assert main.store.get(db.get(Document, doc_id).storage_key) == data
