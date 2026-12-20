@@ -196,7 +196,6 @@
     flex-direction: column;
   }
 }
-docker compose up -d --build --no-deps frontend
 
 /* G4T-32: Review Detail Workspace */
 
@@ -414,3 +413,10 @@ docker compose up -d --build --no-deps frontend
     min-height: 500px;
   }
 }
+
+/* Reviewer detail modal */
+.review-modal-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(15,23,42,.68)}
+.review-modal{width:min(1500px,96vw);max-height:94vh;overflow:auto;border-radius:14px;background:#f8fafc;box-shadow:0 24px 80px rgba(0,0,0,.3)}
+.review-modal .review-detail{padding:22px}
+.review-modal .review-extracted{max-height:calc(94vh - 170px)}
+@media(max-width:700px){.review-modal-backdrop{padding:6px}.review-modal{width:100%;max-height:98vh}.review-modal .review-detail{padding:12px}}
