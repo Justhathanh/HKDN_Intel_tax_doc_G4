@@ -478,35 +478,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /documents/{document_id}/original:
-    get:
-      tags:
-      - review
-      summary: Get Original
-      description: File gốc (chỉ đọc) để Reviewer đối chiếu.
-      operationId: get_original_documents__document_id__original_get
-      security:
-      - HTTPBearer: []
-      parameters:
-      - name: document_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: Document Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema: {}
-            application/octet-stream: {}
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /documents/{document_id}/fields/{field_id}:
     patch:
       tags:
