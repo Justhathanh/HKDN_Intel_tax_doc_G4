@@ -191,6 +191,16 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
             digest: str | None, size: int, verdict: safety.Verdict, cid=None) -> JSONResponse:
     cid = cid or audit.correlation()
     db.info["audit_correlation_id"] = cid
+    # Serialize same-entity uploads so concurrent identical files cannot race the
+    # scoped unique constraint and create duplicate Documents/ProcessingJobs.
+    if batch.entity_id:
+        locked_entity_id = db.scalar(
+            select(TaxEntity.id)
+            .where(TaxEntity.id == batch.entity_id, TaxEntity.client_id == batch.client_id)
+            .with_for_update()
+        )
+        if locked_entity_id is None:
+            raise ApiError("client_tax_id_unverified")
     prior = db.scalar(select(Submission).where(
         Submission.client_id == batch.client_id, Submission.idempotency_key == key))
     if prior is not None:
@@ -292,7 +302,7 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
             raise ApiError(sub.reason, sub.id, existing.id)
 
         sub.outcome, sub.reason = "duplicate", "same_hash_in_client_entity_engagement"
-        _upload_event(db, batch, user, cid, sub)
+        _upload_event(db, batch, user, cid, sub.outcome, sub)
         db.commit()
         return _receipt(sub, existing, True, 200)
 
