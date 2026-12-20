@@ -389,21 +389,6 @@ def get_review(document_id: str, db: Session = Depends(get_db), user: User = Dep
     return review_detail(db, doc)
 
 
-@router.get("/documents/{document_id}/original", responses={200: {"content": {"application/octet-stream": {}}}})
-def get_original(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """File gốc (chỉ đọc) để Reviewer đối chiếu."""
-    from .main import store  # tránh import vòng; dùng chung kho với API upload
-
-    doc = document_for(db, user, document_id)
-    if doc.status == "quarantined":
-        raise ApiError("quarantined", document_id=doc.id)
-    data = store.get(doc.storage_key)
-    safe_name = doc.original_name.replace('"', "").replace("\r", "").replace("\n", "")
-    return Response(content=data, media_type=doc.mime_type,
-                    headers={"Content-Disposition": f'attachment; filename="{safe_name}"',
-                             "X-Content-Type-Options": "nosniff"})
-
-
 @router.patch("/documents/{document_id}/fields/{field_id}", response_model=ReviewDetailOut)
 def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: Session = Depends(get_db),
                   user: User = Depends(current_user)):
