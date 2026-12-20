@@ -122,10 +122,18 @@ def test_ocr_garbled_output_without_tax_fields_does_not_fabricate_fields(api):
         )
         assert run is not None
         fields = db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)).all()
-        field_keys = {f.field_name for f in fields}
-        # Không tự bịa các trường thuế có cấu trúc từ text rác
-        assert "total_amount" not in field_keys
-        assert "seller_tax_id" not in field_keys
+        fields_by_name = {f.field_name: f for f in fields}
+        # Parser trả về schema trường cố định; trường không tìm thấy phải ở trạng thái missing
+        # và tuyệt đối không có giá trị chuẩn hóa được suy diễn từ text OCR rác.
+        seller_tax_id = fields_by_name["seller_tax_id"]
+        assert seller_tax_id.field_status == "missing"
+        assert seller_tax_id.raw_value is None
+        assert seller_tax_id.normalized_value is None
+
+        for field_name in ("buyer_tax_id", "net_total", "tax_total", "gross_total"):
+            field = fields_by_name[field_name]
+            assert field.field_status == "missing"
+            assert field.normalized_value is None
 
     doc_res = api.get(
         f"/documents/{doc_id}",
