@@ -40,7 +40,7 @@ from .models import Batch, Document, Submission
 router = APIRouter(tags=["review"])
 
 TriageDecision = Literal["ACCEPT", "DUPLICATE", "INVALID", "IRRELEVANT", "NEEDS_RESUBMISSION"]
-QueueName = Literal["READY_FOR_REVIEW", "NEEDS_CORRECTION", "PROCESSING_ERROR", "NEEDS_RESUBMISSION"]
+QueueName = Literal["READY_FOR_REVIEW", "NEEDS_CORRECTION", "PROCESSING_ERROR", "NEEDS_RESUBMISSION", "DONE"]
 SubmitOutcome = Literal["WAITING_MANAGER_APPROVAL", "NEEDS_RESUBMISSION", "PROCESSING_RETRY", "MANUAL_INVESTIGATION"]
 
 
@@ -66,6 +66,17 @@ class TriageIn(BaseModel):
     def _reason_for_rejection(self):
         if self.decision != review.ACCEPT and not (self.reason or "").strip():
             raise ValueError("Cần ghi lý do khi không tiếp nhận hồ sơ (reason).")
+        return self
+
+
+class BulkReviewStateIn(BaseModel):
+    document_ids: list[str] = Field(min_length=1, max_length=100)
+    action: Literal["DONE", "REOPEN"]
+
+    @model_validator(mode="after")
+    def _unique_ids(self):
+        if len(set(self.document_ids)) != len(self.document_ids):
+            raise ValueError("Danh sách document_ids không được trùng lặp.")
         return self
 
 
@@ -376,6 +387,8 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
     ]
     if queue == review.NEEDS_RESUBMISSION:
         where.append(Document.review_status == review.NEEDS_RESUBMISSION)
+    elif queue == review.DONE:
+        where.append(Document.review_status == review.DONE)
     else:
         where.append(Document.review_queue == queue)
     if client_id:
@@ -473,3 +486,29 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
     log_audit(action="review_submitted", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
     return review_detail(db, doc)
+
+@router.post("/review-documents/bulk-state")
+def bulk_review_state(body: BulkReviewStateIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Reviewer đánh dấu Done hoặc mở lại hồ sơ Done để kiểm tra lần cuối."""
+    docs = [document_for(db, user, document_id, DOCUMENT_REVIEW) for document_id in body.document_ids]
+    # Validate toàn bộ trước khi ghi để thao tác bulk có tính nguyên tử.
+    for doc in docs:
+        if doc.status in ("rejected", "quarantined") or doc.review_status in review.LOCKED_REVIEW_STATUSES:
+            raise ApiError("review_not_allowed", document_id=doc.id)
+        if body.action == "DONE":
+            if doc.review_queue not in (review.READY_FOR_REVIEW, review.NEEDS_CORRECTION):
+                raise ApiError("review_not_allowed", document_id=doc.id)
+            run = review.latest_run(db, doc.id)
+            summary = review.summarize_validation(db, doc, run) if run is not None else None
+            if summary is None or summary.blocking or summary.warnings or summary.document_verdict != "passed":
+                raise ApiError("review_blocked", document_id=doc.id)
+        elif doc.review_status != review.DONE:
+            raise ApiError("review_not_allowed", document_id=doc.id)
+    for doc in docs:
+        if body.action == "DONE":
+            review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=None, status=review.DONE, reason="reviewer_marked_done")
+        else:
+            queue, reason = review.compute_queue(db, doc)
+            review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=queue, status=None, reason="reviewer_reopened:" + reason)
+    db.commit()
+    return {"updated": len(docs), "action": body.action, "document_ids": body.document_ids}
