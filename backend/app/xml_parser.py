@@ -251,9 +251,10 @@ def _parse_synthetic_tax_document(
     client_tax_id: str,
     document_id: str | None,
     job_id: str | None,
+    base_path: str | None = None,
 ) -> XmlParseResult:
     """Parse internal Dataset Generator XML contract; this is NOT an official tax XML schema."""
-    base_path = "/" + _local(root.tag)
+    base_path = base_path or ("/" + _local(root.tag))
     document_type = next(iter((_text(n) for n in _find_all(root, "DocumentType"))), None)
     supported_types = {"vat_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"}
     if document_type not in supported_types:
@@ -299,6 +300,10 @@ def _parse_synthetic_tax_document(
                        root, base_path, ("Totals/vat_total", "Totals/vat_amount", "Metadata/vat_amount")),
         _extract_first(FieldSpec("gross_total", "Totals/grand_total", "decimal", True),
                        root, base_path, ("Totals/grand_total", "Totals/total_amount", "Totals/gross_total")),
+        _extract_first(FieldSpec("related_invoice_number", "Metadata/reference_invoice_number", "code"),
+                       root, base_path, ("Metadata/reference_invoice_number", "Metadata/related_invoice_number")),
+        _extract_first(FieldSpec("related_invoice_series", "Metadata/reference_series", "code"),
+                       root, base_path, ("Metadata/reference_series", "Metadata/related_invoice_series")),
     ]
 
     # Nếu XML có cả Buyer và Recipient, giữ Recipient thành các field riêng;
@@ -354,6 +359,18 @@ def parse_invoice_xml(data: bytes, client_tax_id: str, document_id: str | None =
     root = _parse_root(data)
     if _local(root.tag) == "SyntheticTaxDocument":
         return _parse_synthetic_tax_document(root, client_tax_id, document_id, job_id)
+    if _local(root.tag) == "SyntheticAdjustmentScenario":
+        root_docs = _find_all(root, "Root/SyntheticTaxDocument")
+        adjusted_docs = _find_all(root, "Adjusted/SyntheticTaxDocument")
+        if len(root_docs) != 1 or len(adjusted_docs) != 1:
+            raise XmlParseError("xml_schema_invalid")
+        return _parse_synthetic_tax_document(
+            adjusted_docs[0],
+            client_tax_id,
+            document_id,
+            job_id,
+            base_path="/SyntheticAdjustmentScenario/Adjusted/SyntheticTaxDocument",
+        )
 
     variant, base, base_path = detect_variant(root)
 
