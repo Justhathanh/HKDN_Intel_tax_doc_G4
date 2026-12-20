@@ -226,7 +226,7 @@ class Document(Base):
             name="ck_documents_review_queue",
         ),
         CheckConstraint(
-            "review_status IS NULL OR review_status IN ('IN_REVIEW', 'WAITING_MANAGER_APPROVAL', "
+            "review_status IS NULL OR review_status IN ('IN_REVIEW', 'DONE', 'WAITING_MANAGER_APPROVAL', "
             "'NEEDS_RESUBMISSION', 'PROCESSING_RETRY', 'MANUAL_INVESTIGATION', 'APPROVED', 'RETURNED')",
             name="ck_documents_review_status",
         ),
