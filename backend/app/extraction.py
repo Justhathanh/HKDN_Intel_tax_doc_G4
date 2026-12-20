@@ -27,6 +27,7 @@ from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, Ta
 from .field_validation import save_field_validations
 from .jobs import JobError
 from .models import Client, Document, ProcessingJob
+from .ownership import OwnershipCheckError, expected_tax_id, verify_invoice_ownership
 from .ocr_handler import (
     OCR_ENGINE_NAME,
     OCR_ENGINE_VERSION,
@@ -56,14 +57,18 @@ def _now() -> datetime:
 
 
 def _client_tax_id(db: Session, document: Document) -> str:
-    """MST dùng để xác định hướng hóa đơn: pháp nhân của tài liệu nếu có, không thì MST khách hàng."""
-    entity_id = getattr(document, "entity_id", None)
-    if entity_id:
-        entity = db.get(TaxEntity, entity_id)
-        if entity is not None:
-            return entity.tax_id
-    client = db.get(Client, document.client_id)
-    return client.tax_id if client else ""
+    """MST pháp nhân được giao; mapping thiếu/sai phải fail closed."""
+    try:
+        return expected_tax_id(db, document)
+    except OwnershipCheckError as exc:
+        raise JobError(exc.code) from exc
+
+
+def _verify_ownership(db: Session, document: Document, fields) -> None:
+    try:
+        verify_invoice_ownership(db, document, fields)
+    except OwnershipCheckError as exc:
+        raise JobError(exc.code) from exc
 
 
 def save_xml_result(db: Session, job: ProcessingJob, document: Document, result: XmlParseResult) -> ExtractionRun:
@@ -280,6 +285,15 @@ def _process_pdf(
             db.flush()
             raise JobError(err.code) from err
 
+    # Ownership gate chạy trên dữ liệu RAM trước save_pdf_text_result (page_text/fields/run).
+    structured = None
+    if ocr_results:
+        ordered_ocr = [ocr_results[p_no] for p_no in sorted(ocr_results)]
+        structured = parse_invoice_ocr_results(ordered_ocr)
+    elif any(page.has_text_layer for page in result.pages):
+        structured = parse_invoice_pdf_text_results(result.pages)
+    _verify_ownership(db, document, structured.fields if structured is not None else [])
+
     save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ocr_results:
         return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}"
@@ -317,6 +331,8 @@ def _process_image(
     is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
     ocr_parse = parse_invoice_ocr_results([ocr_page])
+    # Gate trước khi tạo ExtractionRun hoặc ghi page_text/OCR fields.
+    _verify_ownership(db, document, ocr_parse.fields)
     needs_review = (
         (ocr_page.confidence is not None and ocr_page.confidence < threshold)
         or is_blurry
@@ -429,13 +445,19 @@ def extract_processor(
     if document.mime_type != XML_MIME:
         raise JobError("unsupported_document")
     try:
-        result = parse_invoice_xml(data, _client_tax_id(db, document), document_id=document.id, job_id=job.id)
+        client_tax_id = _client_tax_id(db, document)
+        result = parse_invoice_xml(data, client_tax_id, document_id=document.id, job_id=job.id)
+    except OwnershipCheckError as err:
+        raise JobError(err.code) from err
+    except JobError:
+        raise
     except XmlParseError as err:
         db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
                              extractor_name=PARSER_NAME, extractor_version=PARSER_VERSION, status="failed",
                              finished_at=_now(), error_code=err.code))
         db.flush()
         raise JobError(err.code) from err
+    _verify_ownership(db, document, result.fields)
     run = save_xml_result(db, job, document, result)
     save_field_validations(db, run)  # G4T-29: kiểm tra từng trường, không sửa giá trị gốc
     return f"{PARSER_NAME} {PARSER_VERSION}"
