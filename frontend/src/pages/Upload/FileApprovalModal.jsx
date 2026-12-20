@@ -123,31 +123,57 @@ function ExtractedFields({ detail, title }) {
   const fields = detail?.fields || [];
   const failed = new Set((detail?.validations || [])
     .filter((v) => v.extracted_field_id && !SKIPPED.has(v.status)).map((v) => v.extracted_field_id));
+  const present = fields.filter((f) => f.field_status === "present").length;
+  const needsCheck = fields.filter((f) => ["missing", "conflict", "needs_review"].includes(f.field_status)).length;
   if (!fields.length) {
-    return <p className="g97-muted">{detail?.extraction_status
-      ? "Chưa có trường dữ liệu nào được trích xuất." : "Chưa có kết quả trích xuất."}</p>;
+    return (
+      <div className="g97-fields">
+        <h4>{title}</h4>
+        <p className="g97-muted">{detail?.extraction_status
+          ? `Extraction: ${label(detail.extraction_status)} — chưa có bản ghi trường dữ liệu.`
+          : "Chưa có kết quả trích xuất."}</p>
+      </div>
+    );
   }
   return (
     <div className="g97-fields">
-      <h4>{title}</h4>
-      <table>
-        <thead><tr><th>Trường</th><th>Giá trị</th><th>Trạng thái</th></tr></thead>
-        <tbody>
-          {fields.map((f) => {
-            const bad = failed.has(f.id) || ["missing", "conflict", "needs_review"].includes(f.field_status);
-            const value = f.effective_value ?? f.normalized_value ?? f.raw_value;
-            return (
-              <tr key={f.id} className={bad ? "g97-row-bad" : ""}>
-                <td>{fieldLabel(f.field_name)}</td>
-                <td>{value ?? "—"}{f.corrected_value != null && <small> (đã sửa)</small>}
-                  {f.raw_value != null && f.raw_value !== value && <small> Gốc: {f.raw_value}</small>}</td>
-                <td>{fieldStatusLabels[f.field_status] || f.field_status}
-                  <small>{` • ${confidenceText(f.confidence)}`}</small></td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <h4>{title} ({fields.length} trường)</h4>
+      <div className="g97-field-summary">
+        <span>Đã nhận diện: <strong>{present}</strong></span>
+        <span>Cần kiểm tra / chưa có: <strong>{needsCheck}</strong></span>
+        <span>Extraction: <strong>{label(detail?.extraction_status)}</strong></span>
+      </div>
+      <div className="g97-fields-scroll">
+        <table>
+          <thead><tr>
+            <th>field_name</th><th>effective_value</th><th>raw_value</th>
+            <th>field_status</th><th>confidence</th><th>source</th>
+          </tr></thead>
+          <tbody>
+            {fields.map((f) => {
+              const bad = failed.has(f.id) || ["missing", "conflict", "needs_review"].includes(f.field_status);
+              const value = f.effective_value ?? f.normalized_value ?? f.raw_value;
+              const anchor = f.source_anchor || {};
+              const source = [
+                f.extraction_method,
+                anchor.page_number != null ? `page ${anchor.page_number}` : null,
+                anchor.line_number != null ? `line ${anchor.line_number}` : null,
+              ].filter(Boolean).join(" · ") || "—";
+              return (
+                <tr key={f.id} className={bad ? "g97-row-bad" : ""}>
+                  <td><code>{fieldLabel(f.field_name)}</code></td>
+                  <td className="g97-field-value">{value ?? "—"}
+                    {f.corrected_value != null && <small>Đã hiệu chỉnh bởi Reviewer</small>}</td>
+                  <td className="g97-field-value">{f.raw_value ?? "—"}</td>
+                  <td>{fieldStatusLabels[f.field_status] || f.field_status || "—"}</td>
+                  <td>{confidenceText(f.confidence)}</td>
+                  <td>{source}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
