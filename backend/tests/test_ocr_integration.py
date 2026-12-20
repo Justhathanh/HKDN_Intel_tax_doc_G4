@@ -2,6 +2,7 @@
 
 Chỉ sử dụng dataset chính thức G4T-42 (`tests/fixtures`) và nội dung kỹ thuật trung tính, không tự tạo dữ liệu giả.
 """
+import hashlib
 import io
 import json
 import time
@@ -16,7 +17,7 @@ from app import jobs, main, worker
 from app.db import SessionLocal
 from app.domain_models import ExtractedField, ExtractionRun
 from app.extraction import extract_processor
-from app.models import ProcessingJob
+from app.models import Document, ProcessingJob
 from app.ocr_handler import OcrError, is_ocr_available
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -191,7 +192,7 @@ def test_ocr_transient_error_and_budget_timeout_trigger_retry(api, monkeypatch):
 
 
 @pytest.mark.skipif(not is_ocr_available(), reason="Tesseract OCR binary chưa được cài trên máy")
-@pytest.mark.parametrize("fixture_name", [SCAN_IMAGE, SCANNED_PDF])
+@pytest.mark.parametrize("fixture_name", [SCAN_IMAGE, SCANNED_PDF, "invoice_vat10_retail.jpg"])
 def test_real_tesseract_ocr_on_official_dataset(api, monkeypatch, fixture_name):
     """Chạy Tesseract OCR thật trên file dataset chính thức G4T-42 khi máy có cài Tesseract."""
     monkeypatch.setenv("OCR_ENABLED", "1")
@@ -207,6 +208,65 @@ def test_real_tesseract_ocr_on_official_dataset(api, monkeypatch, fixture_name):
         field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"))
         assert field.extraction_method == "ocr"
         assert field.normalized_value
-        expected_values = [str(v) for v in meta.get("fields", {}).values() if v]
-        assert any(val in field.normalized_value for val in expected_values)
-        
+        assert field.source_anchor["page_number"] == 1
+        assert field.raw_value
+        for key, expected in meta["fields"].items():
+            text = field.normalized_value
+            if key == "gross_total":
+                text = text.replace(".", "").replace(",", "")
+            assert str(expected) in text, f"{fixture_name}: missing {key}"
+        doc = db.get(Document, doc_id)
+        assert main.store.get(doc.storage_key) == _official(fixture_name)
+
+
+def test_scan_pages_keep_order_and_original_bytes(api):
+    """G4T-49 / OCR-004, OCR-013: phân biệt hai trang bằng kích thước bản scan."""
+    reader = PdfReader(io.BytesIO(_official(SCANNED_PDF)))
+    writer = PdfWriter()
+    writer.add_page(reader.pages[0])
+    # Tiền xử lý tự xoay ảnh. Cắt bản sao trang 2 thành hình vuông để nhận diện ổn định.
+    second = writer.add_page(reader.pages[0])
+    second.cropbox.upper_right = (second.cropbox.width, second.cropbox.width)
+    output = io.BytesIO()
+    writer.write(output)
+    data = output.getvalue()
+    doc_id = _upload(api, "two_scans.pdf", data, _tax_id(SCANNED_PDF))
+
+    def read_shape(image):
+        return ("square page" if abs(image.width - image.height) < 5 else "rectangular page", 0.98)
+
+    job_id = worker.process_one(
+        SessionLocal, main.store, worker_id="qa-49",
+        processor=lambda j, d: extract_processor(j, d, ocr_backend=read_shape),
+    )
+    with SessionLocal() as db:
+        run = db.scalar(select(ExtractionRun).where(
+            ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id,
+        ))
+        assert run is not None and run.status == "succeeded"
+        fields = db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id))
+        pages = sorted((f.source_anchor["page_number"], f.raw_value) for f in fields)
+        assert pages == [(1, "rectangular page"), (2, "square page")]
+        doc = db.get(Document, doc_id)
+        assert doc.sha256 == hashlib.sha256(data).hexdigest()
+        assert main.store.get(doc.storage_key) == data
+
+
+def test_empty_ocr_output_fails_without_inventing_fields(api):
+    """G4T-49 / OCR-010: ảnh hợp lệ nhưng engine không đọc được chữ."""
+    data = _official(SCAN_IMAGE)
+    doc_id = _upload(api, SCAN_IMAGE, data, _tax_id(SCAN_IMAGE))
+    job_id = worker.process_one(
+        SessionLocal, main.store, worker_id="qa-49",
+        processor=lambda j, d: extract_processor(j, d, ocr_backend=lambda image: ("", 0.0)),
+    )
+    with SessionLocal() as db:
+        job = db.get(ProcessingJob, job_id)
+        assert job.status == jobs.JobStatus.DEAD_LETTER
+        assert job.error_code == "parser_error"
+        run = db.scalar(select(ExtractionRun).where(
+            ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id,
+        ))
+        assert run is not None and run.status == "failed"
+        assert db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)) is None
+        assert main.store.get(db.get(Document, doc_id).storage_key) == data
