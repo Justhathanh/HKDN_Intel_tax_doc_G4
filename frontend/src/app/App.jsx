@@ -361,19 +361,23 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         const allowed = clientRows.filter((client) => client.engagements?.some((eng) =>
           eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
         ));
-        const entityResults = await Promise.allSettled(allowed.map(async (client) => ({
-          clientId: client.id,
-          rows: await apiRequest(`/clients/${encodeURIComponent(client.id)}/entities`),
-        })));
-        const entityMap = {};
-        entityResults.forEach((result) => {
-          if (result.status === "fulfilled") entityMap[result.value.clientId] = result.value.rows || [];
-        });
+        // Requester không chọn TaxEntity trên UI. Backend tự gắn pháp nhân duy nhất
+        // đang hoạt động của Client khi tạo batch; ownership gate vẫn xác minh MST.
+        let entityMap = {};
+        if (!isRequester) {
+          const entityResults = await Promise.allSettled(allowed.map(async (client) => ({
+            clientId: client.id,
+            rows: await apiRequest(`/clients/${encodeURIComponent(client.id)}/entities`),
+          })));
+          entityResults.forEach((result) => {
+            if (result.status === "fulfilled") entityMap[result.value.clientId] = result.value.rows || [];
+          });
+          if (entityResults.some((result) => result.status === "rejected")) {
+            setError("Không tải được danh sách pháp nhân/MST của một số khách hàng.");
+          }
+        }
         if (!active) return;
         setEntities(entityMap);
-        if (entityResults.some((result) => result.status === "rejected")) {
-          setError("Không tải được danh sách pháp nhân/MST của một số khách hàng.");
-        }
         const batch = activeBatchRef.current;
         const batchClient = batch
           ? clientRows.find((item) => String(item.id) === String(batch.clientId))
@@ -381,7 +385,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         if (batchClient) {
           setClientId(batchClient.id);
           setEngagementId(batch.engagementId);
-          setEntityId(batch.entityId || entityMap[batchClient.id]?.find((item) => item.is_active)?.id || "");
+          setEntityId(isRequester ? "" : (batch.entityId || entityMap[batchClient.id]?.find((item) => item.is_active)?.id || ""));
           return;
         }
         const first = allowed[0];
@@ -391,7 +395,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
             item.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
           );
           setEngagementId(engagement?.engagement_id || "");
-          setEntityId(entityMap[first.id]?.find((item) => item.is_active)?.id || "");
+          setEntityId(isRequester ? "" : (entityMap[first.id]?.find((item) => item.is_active)?.id || ""));
         }
       })
       .catch((err) => {
@@ -404,7 +408,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isRequester]);
 
   // Gộp lịch sử từ Backend vào danh sách hiện có khi mở lại trang hoặc đổi batch.
   // Không xoá / không thay thế danh sách: lỗi hoặc manifest rỗng không làm mất kết quả.
@@ -463,7 +467,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
     setClientId(nextClientId);
     setEngagementId(nextEngagementId);
-    setEntityId((entities[nextClientId] || []).find((entity) => entity.is_active)?.id || "");
+    setEntityId(isRequester ? "" : ((entities[nextClientId] || []).find((entity) => entity.is_active)?.id || ""));
     setActiveBatch(null);
   }
 
@@ -516,9 +520,11 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
       return;
     }
 
-    if (!clientId || !engagementId || (availableEntities.length > 0 && !entityId) || files.length === 0) {
+    if (!clientId || !engagementId || (!isRequester && availableEntities.length > 0 && !entityId) || files.length === 0) {
       setError(
-        "Hãy chọn khách hàng, engagement, pháp nhân/MST và ít nhất một chứng từ."
+        isRequester
+          ? "Hãy chọn khách hàng, engagement và ít nhất một chứng từ."
+          : "Hãy chọn khách hàng, engagement, pháp nhân/MST và ít nhất một chứng từ."
       );
       return;
     }
@@ -532,20 +538,20 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         batch &&
         String(batch.clientId) === String(clientId) &&
         String(batch.engagementId) === String(engagementId) &&
-        String(batch.entityId || "") === String(entityId || "");
+        (isRequester || String(batch.entityId || "") === String(entityId || ""));
 
       if (!canReuseBatch) {
         const createdBatch = await createBatch({
           client_id: clientId,
           engagement_id: engagementId,
-          entity_id: entityId || undefined,
+          ...(!isRequester && entityId ? { entity_id: entityId } : {}),
         });
 
         batch = {
           id: createdBatch.id,
           clientId,
           engagementId,
-          entityId,
+          entityId: createdBatch.entity_id || entityId,
         };
 
         setActiveBatch(batch);
@@ -690,15 +696,17 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
               </select>
             </label>
 
-            <label className="field-label">
-              Pháp nhân / MST
-              <select value={entityId} onChange={handleEntityChange} disabled={uploading || !availableEntities.length} required={availableEntities.length > 0}>
-                <option value="">Chọn pháp nhân</option>
-                {availableEntities.map((entity) => (
-                  <option key={entity.id} value={entity.id}>{entity.legal_name} — {entity.tax_id}</option>
-                ))}
-              </select>
-            </label>
+            {!isRequester && (
+              <label className="field-label">
+                Pháp nhân / MST
+                <select value={entityId} onChange={handleEntityChange} disabled={uploading || !availableEntities.length} required={availableEntities.length > 0}>
+                  <option value="">Chọn pháp nhân</option>
+                  {availableEntities.map((entity) => (
+                    <option key={entity.id} value={entity.id}>{entity.legal_name} — {entity.tax_id}</option>
+                  ))}
+                </select>
+              </label>
+            )}
 
             <label className="drop premium-drop">
               <UploadCloud size={40} />
@@ -759,7 +767,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
                   !files.length ||
                   !engagementId ||
                   !clientId ||
-                  (availableEntities.length > 0 && !entityId)
+                  (!isRequester && availableEntities.length > 0 && !entityId)
                 }
               >
                 {uploading
