@@ -28,6 +28,8 @@ const date = (value) => value ? new Date(value).toLocaleString("vi-VN") : "Chưa
 
 const reasonLabels = {
   same_hash_in_client: "File có nội dung trùng với chứng từ đã có của cùng khách hàng",
+  client_tax_id_mismatch: "Mã số thuế hóa đơn không thuộc pháp nhân được giao",
+  client_tax_id_unverified: "Không đủ bằng chứng xác minh mã số thuế; hồ sơ được cách ly",
 };
 const fieldLabels = {
   invoice_form: "Mẫu số hóa đơn", invoice_series: "Ký hiệu hóa đơn", invoice_number: "Số hóa đơn",
