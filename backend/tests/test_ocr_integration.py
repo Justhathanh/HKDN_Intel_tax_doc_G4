@@ -82,7 +82,7 @@ def test_image_ocr_succeeds_and_saves_extracted_field(api):
         assert job.status == jobs.JobStatus.SUCCEEDED
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
         assert run.status == "succeeded"
-        field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id))
+        field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"))
         assert field.extraction_method == "ocr"
         assert float(field.confidence) == pytest.approx(0.94)
         assert field.normalized_value == "kiem tra ocr"
@@ -104,7 +104,7 @@ def test_digital_pdf_skips_ocr_and_keeps_pdf_text_method(api):
     with SessionLocal() as db:
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
         assert run.status == "succeeded"
-        field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id))
+        field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"))
         assert field.extraction_method == "pdf_text"
 
 
@@ -124,7 +124,7 @@ def test_mixed_pdf_uses_pdf_text_and_ocr_by_page(api):
     with SessionLocal() as db:
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
         assert run.status == "succeeded"
-        fields = list(db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)))
+        fields = list(db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text")))
         by_page = {f.source_anchor["page_number"]: f for f in fields}
         assert by_page[1].extraction_method == "pdf_text"
         assert by_page[2].extraction_method == "ocr"
@@ -204,7 +204,7 @@ def test_real_tesseract_ocr_on_official_dataset(api, monkeypatch, fixture_name):
         assert job.status == jobs.JobStatus.SUCCEEDED
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
         assert run.status in {"succeeded", "needs_review"}
-        field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id))
+        field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"))
         assert field.extraction_method == "ocr"
         assert field.normalized_value
         expected_values = [str(v) for v in meta.get("fields", {}).values() if v]

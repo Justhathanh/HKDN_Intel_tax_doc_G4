@@ -136,7 +136,8 @@ def test_e2e_digital_pdf_text_layer_extraction(api):
         assert run.status == "succeeded"
         assert run.metadata_json["outcome"] == "parsed"
 
-        page_fields = list(db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)))
+        all_pdf_fields = list(db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)))
+        page_fields = [f for f in all_pdf_fields if f.field_name == "page_text"]
         assert len(page_fields) == 1
         assert page_fields[0].field_name == "page_text"
         assert page_fields[0].extraction_method == "pdf_text"
