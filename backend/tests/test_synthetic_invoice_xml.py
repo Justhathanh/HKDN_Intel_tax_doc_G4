@@ -4,9 +4,9 @@ from sqlalchemy import select
 
 from app import jobs
 from app.db import SessionLocal
-from app.domain_models import ExtractedField, TaxEntity
+from app.domain_models import ExtractedField, ExtractionRun, TaxEntity
 from app.main import store
-from app.models import Document, ExtractionRun, ProcessingJob
+from app.models import Document, ProcessingJob
 from app.states import State
 from app.worker import process_one
 from app.xml_parser import XmlParseError, parse_invoice_xml
