@@ -10,7 +10,7 @@ from pathlib import Path
 from app import main
 from app.auth import issue_dev_token
 from app.db import SessionLocal
-from app.models import UserSystemRole
+from app.models import Document, UserSystemRole
 from app.worker import process_one
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -94,6 +94,11 @@ def build_world(api) -> dict:
     w["doc_req_a2"] = doc("req-a2", w["batch_a1"], INVOICE_3, invoice(INVOICE_3))
     w["doc_b"] = doc("mgr-b", w["batch_b1"], INVOICE_2, invoice(INVOICE_2))
     w["doc_dlq"] = doc("req-a", w["batch_a1"], "kiem_tra.xml", NEUTRAL_XML)
+    # Đây là lỗi xử lý kỹ thuật có chủ đích để kiểm tra PROCESSING_ERROR queue,
+    # không phải hóa đơn thiếu MST (trường hợp đó phải QUARANTINED).
+    with SessionLocal() as db:
+        db.get(Document, w["doc_dlq"]).mime_type = "application/octet-stream"
+        db.commit()
     while process_one(SessionLocal, main.store, worker_id="w-authz"):
         pass
     w["job_req_a"] = latest_job(api, "req-a", w["doc_req_a"])
