@@ -58,25 +58,35 @@ def verify_invoice_ownership(db: Session, document: Document, fields) -> Ownersh
     UNVERIFIED. A positive match is sufficient even if the opposite party is absent.
     """
     expected = expected_tax_id(db, document)
-    by_name = {getattr(field, "field_name", None): field for field in fields or ()}
+    by_name: dict[str, list] = {}
+    for field in fields or ():
+        by_name.setdefault(getattr(field, "field_name", None), []).append(field)
     party_values: dict[str, str | None] = {}
     reliable: dict[str, bool] = {}
 
     for name in ("seller_tax_id", "buyer_tax_id"):
-        field = by_name.get(name)
-        if field is None or getattr(field, "field_status", None) != "present":
+        candidates = by_name.get(name, [])
+        values: set[str] = set()
+        has_conflict = any(getattr(field, "field_status", None) == "conflict" for field in candidates)
+        for field in candidates:
+            if getattr(field, "field_status", None) != "present":
+                continue
+            value = normalize_tax_id(getattr(field, "normalized_value", None))
+            method = getattr(field, "extraction_method", None)
+            confidence = getattr(field, "confidence", None)
+            # OCR must provide a confidence score at the critical-field threshold.
+            confidence_ok = method != "ocr" or (
+                confidence is not None and float(confidence) >= threshold_for_field(name)
+            )
+            if value is not None and confidence_ok:
+                values.add(value)
+        # Different sources disagreeing about the same party is ambiguous, not a match.
+        if len(values) == 1 and not has_conflict:
+            party_values[name] = next(iter(values))
+            reliable[name] = True
+        else:
             party_values[name] = None
             reliable[name] = False
-            continue
-        value = normalize_tax_id(getattr(field, "normalized_value", None))
-        method = getattr(field, "extraction_method", None)
-        confidence = getattr(field, "confidence", None)
-        # OCR must provide a confidence score at the critical-field threshold.
-        confidence_ok = method != "ocr" or (
-            confidence is not None and float(confidence) >= 0.98
-        )
-        party_values[name] = value
-        reliable[name] = value is not None and confidence_ok
 
     if any(reliable[name] and party_values[name] == expected for name in party_values):
         return OwnershipVerdict("VERIFIED", "assigned_tax_id_match")
