@@ -5,6 +5,10 @@ import { clearSession, getAccessToken } from "../auth/oidc";
 // Ba danh sách nghiệp vụ của Reviewer
 export const REVIEW_QUEUES = [
   {
+    value: "ALL",
+    label: "Tất cả hồ sơ chờ xử lý",
+  },
+  {
     value: "READY_FOR_REVIEW",
     label: "Sẵn sàng xem xét",
   },
