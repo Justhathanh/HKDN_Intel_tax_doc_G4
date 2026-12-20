@@ -447,10 +447,7 @@ def extract_processor(
     except JobError:
         raise
     except XmlParseError as err:
-        db.add(ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
-                             extractor_name=PARSER_NAME, extractor_version=PARSER_VERSION, status="failed",
-                             finished_at=_now(), error_code=err.code))
-        db.flush()
+        # Không lưu extraction khi XML không thuộc loại hóa đơn được hỗ trợ.
         raise JobError(err.code) from err
     _verify_ownership(db, document, result.fields)
     run = save_xml_result(db, job, document, result)
