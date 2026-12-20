@@ -210,6 +210,10 @@ def test_submission_history_does_not_rewrite_upload_outcome(api):
         document = db.get(Document, document_id)
         job = db.scalar(select(ProcessingJob).where(ProcessingJob.document_id == document_id))
         document.status = "quarantined"
+        document.triage_decision = "ACCEPT"
+        document.triage_reason = "Requester đã xác nhận trước đó"
+        document.triage_by = "sprint4.tester"
+        document.triage_at = datetime.now(timezone.utc)
         job.error_code = "client_tax_id_unverified"
         db.commit()
     manifest = api.get(f"/batches/{batch_id}/manifest", headers=headers)
@@ -217,6 +221,7 @@ def test_submission_history_does_not_rewrite_upload_outcome(api):
     item = manifest.json()["items"][0]
     assert item["outcome"] == "accepted"
     assert item["status"] == "quarantined"
+    assert item["pipeline_reason"] == "client_tax_id_unverified"
     assert item["file_name"] == "invoice.xml"
     assert item["document_id"] is None
     assert manifest.json()["by_outcome"] == {"accepted": 1}
@@ -224,3 +229,9 @@ def test_submission_history_does_not_rewrite_upload_outcome(api):
     row = next(x for x in history.json()["items"] if x["submission_id"] == item["submission_id"])
     assert row["outcome"] == "accepted"
     assert row["status"] == "quarantined"
+    assert row["pipeline_reason"] == "client_tax_id_unverified"
+    with SessionLocal() as db:
+        document = db.get(Document, document_id)
+        assert document.triage_decision == "ACCEPT"
+        assert document.triage_reason == "Requester đã xác nhận trước đó"
+        assert document.triage_by == "sprint4.tester"
