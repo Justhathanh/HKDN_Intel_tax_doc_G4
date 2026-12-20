@@ -313,6 +313,10 @@ class ExtractedField(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
     field_status: Mapped[str] = mapped_column(String(24), nullable=False)
     extraction_method: Mapped[str] = mapped_column(String(24), nullable=False)
+    # G4T-98: giá trị Reviewer sửa; raw_value / normalized_value của bộ trích xuất giữ nguyên
+    corrected_value: Mapped[str | None] = mapped_column(Text)
+    corrected_by: Mapped[str | None] = mapped_column(String(128))
+    corrected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class FieldValidation(Base):
@@ -326,6 +330,8 @@ class FieldValidation(Base):
     expected_value: Mapped[str | None] = mapped_column(Text)
     actual_value: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    # G4T-98: 0 = lần kiểm tra sau trích xuất; tăng 1 mỗi lần kiểm tra lại sau khi Reviewer sửa trường
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
 
 
 class DocumentValidation(Base):
@@ -338,6 +344,7 @@ class DocumentValidation(Base):
     message: Mapped[str | None] = mapped_column(Text)
     details: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)  # như FieldValidation
 
 
 class ReviewCase(Base):
@@ -412,6 +419,34 @@ class ApprovalRecord(Base):
     )
 
 
+class BatchApproval(Base):
+    """Một lần Manager duyệt hoặc trả hồ sơ trong lô (G4T-33): ghi rõ hồ sơ nào được duyệt, hồ sơ nào bị loại và lý do."""
+
+    __tablename__ = "batch_approvals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["batch_id", "client_id"],
+            ["batches.id", "batches.client_id"],
+            name="fk_batch_approvals_batch_client",
+        ),
+        CheckConstraint("decision IN ('approved', 'returned')", name="ck_batch_approvals_decision"),
+        Index("ix_batch_approvals_batch_created", "batch_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    client_id: Mapped[str] = mapped_column(ForeignKey("clients.id"), nullable=False, index=True)
+    batch_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    engagement_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    document_ids: Mapped[list] = mapped_column(JSON, nullable=False)  # hồ sơ được duyệt / bị trả
+    excluded: Mapped[list] = mapped_column(JSON, nullable=False)      # [{document_id, reason}]
+    returned_to: Mapped[str | None] = mapped_column(String(16))       # reviewer | requester
+    note: Mapped[str | None] = mapped_column(Text)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = (Index("ix_audit_logs_tenant_created", "client_id", "created_at"),)
@@ -456,6 +491,11 @@ class ExportJob(Base):
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_message: Mapped[str | None] = mapped_column(Text)
+    # G4T-60: phạm vi export và manifest (engagement, lô, hồ sơ, người export, checksum)
+    engagement_id: Mapped[str | None] = mapped_column(String(64))
+    batch_id: Mapped[str | None] = mapped_column(String(36), index=True)
+    checksum: Mapped[str | None] = mapped_column(String(64))
+    manifest: Mapped[dict | None] = mapped_column(JSON)
 
 
 class ExportItem(Base):

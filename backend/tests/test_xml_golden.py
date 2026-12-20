@@ -55,11 +55,13 @@ def _official(name: str) -> bytes:
 
 
 def test_fields_all_valid_but_document_wrong():
-    """Ca trưởng nhóm yêu cầu: từng trường riêng lẻ đều hợp lệ nhưng tổng tiền sai ở mức tài liệu."""
+    """Ca trưởng nhóm yêu cầu: từng trường riêng lẻ đều hợp lệ nhưng tổng tiền sai ở mức tài liệu.
+
+    Lệch 1.000 đồng: vượt mức lệch do làm tròn cho phép (G4T-30, app/document_validation.py)."""
     meta = GROUND_TRUTH["tct_hdon_01_vat10_standard.xml"]
     gross = meta["fields"]["gross_total"]
     data = _official("tct_hdon_01_vat10_standard.xml").decode().replace(
-        f"<TgTTTBSo>{gross}</TgTTTBSo>", f"<TgTTTBSo>{int(gross) + 1}</TgTTTBSo>").encode()
+        f"<TgTTTBSo>{gross}</TgTTTBSo>", f"<TgTTTBSo>{int(gross) + 1000}</TgTTTBSo>").encode()
     result = parse_invoice_xml(data, meta["client_tax_id"])
     by_name = {f.field_name: f for f in result.fields}
     assert by_name["gross_total"].field_status == "present"           # lớp trường: vẫn hợp lệ
