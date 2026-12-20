@@ -503,6 +503,30 @@ def upload_document(
                 raise
 
 
+_OWNERSHIP_BLOCKING_JOB_ERRORS = (
+    "client_tax_id_mismatch",
+    "client_tax_id_unverified",
+    "ocr_timeout",
+    "ocr_unavailable",
+    "parser_error",
+)
+
+
+def _ownership_blocked_ids(db: Session, document_ids: set[str]) -> set[str]:
+    if not document_ids:
+        return set()
+    return set(db.scalars(
+        select(ProcessingJob.document_id).where(
+            ProcessingJob.document_id.in_(document_ids),
+            ProcessingJob.error_code.in_(_OWNERSHIP_BLOCKING_JOB_ERRORS),
+        )
+    ).all())
+
+
+def _is_ownership_blocked(status: str | None, document_id: str | None, blocked_ids: set[str]) -> bool:
+    return status == "rejected" or (status == "quarantined" and document_id in blocked_ids)
+
+
 @app.get(
     "/submissions",
     response_model=SubmissionHistory,
@@ -537,24 +561,30 @@ def list_submissions(
         .offset(offset)
     ).all()
 
-    items = [
-        {
+    blocked_ids = _ownership_blocked_ids(
+        db, {submission.document_id for submission, status in rows
+             if submission.document_id and status in ("rejected", "quarantined")}
+    )
+    items = []
+    for submission, status in rows:
+        blocked = _is_ownership_blocked(status, submission.document_id, blocked_ids)
+        items.append({
             "submission_id": submission.id,
             "batch_id": submission.batch_id,
-            # Retain a generic receipt only; never expose invoice identity/content for blocked documents.
-            "file_name": "Tài liệu không được tiếp nhận" if status in ("rejected", "quarantined") else submission.file_name,
-            "size": 0 if status in ("rejected", "quarantined") else submission.size,
-            "sha256": None if status in ("rejected", "quarantined") else submission.sha256,
-            "outcome": "rejected" if status in ("rejected", "quarantined") else submission.outcome,
-            "reason": "client_tax_id_mismatch" if status == "rejected" else
-                      "client_tax_id_unverified" if status == "quarantined" else submission.reason,
-            "document_id": None if status in ("rejected", "quarantined") else submission.document_id,
+            "file_name": "Tài liệu không được tiếp nhận" if blocked else submission.file_name,
+            "size": 0 if blocked else submission.size,
+            "sha256": None if blocked else submission.sha256,
+            "outcome": (
+                "rejected" if status == "rejected" else "quarantined"
+            ) if blocked else submission.outcome,
+            "reason": (
+                "client_tax_id_mismatch" if status == "rejected" else "client_tax_id_unverified"
+            ) if blocked else submission.reason,
+            "document_id": None if blocked else submission.document_id,
             "status": status,
             "uploaded_by": submission.actor,
             "received_at": _iso(submission.received_at),
-        }
-        for submission, status in rows
-    ]
+        })
 
     for sub, _ in rows:
         audit.record(db, client_id=sub.client_id, actor=user.name, cid=cid,
@@ -765,28 +795,39 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
         in_scope.append(Submission.actor == user.name)
     rows = db.execute(select(Submission, Document.status).outerjoin(Document, Submission.document_id == Document.id)
                       .where(*in_scope).order_by(Submission.received_at)).all()
+    blocked_ids = _ownership_blocked_ids(
+        db, {sub.document_id for sub, status in rows
+             if sub.document_id and status in ("rejected", "quarantined")}
+    )
     counts: dict[str, int] = {}
-    for submission, status in rows:
+    for sub, status in rows:
+        blocked = _is_ownership_blocked(status, sub.document_id, blocked_ids)
         outcome = (
-            "rejected" if status in ("rejected", "quarantined")
-            else submission.outcome
-        )
+            "rejected" if status == "rejected" else "quarantined"
+        ) if blocked else sub.outcome
         counts[outcome] = counts.get(outcome, 0) + 1
     audit.record(db, client_id=batch.client_id, actor=user.name, cid=cid,
                  action="manifest_accessed", entity_type="batch", entity_id=batch.id)
     db.commit()
     response.headers["X-Correlation-ID"] = cid
-    return Manifest(batch_id=batch.id, submissions=len(rows), by_outcome=counts, items=[{
-        "submission_id": sub.id,
-        "file_name": "Tài liệu không được tiếp nhận" if status in ("rejected", "quarantined") else sub.file_name,
-        "size": 0 if status in ("rejected", "quarantined") else sub.size,
-        "sha256": None if status in ("rejected", "quarantined") else sub.sha256,
-        "outcome": "rejected" if status in ("rejected", "quarantined") else sub.outcome,
-        "reason": "client_tax_id_mismatch" if status == "rejected" else
-                  "client_tax_id_unverified" if status == "quarantined" else sub.reason,
-        "document_id": None if status in ("rejected", "quarantined") else sub.document_id,
-        "status": status, "uploaded_by": sub.actor, "received_at": _iso(sub.received_at)
-    } for sub, status in rows])
+    items = []
+    for sub, status in rows:
+        blocked = _is_ownership_blocked(status, sub.document_id, blocked_ids)
+        items.append({
+            "submission_id": sub.id,
+            "file_name": "Tài liệu không được tiếp nhận" if blocked else sub.file_name,
+            "size": 0 if blocked else sub.size,
+            "sha256": None if blocked else sub.sha256,
+            "outcome": (
+                "rejected" if status == "rejected" else "quarantined"
+            ) if blocked else sub.outcome,
+            "reason": (
+                "client_tax_id_mismatch" if status == "rejected" else "client_tax_id_unverified"
+            ) if blocked else sub.reason,
+            "document_id": None if blocked else sub.document_id,
+            "status": status, "uploaded_by": sub.actor, "received_at": _iso(sub.received_at),
+        })
+    return Manifest(batch_id=batch.id, submissions=len(rows), by_outcome=counts, items=items)
 
 
 @app.get(
