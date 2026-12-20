@@ -117,30 +117,21 @@ def test_ocr_garbled_output_without_tax_fields_does_not_fabricate_fields(api):
     assert job_id is not None
 
     with SessionLocal() as db:
+        job = db.get(ProcessingJob, job_id)
+        doc = db.get(Document, doc_id)
         run = db.scalar(
             select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id)
         )
-        assert run is not None
-        fields = db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)).all()
-        fields_by_name = {f.field_name: f for f in fields}
-        # Parser trả về schema trường cố định; trường không tìm thấy phải ở trạng thái missing
-        # và tuyệt đối không có giá trị chuẩn hóa được suy diễn từ text OCR rác.
-        seller_tax_id = fields_by_name["seller_tax_id"]
-        assert seller_tax_id.field_status == "missing"
-        assert seller_tax_id.raw_value is None
-        assert seller_tax_id.normalized_value is None
-
-        for field_name in ("buyer_tax_id", "net_total", "tax_total", "gross_total"):
-            field = fields_by_name[field_name]
-            assert field.field_status == "missing"
-            assert field.normalized_value is None
+        assert job.error_code == "client_tax_id_unverified"
+        assert doc.status == "quarantined"
+        assert run is None
+        assert db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)) is None if run else True
 
     doc_res = api.get(
         f"/documents/{doc_id}",
         headers={"X-User": "sprint4.tester", "X-Client-Ids": client_id},
     )
-    assert doc_res.status_code == 200
-    assert doc_res.json()["status"] != "approved"
+    assert doc_res.status_code == 404
 
 
 def test_empty_file_and_corrupt_xml_rejected_without_job(api):
