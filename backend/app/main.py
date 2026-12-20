@@ -4,6 +4,7 @@ import unicodedata
 from datetime import datetime, timezone
 from typing import Annotated
 
+from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Depends, FastAPI, File, Header, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -11,10 +12,13 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from . import jobs, safety
+from . import audit, integrity, jobs, safety
 from .audit import add_audit, log_audit, reject_unrecorded, reject_with_audit
 from .auth import User, current_user
 from .access_api import router as access_router
+from .review_api import router as review_router
+from .approval_api import router as approval_router
+from .export_api import router as export_router
 from .authz import (
     BATCH_CREATE,
     CLIENT_CREATE,
@@ -32,7 +36,7 @@ from .authz import (
     visible_document_ids,
 )
 from .db import get_db
-from .errors import ApiError, api_error_handler
+from .errors import ApiError, api_error_handler, ERRORS
 from .models import Batch, Client, Document, ProcessingJob, StateEvent, Submission
 from .domain_models import (
     TaxEntity,
@@ -49,19 +53,23 @@ from .schemas import (
     DeadLetterListOut,
     DocumentOut,
     DocumentReceipt,
+    DocumentStatusOut,
     ErrorBody,
     JobErrorOut,
     JobList,
     JobOut,
+    IntegrityOut,
     Manifest,
     RetryPolicyOut,
+    StateEventOut,
     TaxEntityIn,
     TaxEntityOut,
     SubmissionHistory,
     DocumentExtractionOut,
 )
 from .states import State
-from .storage import LocalWriteOnceStore, OriginalExists
+from .storage import create_store, OriginalExists, LocalWriteOnceStore, StorageIntegrityError
+
 _cors_origins = [
     origin.strip()
     for origin in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
@@ -76,16 +84,20 @@ app.add_middleware(
     allow_origin_regex=_cors_origin_regex,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Correlation-ID"],
 )
 app.add_exception_handler(ApiError, api_error_handler)
 app.include_router(access_router)
-store = LocalWriteOnceStore()
+app.include_router(review_router)  # G4T-98
+app.include_router(approval_router)  # G4T-33
+app.include_router(export_router)  # G4T-60
+store = create_store()
 
 # Mô tả viết tường minh để đặc tả không đổi theo phiên bản Python
 _ERROR_DESCRIPTIONS = {
     400: "Yêu cầu không hợp lệ", 401: "Chưa xác thực", 403: "Không có quyền thực hiện thao tác", 404: "Không tìm thấy hoặc không có quyền",
     409: "Idempotency-Key đã dùng cho file khác", 413: "File quá lớn", 415: "Định dạng không được hỗ trợ",
-    422: "File không xử lý được",
+    422: "File không xử lý được", 503: "Kho lưu trữ tạm thời không khả dụng", 500: "Lỗi kho lưu trữ",
 }
 
 
@@ -100,7 +112,7 @@ def _errors(*codes: int, overrides: dict[int, str] | None = None) -> dict:
     }
 
 
-UPLOAD_ERRORS = _errors(400, 401, 403, 404, 409, 413, 415, 422)
+UPLOAD_ERRORS = _errors(400, 401, 403, 404, 409, 413, 415, 422, 500, 503)
 
 
 def _iso(value: datetime) -> str:
@@ -140,54 +152,119 @@ def _read_limited(file: UploadFile) -> bytes | None:
 def _save_original(client_id: str, digest: str, data: bytes) -> str:
     try:
         return store.put(client_id, digest, data)
-    except OriginalExists as exc:  # lần trước đã ghi file nhưng chưa kịp commit database
+    except OriginalExists as exc:
         key = str(exc)
-        if hashlib.sha256(store.get(key)).hexdigest() != digest:
-            raise
+        if not store.matches(key, client_id, digest) or hashlib.sha256(store.get(key)).hexdigest() != digest:
+            raise StorageIntegrityError("original_tampered") from None
         return key
 
 
-def _replay(db: Session, prior: Submission, digest: str | None) -> JSONResponse:
-    if prior.sha256 != digest:
-        raise ApiError("idempotency_key_conflict", prior.id)
-    if prior.outcome in ("rejected", "quarantined"):
-        raise ApiError(prior.reason or "quarantined", prior.id, prior.document_id)
-    return _receipt(prior, db.get(Document, prior.document_id), True, 200)
+def _upload_event(db, batch, user, cid, outcome, sub=None, code=None, replay=False):
+    if sub is not None:
+        db.add(sub)
+        db.flush()
+    metadata = {"batch_id": batch.id, "replay": replay}
+    if code:
+        metadata["error_code"] = code if code in ERRORS else "invalid_input"
+    if sub is not None:
+        metadata.update(submission_id=sub.id, document_id=sub.document_id)
+    audit.record(db, client_id=batch.client_id, actor=user.name, cid=cid,
+                 action="document_uploaded", entity_type="submission" if sub else "batch",
+                 entity_id=sub.id if sub else batch.id, outcome=outcome, **metadata)
+
+
+def _read_verified(db, doc, actor, cid, action):
+    try:
+        return integrity.verified_read(store, doc)
+    except integrity.IntegrityFailure as exc:
+        integrity.record_failure(db, doc, actor, cid, exc.code)
+        audit.record(db, client_id=doc.client_id, actor=actor, cid=cid,
+                     action=action, entity_type="document", entity_id=doc.id,
+                     outcome="failure", error_code=exc.code)
+        db.commit()
+        raise ApiError(exc.code) from None
 
 
 def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: bytes | None,
-            digest: str | None, size: int, verdict: safety.Verdict) -> JSONResponse:
+            digest: str | None, size: int, verdict: safety.Verdict, cid=None) -> JSONResponse:
+    cid = cid or audit.correlation()
+    db.info["audit_correlation_id"] = cid
     prior = db.scalar(select(Submission).where(
         Submission.client_id == batch.client_id, Submission.idempotency_key == key))
     if prior is not None:
-        return _replay(db, prior, digest)
+        # Never return another actor's or engagement's receipt for a reused key.
+        if prior.batch_id != batch.id or prior.actor != user.name or prior.sha256 != digest:
+            _upload_event(db, batch, user, cid, "conflict", code="idempotency_key_conflict", replay=True)
+            db.commit()
+            raise ApiError("idempotency_key_conflict")
+        if prior.outcome in ("rejected", "quarantined"):
+            _upload_event(db, batch, user, cid, prior.outcome, prior, prior.reason, replay=True)
+            db.commit()
+            raise ApiError(prior.reason or "quarantined", prior.id, prior.document_id)
+        doc = db.get(Document, prior.document_id)
+        if doc.status == State.QUARANTINED:
+            _upload_event(db, batch, user, cid, "quarantined", prior, "quarantined", replay=True)
+            db.commit()
+            raise ApiError("quarantined", prior.id, doc.id)
+        _read_verified(db, doc, user.name, cid, "document_uploaded")
+        _upload_event(db, batch, user, cid, "duplicate", prior, replay=True)
+        db.commit()
+        return _receipt(prior, doc, True, 200)
 
     sub = Submission(client_id=batch.client_id, entity_id=batch.entity_id, batch_id=batch.id, idempotency_key=key, file_name=name,
                      sha256=digest, size=size, actor=user.name, outcome="accepted")
     if not verdict.ok and not verdict.quarantine:
         sub.outcome, sub.reason = "rejected", verdict.reason
-        db.add(sub)
+        _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
         db.commit()
         raise ApiError(verdict.reason, sub.id)
 
     existing = db.scalar(select(Document).where(
         Document.client_id == batch.client_id, Document.sha256 == digest))
     if existing is not None:
+        # The composite FK requires the same tax entity. Do not disclose an ID outside it.
+        if existing.entity_id != batch.entity_id:
+            sub.outcome, sub.reason = "rejected", "duplicate_entity_conflict"
+            _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
+            db.commit()
+            raise ApiError(sub.reason, sub.id)
         sub.document_id = existing.id
         if verdict.quarantine or existing.status == State.QUARANTINED:
             sub.outcome, sub.reason = "quarantined", verdict.reason or "quarantined"
-            db.add(sub)
+            _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
             db.commit()
             raise ApiError(sub.reason, sub.id, existing.id)
+        try:
+            _read_verified(db, existing, user.name, cid, "document_uploaded")
+        except ApiError as exc:
+            sub.outcome, sub.reason = "rejected", exc.code
+            _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
+            db.commit()
+            raise
         sub.outcome, sub.reason = "duplicate", "same_hash_in_client"
-        db.add(sub)
+        _upload_event(db, batch, user, cid, sub.outcome, sub)
         db.commit()
         return _receipt(sub, existing, True, 200)
 
+    try:
+        storage_key = _save_original(batch.client_id, digest, data)
+    except (StorageIntegrityError, FileNotFoundError):
+        sub.outcome, sub.reason = "rejected", "original_storage_conflict"
+        _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
+        audit.record(db, client_id=batch.client_id, actor=user.name, cid=cid,
+                     action="integrity_failure", entity_type="submission", entity_id=sub.id,
+                     outcome="failure", error_code="original_storage_conflict")
+        db.commit()
+        raise ApiError(sub.reason, sub.id) from None
+    except (OSError, BotoCoreError, ClientError):
+        sub.outcome, sub.reason = "rejected", "original_storage_unavailable"
+        _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
+        db.commit()
+        raise ApiError(sub.reason, sub.id) from None
     doc = Document(client_id=batch.client_id, entity_id=batch.entity_id, batch_id=batch.id, original_name=name,
                    mime_type=safety.MIME.get(verdict.kind or "", "application/octet-stream"),
                    size=size, page_count=verdict.page_count, sha256=digest,
-                   storage_key=_save_original(batch.client_id, digest, data),
+                   storage_key=storage_key,
                    status=State.QUARANTINED if verdict.quarantine else State.RECEIVED,
                    uploaded_by=user.name)
     db.add(doc)
@@ -195,11 +272,14 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
     db.add(StateEvent(document_id=doc.id, from_state=None, to_state=doc.status, actor=user.name,
                       reason=verdict.reason or "upload"))
     sub.document_id = doc.id
+    audit.record(db, client_id=doc.client_id, actor=user.name, cid=cid,
+                 action="original_preserved", entity_type="document", entity_id=doc.id,
+                 sha256=doc.sha256, size=doc.size, signature_status="not_verified")
     if verdict.quarantine:
         sub.outcome, sub.reason = "quarantined", verdict.reason
     else:
-        jobs.enqueue(db, doc)
-    db.add(sub)
+        jobs.enqueue(db, doc, correlation_id=cid)
+    _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
     db.commit()
     if verdict.quarantine:
         raise ApiError(verdict.reason, sub.id, doc.id)
@@ -246,6 +326,7 @@ def create_client(
     response.headers["X-Correlation-ID"] = correlation_id
     return ClientOut(id=client.id, name=client.name, tax_id=client.tax_id)
 
+
 @app.post("/clients/{client_id}/entities", status_code=201, response_model=TaxEntityOut,
           responses=_errors(401, 403, 404, 409, overrides={409: "Mã số thuế đã tồn tại trong khách hàng."},))
 def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(get_db),
@@ -277,14 +358,11 @@ def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(g
 
         raise
 
-
     db.refresh(entity)
 
     return TaxEntityOut(id=entity.id, client_id=entity.client_id, tax_id=entity.tax_id,
                         legal_name=entity.legal_name, address=entity.address,
                         representative_name=entity.representative_name, is_active=entity.is_active)
-
-
 
 
 @app.post(
@@ -349,7 +427,6 @@ def create_batch(
     )
 
 
-
 @app.post("/batches/{batch_id}/documents", status_code=201, response_model=DocumentReceipt,
           responses={200: {"model": DocumentReceipt, "description": "File đã có; trả Document ID cũ"}, **UPLOAD_ERRORS})
 def upload_document(
@@ -359,13 +436,22 @@ def upload_document(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    batch = _batch_or_404(db, user, batch_id, DOCUMENT_UPLOAD)
-    if not idempotency_key:
-        raise ApiError("missing_idempotency_key")
-    if len(idempotency_key) > 128:
-        raise ApiError("invalid_idempotency_key")
-    if file is None:
-        raise ApiError("empty_file")
+    cid = audit.correlation()
+    try:
+        batch = _batch_or_404(db, user, batch_id, DOCUMENT_UPLOAD)
+    except ApiError as exc:
+        audit.denied("document_uploaded", cid, exc.code)
+        exc.correlation_id = cid
+        raise
+    code = ("missing_idempotency_key" if not idempotency_key else
+            "invalid_idempotency_key" if len(idempotency_key) > 128 else
+            "empty_file" if file is None else None)
+    if code:
+        _upload_event(db, batch, user, cid, "rejected", code=code)
+        db.commit()
+        exc = ApiError(code)
+        exc.correlation_id = cid
+        raise exc
 
     name = clean_name(file.filename)
     data = _read_limited(file)
@@ -378,7 +464,12 @@ def upload_document(
 
     for attempt in (1, 2):
         try:
-            return _accept(db, batch, user, idempotency_key, name, data, digest, size, verdict)
+            response = _accept(db, batch, user, idempotency_key, name, data, digest, size, verdict, cid)
+            response.headers["X-Correlation-ID"] = cid
+            return response
+        except ApiError as exc:
+            exc.correlation_id = cid
+            raise
         except IntegrityError:  # hai request cùng file chạy đồng thời: lần sau đọc lại kết quả đã có
             db.rollback()
             if attempt == 2:
@@ -391,6 +482,7 @@ def upload_document(
     responses=_errors(401),
 )
 def list_submissions(
+    response: Response,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
     db: Session = Depends(get_db),
@@ -398,13 +490,8 @@ def list_submissions(
 ):
     """Lịch sử tiếp nhận trên tất cả batch mà người dùng có quyền xem."""
 
+    cid = audit.correlation()
     scope = visible_documents_condition(user)
-
-    base_query = (
-        select(Submission)
-        .join(Batch, Batch.id == Submission.batch_id)
-        .where(scope)
-    )
 
     total = db.scalar(
         select(func.count())
@@ -440,6 +527,12 @@ def list_submissions(
         for submission, status in rows
     ]
 
+    for sub, _ in rows:
+        audit.record(db, client_id=sub.client_id, actor=user.name, cid=cid,
+                     action="submission_accessed", entity_type="submission", entity_id=sub.id,
+                     document_id=sub.document_id, batch_id=sub.batch_id)
+    db.commit()
+    response.headers["X-Correlation-ID"] = cid
     return SubmissionHistory(
         total=total,
         limit=limit,
@@ -448,17 +541,191 @@ def list_submissions(
     )
 
 
+def _access_document(db, user, document_id, cid, action):
+    try:
+        return document_for(db, user, document_id)
+    except ApiError as exc:
+        audit.denied(action, cid, exc.code)
+        exc.correlation_id = cid
+        raise
+
+
+def _document_access_event(db, doc, user, cid, action, outcome="success", **metadata):
+    audit.record(db, client_id=doc.client_id, actor=user.name, cid=cid,
+                 action=action, entity_type="document", entity_id=doc.id,
+                 outcome=outcome, **metadata)
+    db.commit()
+
+
+def _visible_doc_out(db, user, doc):
+    sub = db.scalar(select(Submission).join(Batch, Batch.id == Submission.batch_id)
+                    .where(Submission.document_id == doc.id, visible_documents_condition(user))
+                    .order_by(Submission.received_at, Submission.id).limit(1))
+    if sub is None:
+        raise ApiError("not_found")
+    return DocumentOut(document_id=doc.id, batch_id=sub.batch_id, file_name=sub.file_name,
+                       size=doc.size, sha256=doc.sha256, mime_type=doc.mime_type,
+                       page_count=doc.page_count, status=doc.status, uploaded_by=sub.actor,
+                       received_at=_iso(sub.received_at))
+
+
+@app.get("/documents", response_model=list[DocumentOut])
+def search_documents(response: Response, q: Annotated[str | None, Query(max_length=255)] = None,
+                     limit: Annotated[int, Query(ge=1, le=100)] = 50,
+                     offset: Annotated[int, Query(ge=0)] = 0,
+                     db: Session = Depends(get_db), user: User = Depends(current_user)):
+    # Scope first, then filter and paginate; no unscoped total or filename leaks.
+    cid = audit.correlation()
+    visible = visible_document_ids(user)
+    if q:
+        visible = visible.where(Submission.file_name.icontains(q, autoescape=True))
+    stmt = select(Document).where(Document.id.in_(visible))
+    docs = db.scalars(stmt.order_by(Document.received_at.desc(), Document.id).limit(limit).offset(offset)).all()
+    for doc in docs:
+        audit.record(db, client_id=doc.client_id, actor=user.name, cid=cid,
+                     action="document_accessed", entity_type="document", entity_id=doc.id)
+    db.commit()
+    response.headers["X-Correlation-ID"] = cid
+    return [_visible_doc_out(db, user, doc) for doc in docs]
+
+
+@app.get("/documents/{document_id}/integrity", response_model=IntegrityOut, responses=_errors(401, 404, 409, 503))
+def verify_document(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    cid = audit.correlation()
+    doc = _access_document(db, user, document_id, cid, "integrity_verified")
+    try:
+        _read_verified(db, doc, user.name, cid, "integrity_verified")
+    except ApiError as exc:
+        exc.correlation_id = cid
+        raise
+    _document_access_event(db, doc, user, cid, "integrity_verified")
+    return JSONResponse({"document_id": doc.id, "sha256": doc.sha256, "integrity": "verified",
+                         "signature_status": "not_verified"}, headers={"X-Correlation-ID": cid})
+
+
+@app.get("/documents/{document_id}/original", response_class=Response,
+         responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}},
+                    **_errors(401, 404, 409, 422, 503)})
+def download_original(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    cid = audit.correlation()
+    doc = _access_document(db, user, document_id, cid, "original_downloaded")
+    if doc.status == State.QUARANTINED:
+        _document_access_event(db, doc, user, cid, "original_downloaded", "denied", error_code="quarantined")
+        exc = ApiError("quarantined")
+        exc.correlation_id = cid
+        raise exc
+    try:
+        data = _read_verified(db, doc, user.name, cid, "original_downloaded")
+    except ApiError as exc:
+        exc.correlation_id = cid
+        raise
+    _document_access_event(db, doc, user, cid, "original_downloaded")
+    # Always force attachment; do not render untrusted active documents inline.
+    return Response(data, media_type="application/octet-stream", headers={
+        "Content-Disposition": "attachment; filename=original",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "X-Correlation-ID": cid})
+
+
 @app.get("/documents/{document_id}", response_model=DocumentOut, responses=_errors(401, 404))
-def get_document(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_document(document_id: str, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    cid = audit.correlation()
+    doc = _access_document(db, user, document_id, cid, "document_accessed")
+    _document_access_event(db, doc, user, cid, "document_accessed")
+    response.headers["X-Correlation-ID"] = cid
+    return _visible_doc_out(db, user, doc)
+
+
+@app.get("/documents/{document_id}/status", response_model=DocumentStatusOut, responses=_errors(401, 404))
+def get_document_status(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Trạng thái xử lý hiện tại, lỗi gần nhất (nếu có) và lịch sử chuyển trạng thái của tài liệu (G4T-5)."""
     doc = document_for(db, user, document_id)
-    return DocumentOut(document_id=doc.id, batch_id=doc.batch_id, file_name=doc.original_name, size=doc.size,
-                       sha256=doc.sha256, mime_type=doc.mime_type, page_count=doc.page_count, status=doc.status,
-                       uploaded_by=doc.uploaded_by, received_at=_iso(doc.received_at))
+    events = db.scalars(
+        select(StateEvent)
+        .where(StateEvent.document_id == doc.id)
+        .order_by(StateEvent.at.asc(), StateEvent.id.asc())
+    ).all()
+    latest_job = db.scalar(
+        select(ProcessingJob)
+        .where(ProcessingJob.document_id == doc.id)
+        .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
+        .limit(1)
+    )
+    latest_error = None
+    if latest_job is not None and latest_job.error_code:
+        latest_error = JobErrorOut(
+            code=latest_job.error_code,
+            message=latest_job.error_message or "",
+            retryable=bool(latest_job.error_retryable),
+        )
+    return DocumentStatusOut(
+        document_id=doc.id,
+        status=doc.status,
+        latest_job_status=latest_job.status if latest_job else None,
+        latest_error=latest_error,
+        events=[
+            StateEventOut(
+                id=ev.id,
+                from_state=ev.from_state,
+                to_state=ev.to_state,
+                actor=ev.actor,
+                reason=ev.reason,
+                at=_iso(ev.at),
+            )
+            for ev in events
+        ],
+    )
+
+
+@app.get("/documents/{document_id}/status", response_model=DocumentStatusOut, responses=_errors(401, 404))
+def get_document_status(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Trạng thái xử lý hiện tại, lỗi gần nhất (nếu có) và lịch sử chuyển trạng thái của tài liệu (G4T-5)."""
+    doc = document_for(db, user, document_id)
+    events = db.scalars(
+        select(StateEvent)
+        .where(StateEvent.document_id == doc.id)
+        .order_by(StateEvent.at.asc(), StateEvent.id.asc())
+    ).all()
+    latest_job = db.scalar(
+        select(ProcessingJob)
+        .where(ProcessingJob.document_id == doc.id)
+        .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
+        .limit(1)
+    )
+    latest_error = None
+    if latest_job is not None and latest_job.error_code:
+        latest_error = JobErrorOut(
+            code=latest_job.error_code,
+            message=latest_job.error_message or "",
+            retryable=bool(latest_job.error_retryable),
+        )
+    return DocumentStatusOut(
+        document_id=doc.id,
+        status=doc.status,
+        latest_job_status=latest_job.status if latest_job else None,
+        latest_error=latest_error,
+        events=[
+            StateEventOut(
+                id=ev.id,
+                from_state=ev.from_state,
+                to_state=ev.to_state,
+                actor=ev.actor,
+                reason=ev.reason,
+                at=_iso(ev.at),
+            )
+            for ev in events
+        ],
+    )
 
 
 @app.get("/batches/{batch_id}/manifest", response_model=Manifest, responses=_errors(401, 404))
-def manifest(batch_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    batch, perms = batch_for(db, user, batch_id)
+def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    cid = audit.correlation()
+    try:
+        batch, perms = batch_for(db, user, batch_id)
+    except ApiError as exc:
+        audit.denied("manifest_accessed", cid, exc.code)
+        exc.correlation_id = cid
+        raise
     in_scope = [Submission.batch_id == batch.id]
     if not can_read_all(perms):  # requester: chỉ các file do chính mình gửi
         in_scope.append(Submission.actor == user.name)
@@ -466,6 +733,10 @@ def manifest(batch_id: str, db: Session = Depends(get_db), user: User = Depends(
                       .where(*in_scope).order_by(Submission.received_at)).all()
     counts = dict(db.execute(select(Submission.outcome, func.count()).where(*in_scope)
                              .group_by(Submission.outcome)).all())
+    audit.record(db, client_id=batch.client_id, actor=user.name, cid=cid,
+                 action="manifest_accessed", entity_type="batch", entity_id=batch.id)
+    db.commit()
+    response.headers["X-Correlation-ID"] = cid
     return Manifest(batch_id=batch.id, submissions=len(rows), by_outcome=counts, items=[{
         "submission_id": s.id, "file_name": s.file_name, "size": s.size, "sha256": s.sha256, "outcome": s.outcome,
         "reason": s.reason, "document_id": s.document_id, "status": status, "uploaded_by": s.actor,
@@ -479,12 +750,16 @@ def manifest(batch_id: str, db: Session = Depends(get_db), user: User = Depends(
 )
 def get_document_extraction(
     document_id: str,
+    response: Response,
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
     """Trả kết quả trích xuất mới nhất và lịch sử validation của chứng từ."""
 
-    doc = document_for(db, user, document_id)
+    cid = audit.correlation()
+    doc = _access_document(db, user, document_id, cid, "extraction_accessed")
+    _document_access_event(db, doc, user, cid, "extraction_accessed")
+    response.headers["X-Correlation-ID"] = cid
 
     run = db.scalar(
         select(ExtractionRun)
@@ -615,6 +890,7 @@ def _job_out(job: ProcessingJob) -> JobOut:
 
 @app.get("/jobs/dead-letter", response_model=DeadLetterListOut, responses=_errors(401))
 def list_dead_letter(
+    response: Response,
     unresolved_only: bool = True,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
@@ -624,13 +900,31 @@ def list_dead_letter(
     rows, total = jobs.list_dead_letter_jobs(
         db, visible_document_ids(user), unresolved_only=unresolved_only, limit=limit, offset=offset
     )
+    cid = audit.correlation()
+    for job in rows:
+        audit.record(db, client_id=job.client_id, actor=user.name, cid=cid,
+                     action="job_accessed", entity_type="processing_job", entity_id=job.id,
+                     document_id=job.document_id)
+    db.commit()
+    response.headers["X-Correlation-ID"] = cid
     return DeadLetterListOut(total=total, items=[_job_out(j) for j in rows])
 
 
 @app.get("/jobs/{job_id}", response_model=JobOut, responses=_errors(401, 404))
-def get_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def get_job(job_id: str, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Trạng thái một lần thử xử lý. Job của khách hàng khác trả 404 như không tồn tại."""
-    job = job_for(db, user, job_id)
+    cid = audit.correlation()
+    try:
+        job = job_for(db, user, job_id)
+    except ApiError as exc:
+        audit.denied("job_accessed", cid, exc.code)
+        exc.correlation_id = cid
+        raise
+    audit.record(db, client_id=job.client_id, actor=user.name, cid=cid,
+                 action="job_accessed", entity_type="processing_job", entity_id=job.id,
+                 document_id=job.document_id)
+    db.commit()
+    response.headers["X-Correlation-ID"] = cid
     return _job_out(job)
 
 
@@ -657,6 +951,10 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
             target = db.get(ProcessingJob, job_id)
             reject_with_audit(db, exc, client_id=target.client_id, entity_type="processing_job",
                               entity_id=target.id, action="job_retried", actor=user.name)
+        # Do not expose IDs for resources outside visibility.
+        cid = audit.correlation()
+        audit.denied("job_retry_requested", cid, exc.code)
+        exc.correlation_id = cid
         raise
     client_id, original_id, document_id = job.client_id, job.id, job.document_id
     try:
@@ -669,6 +967,10 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
                 data={"retry_of_job_id": original_id},
             )
             audit_entity_id = retried.id
+        else:
+            audit.record(db, client_id=client_id, actor=user.name, cid=retried.correlation_id,
+                         action="job_retry_requested", entity_type="processing_job", entity_id=original_id,
+                         outcome="duplicate", job_id=retried.id)
         db.commit()
         if audit_cid:
             log_audit(action="job_retried", outcome="success", entity_type="processing_job",
@@ -679,13 +981,24 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
         if existing is None:
             raise
         retried, created = existing, False
+        audit.record(db, client_id=client_id, actor=user.name, cid=retried.correlation_id,
+                     action="job_retry_requested", entity_type="processing_job", entity_id=original_id,
+                     outcome="duplicate", job_id=retried.id)
+        db.commit()
     except jobs.IllegalJobTransition as exc:
         api_exc = ApiError("job_not_retryable", document_id=document_id)
         api_exc.__cause__ = exc
         reject_with_audit(db, api_exc, client_id=client_id, entity_type="processing_job",
                           entity_id=original_id, action="job_retried", actor=user.name)
-    except jobs.NotProcessable as exc:
-        raise ApiError("quarantined", document_id=document_id) from exc
+    except jobs.NotProcessable:
+        cid = audit.correlation()
+        audit.record(db, client_id=client_id, actor=user.name, cid=cid,
+                     action="job_retry_requested", entity_type="processing_job", entity_id=original_id,
+                     outcome="failure", error_code="quarantined")
+        db.commit()
+        exc = ApiError("quarantined", document_id=document_id)
+        exc.correlation_id = cid
+        raise exc from None
 
     out = _job_out(retried)
     headers = {"X-Correlation-ID": out.correlation_id} if out.correlation_id else None
@@ -693,10 +1006,13 @@ def retry_job(job_id: str, db: Session = Depends(get_db), user: User = Depends(c
 
 
 @app.get("/documents/{document_id}/jobs", response_model=JobList, responses=_errors(401, 404))
-def list_document_jobs(document_id: str, job_type: str = "extract", db: Session = Depends(get_db),
+def list_document_jobs(document_id: str, response: Response, job_type: str = "extract", db: Session = Depends(get_db),
                        user: User = Depends(current_user)):
     """Lịch sử các lần thử của một tài liệu, cũ trước mới sau; latest là lần thử mới nhất."""
-    doc = document_for(db, user, document_id)
+    cid = audit.correlation()
+    doc = _access_document(db, user, document_id, cid, "job_history_accessed")
+    _document_access_event(db, doc, user, cid, "job_history_accessed")
+    response.headers["X-Correlation-ID"] = cid
     rows = db.scalars(select(ProcessingJob).where(
         ProcessingJob.document_id == doc.id, ProcessingJob.job_type == job_type)
         .order_by(ProcessingJob.attempt_no)).all()

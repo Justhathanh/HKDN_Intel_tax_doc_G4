@@ -3,6 +3,12 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 ERRORS: dict[str, tuple[int, str]] = {
+    "original_storage_unavailable": (503, "Kho bản gốc tạm thời không khả dụng."),
+    "image_too_large": (422, "Kích thước ảnh vượt giới hạn cho phép."),
+    "original_tampered": (409, "Mã băm bản gốc không khớp; đã dừng truy cập."),
+    "original_missing": (409, "Không tìm thấy bản gốc trong kho lưu trữ."),
+    "original_storage_conflict": (500, "Không thể xác minh kho lưu bản gốc."),
+    "duplicate_entity_conflict": (409, "Tài liệu trùng thuộc pháp nhân khác trong khách hàng."),
     "duplicate_tax_id": (409, "Mã số thuế đã tồn tại trong khách hàng."),
     "unauthenticated": (401, "Bạn chưa đăng nhập."),
     "forbidden": (403, "Bạn không có quyền thực hiện thao tác này."),
@@ -27,6 +33,11 @@ ERRORS: dict[str, tuple[int, str]] = {
     "engagement_exists": (409, "Engagement này đã tồn tại trong khách hàng."),
     "role_already_granted": (409, "Người dùng đã có role này trong engagement."),
     "invalid_credentials": (401, "Tên đăng nhập hoặc mật khẩu không chính xác."),
+    "review_not_allowed": (409, "Hồ sơ không ở bước review (đã gửi Manager, đã duyệt hoặc không thuộc queue nào)."),
+    "review_blocked": (409, "Hồ sơ còn kiểm tra chặn chưa đạt hoặc lỗi xử lý; cần sửa trước khi gửi Manager."),
+    "nothing_to_approve": (409, "Không có hồ sơ nào đủ điều kiện duyệt (chưa review xong, còn lỗi chặn hoặc tự duyệt)."),
+    "export_not_allowed": (409, "Chỉ export được hồ sơ đã được Manager duyệt (APPROVED)."),
+    "nothing_to_export": (409, "Lô chưa có hồ sơ nào được Manager duyệt để export."),
     "invalid_role": (400, "Role không hợp lệ. Chỉ nhận requester, reviewer, engagement_manager."),
 }
 
