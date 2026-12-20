@@ -473,7 +473,7 @@ export default function FileApprovalModal({
   const scope = requesterScope(me, batch);
   const owned = row?.outcome === "accepted" && row?.uploaded_by === me?.user_id;
   const canTriage = Boolean(scope && owned && detail?.document_id === documentId &&
-    document?.document_id === documentId && document?.client_id === batch?.client_id &&
+    document?.document_id === documentId &&
     !locked.has(detail.review_status) && detail.status !== "quarantined" &&
     !loading && !detailLoading && !busy);
   const triageableRows = (manifest?.items || []).filter((item) => {
