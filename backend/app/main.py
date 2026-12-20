@@ -16,6 +16,7 @@ from . import audit, integrity, jobs, safety
 from .audit import add_audit, log_audit, reject_unrecorded, reject_with_audit
 from .auth import User, current_user
 from .access_api import router as access_router
+from .review_api import router as review_router
 from .authz import (
     BATCH_CREATE,
     CLIENT_CREATE,
@@ -50,6 +51,7 @@ from .schemas import (
     DeadLetterListOut,
     DocumentOut,
     DocumentReceipt,
+    DocumentStatusOut,
     ErrorBody,
     JobErrorOut,
     JobList,
@@ -57,6 +59,7 @@ from .schemas import (
     IntegrityOut,
     Manifest,
     RetryPolicyOut,
+    StateEventOut,
     TaxEntityIn,
     TaxEntityOut,
     SubmissionHistory,
@@ -82,6 +85,7 @@ app.add_middleware(
 )
 app.add_exception_handler(ApiError, api_error_handler)
 app.include_router(access_router)
+app.include_router(review_router)  # G4T-98
 store = create_store()
 
 # Mô tả viết tường minh để đặc tả không đổi theo phiên bản Python
@@ -317,6 +321,7 @@ def create_client(
     response.headers["X-Correlation-ID"] = correlation_id
     return ClientOut(id=client.id, name=client.name, tax_id=client.tax_id)
 
+
 @app.post("/clients/{client_id}/entities", status_code=201, response_model=TaxEntityOut,
           responses=_errors(401, 403, 404, 409, overrides={409: "Mã số thuế đã tồn tại trong khách hàng."},))
 def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(get_db),
@@ -348,14 +353,11 @@ def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(g
 
         raise
 
-
     db.refresh(entity)
 
     return TaxEntityOut(id=entity.id, client_id=entity.client_id, tax_id=entity.tax_id,
                         legal_name=entity.legal_name, address=entity.address,
                         representative_name=entity.representative_name, is_active=entity.is_active)
-
-
 
 
 @app.post(
@@ -418,7 +420,6 @@ def create_batch(
         engagement_id=batch.engagement_id,
         entity_id=batch.entity_id,
     )
-
 
 
 @app.post("/batches/{batch_id}/documents", status_code=201, response_model=DocumentReceipt,
@@ -627,6 +628,47 @@ def get_document(document_id: str, response: Response, db: Session = Depends(get
     _document_access_event(db, doc, user, cid, "document_accessed")
     response.headers["X-Correlation-ID"] = cid
     return _visible_doc_out(db, user, doc)
+
+
+@app.get("/documents/{document_id}/status", response_model=DocumentStatusOut, responses=_errors(401, 404))
+def get_document_status(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Trạng thái xử lý hiện tại, lỗi gần nhất (nếu có) và lịch sử chuyển trạng thái của tài liệu (G4T-5)."""
+    doc = document_for(db, user, document_id)
+    events = db.scalars(
+        select(StateEvent)
+        .where(StateEvent.document_id == doc.id)
+        .order_by(StateEvent.at.asc(), StateEvent.id.asc())
+    ).all()
+    latest_job = db.scalar(
+        select(ProcessingJob)
+        .where(ProcessingJob.document_id == doc.id)
+        .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
+        .limit(1)
+    )
+    latest_error = None
+    if latest_job is not None and latest_job.error_code:
+        latest_error = JobErrorOut(
+            code=latest_job.error_code,
+            message=latest_job.error_message or "",
+            retryable=bool(latest_job.error_retryable),
+        )
+    return DocumentStatusOut(
+        document_id=doc.id,
+        status=doc.status,
+        latest_job_status=latest_job.status if latest_job else None,
+        latest_error=latest_error,
+        events=[
+            StateEventOut(
+                id=ev.id,
+                from_state=ev.from_state,
+                to_state=ev.to_state,
+                actor=ev.actor,
+                reason=ev.reason,
+                at=_iso(ev.at),
+            )
+            for ev in events
+        ],
+    )
 
 
 @app.get("/batches/{batch_id}/manifest", response_model=Manifest, responses=_errors(401, 404))
