@@ -207,6 +207,11 @@ def other_field_threshold() -> float:
     return float(os.getenv("OCR_OTHER_FIELD_THRESHOLD", "0.95"))
 
 
+def ownership_tax_id_threshold() -> float:
+    """MST exact-match gate; lower than field-review threshold so borderline OCR can be reviewed."""
+    return float(os.getenv("OCR_OWNERSHIP_TAX_ID_THRESHOLD", "0.90"))
+
+
 def threshold_for_field(field_name: str) -> float:
     if field_name in CRITICAL_INVOICE_FIELDS:
         return critical_field_threshold()
