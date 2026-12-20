@@ -15,7 +15,7 @@ import ReviewDetail from "./ReviewDetail";
 const PAGE_SIZE = 20;
 
 export default function Review({ me }) {
-  const [queue, setQueue] = useState("READY_FOR_REVIEW");
+  const [queue, setQueue] = useState("ALL");
   const [clientId, setClientId] = useState("");
   const [engagementId, setEngagementId] = useState("");
   const [batchId, setBatchId] = useState("");
