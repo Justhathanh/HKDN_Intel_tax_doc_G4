@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from .domain_models import TaxEntity
 from .models import Client, Document
+from .ocr_invoice_parser import threshold_for_field
 
 TAX_ID_RE = re.compile(r"^(?:\d{10}(?:-\d{3})?|\d{12})$")
 
