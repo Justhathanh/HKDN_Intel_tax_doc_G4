@@ -23,8 +23,8 @@ Hai chế độ, tự chọn theo cấu hình backend (đổi được bằng --
 - keycloak (AUTH_JWKS_URL có giá trị): tạo tài khoản trên Keycloak, bắt cài MFA (TOTP) ở lần đăng nhập đầu;
   `--skip-mfa` chỉ dùng để test giao diện cục bộ.
 
-Script hỏi một mật khẩu chung cho các tài khoản demo (và mật khẩu quản trị Keycloak nếu dùng Keycloak); không lưu
-mật khẩu gốc ở đâu cả. Chạy lại nhiều lần được: phần nào đã có thì bỏ qua (chế độ password đặt lại mật khẩu).
+Script đồng bộ Client/TaxEntity theo tên pháp lý và MST chuẩn của Dataset Generator, cập nhật Client demo cũ theo legacy MST,
+giữ nguyên ID/lịch sử; requester demo được thu hồi grant công ty cũ theo revoked_at trước khi cấp đúng công ty.
 """
 import argparse
 import getpass
@@ -40,11 +40,27 @@ from app.passwords import hash_password
 from scripts.keycloak_create_user import UserExists, _admin_token, create_user
 
 ENGAGEMENT = "DEMO-2026"
-# Bên mua trong dataset G4T-42 (tests/fixtures/ground_truth.json): hóa đơn 01, 02, 05.
+# Tên pháp lý và MST chuẩn đồng bộ với DEFAULT_COMPANIES của Dataset Generator.
+# legacy_tax_id chỉ dùng để nhận diện và cập nhật đúng Client demo cũ, giữ nguyên ID và lịch sử.
 COMPANIES = [
-    ("CÔNG TY TNHH PHẦN MỀM MẪU THỬ THĂNG LONG", "0108877665"),
-    ("CÔNG TY CỔ PHẦN XÂY DỰNG MẪU THỬ KHANG ĐIỀN", "0317665544"),
-    ("CÔNG TY CỔ PHẦN LOGISTICS MẪU THỬ HẢI PHÒNG", "0201889900"),
+    {
+        "legal_name": "CÔNG TY TNHH THƯƠNG MẠI MẪU A (DỮ LIỆU GIẢ LẬP)",
+        "tax_id": "9901111222",
+        "address": "Địa chỉ giả lập, TP. Hồ Chí Minh",
+        "legacy_tax_id": "0108877665",
+    },
+    {
+        "legal_name": "CÔNG TY CỔ PHẦN DỊCH VỤ MẪU B (DỮ LIỆU GIẢ LẬP)",
+        "tax_id": "9902222333",
+        "address": "Địa chỉ giả lập, TP. Hà Nội",
+        "legacy_tax_id": "0317665544",
+    },
+    {
+        "legal_name": "CÔNG TY TNHH SẢN XUẤT MẪU C (DỮ LIỆU GIẢ LẬP)",
+        "tax_id": "9903333444",
+        "address": "Địa chỉ giả lập, TP. Đà Nẵng",
+        "legacy_tax_id": "0201889900",
+    },
 ]
 ACCOUNTS = [  # (tên đăng nhập, tên hiển thị, role, chỉ số công ty hoặc None = cả 3)
     ("demo.requester1", "Requester Cong ty 1", "requester", 0),
@@ -57,16 +73,44 @@ ACCOUNTS = [  # (tên đăng nhập, tên hiển thị, role, chỉ số công t
 GRANTED_BY = "seed_demo_accounts"
 
 
-def _client(db, name: str, tax_id: str) -> Client:
-    client = db.scalar(select(Client).where(Client.tax_id == tax_id, Client.name == name))
+def _client(db, company: dict[str, str]) -> Client:
+    """Upsert Client/TaxEntity demo theo MST; giữ nguyên ID và quan hệ lịch sử."""
+    name = company["legal_name"]
+    tax_id = company["tax_id"]
+    legacy_tax_id = company["legacy_tax_id"]
+
+    client = db.scalar(select(Client).where(Client.tax_id == tax_id))
+    if client is None:
+        # Chuyển Client demo cũ sang bộ dữ liệu A/B/C mới mà không tạo tenant thứ hai.
+        client = db.scalar(select(Client).where(Client.tax_id == legacy_tax_id))
     if client is None:
         client = Client(name=name, tax_id=tax_id)
         db.add(client)
         db.flush()
-        db.add(TaxEntity(client_id=client.id, tax_id=tax_id, legal_name=name))
+    else:
+        client.name = name
+        client.tax_id = tax_id
+
+    entities = db.scalars(
+        select(TaxEntity).where(TaxEntity.client_id == client.id)
+    ).all()
+    if len(entities) > 1:
+        raise RuntimeError(
+            f"Client {client.id} có nhiều TaxEntity; từ chối tự chọn entity để tránh đổi sai MST."
+        )
+    entity = entities[0] if entities else None
+    if entity is None:
+        entity = TaxEntity(client_id=client.id, tax_id=tax_id, legal_name=name)
+        db.add(entity)
+    else:
+        entity.tax_id = tax_id
+        entity.legal_name = name
+        entity.address = company["address"]
+        entity.is_active = True
+
     if db.get(Engagement, (client.id, ENGAGEMENT)) is None:
         db.add(Engagement(client_id=client.id, code=ENGAGEMENT))
-        db.flush()
+    db.flush()
     return client
 
 
@@ -84,7 +128,7 @@ def seed_database() -> list[tuple[str, str]]:
     """Tạo 3 công ty, engagement DEMO-2026 và gán role. Trả (tên đăng nhập, mô tả phạm vi)."""
     summary = []
     with SessionLocal() as db:
-        clients = [_client(db, name, tax_id) for name, tax_id in COMPANIES]
+        clients = [_client(db, company) for company in COMPANIES]
         for username, _, role, idx in ACCOUNTS:
             if role == "administrator":
                 if db.scalar(select(UserSystemRole.id).where(UserSystemRole.user_id == username,
@@ -93,9 +137,21 @@ def seed_database() -> list[tuple[str, str]]:
                 summary.append((username, "administrator (toàn hệ thống)"))
                 continue
             targets = clients if idx is None else [clients[idx]]
+            if role == "requester":
+                # Demo requester chỉ có một engagement công ty; thu hồi grant demo cũ,
+                # giữ nguyên lịch sử bằng revoked_at thay vì xóa bản ghi.
+                target_ids = [client.id for client in targets]
+                db.query(UserEngagementRole).filter(
+                    UserEngagementRole.user_id == username,
+                    UserEngagementRole.role == role,
+                    UserEngagementRole.engagement_id == ENGAGEMENT,
+                    UserEngagementRole.revoked_at.is_(None),
+                    UserEngagementRole.client_id.notin_(target_ids),
+                ).update({UserEngagementRole.revoked_at: __import__("datetime").datetime.now(__import__("datetime").timezone.utc)},
+                         synchronize_session=False)
             for client in targets:
                 _grant(db, username, client.id, role)
-            scope = "cả 3 công ty" if idx is None else COMPANIES[idx][0]
+            scope = "cả 3 công ty" if idx is None else COMPANIES[idx]["legal_name"]
             summary.append((username, f"{role} – {scope}"))
         db.commit()
     return summary
