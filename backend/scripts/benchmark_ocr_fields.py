@@ -22,7 +22,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from app import db as app_db  # noqa: E402
 from app import worker as app_worker  # noqa: E402
 from app.db import Base  # noqa: E402
-from app.domain_models import ExtractedField, ExtractionRun  # noqa: E402
+from app.domain_models import ExtractedField, ExtractionRun, TaxEntity  # noqa: E402
 from app.extraction import extract_processor  # noqa: E402
 from app.models import Batch, Client, Document, Engagement, ProcessingJob  # noqa: E402
 from app.ocr_handler import OcrPageResult, is_ocr_available  # noqa: E402
@@ -267,6 +267,20 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
                         db.add(client)
                         db.flush()
 
+                    entity = db.scalar(select(TaxEntity).where(
+                        TaxEntity.client_id == client.id,
+                        TaxEntity.tax_id == client.tax_id,
+                    ))
+                    if entity is None:
+                        entity = TaxEntity(
+                            client_id=client.id,
+                            tax_id=client.tax_id,
+                            legal_name=client.name,
+                            is_active=True,
+                        )
+                        db.add(entity)
+                        db.flush()
+
                     eng = db.scalar(select(Engagement).where(Engagement.client_id == client.id))
                     if eng is None:
                         eng = Engagement(client_id=client.id, code="ENG-BENCH")
@@ -275,7 +289,8 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
 
                     batch = Batch(
                         client_id=client.id,
-                        engagement_id=getattr(eng, "id", "ENG-BENCH"),
+                        entity_id=entity.id,
+                        engagement_id=eng.code,
                         created_by="g4t96-benchmark",
                     )
                     db.add(batch)
@@ -288,6 +303,8 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
 
                     doc = Document(
                         client_id=client.id,
+                        entity_id=entity.id,
+                        engagement_id=eng.code,
                         batch_id=batch.id,
                         original_name=file_path.name,
                         mime_type=mime,
