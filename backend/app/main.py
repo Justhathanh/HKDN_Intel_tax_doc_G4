@@ -257,7 +257,8 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
             latest_run is not None and latest_run.status in {"succeeded", "needs_review"}
         )
         reprocessable_errors = {
-            "client_tax_id_unverified", "parser_error", "xml_unsupported_variant", "xml_schema_invalid"
+            "client_tax_id_unverified", "parser_error", "xml_unsupported_variant", "xml_schema_invalid",
+            "ocr_timeout", "ocr_unavailable", "lease_expired", "quota_exceeded", "internal_error",
         }
         retry_quarantined = (
             existing.status in (State.QUARANTINED, State.FAILED)
