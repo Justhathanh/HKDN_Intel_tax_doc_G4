@@ -419,6 +419,34 @@ class ApprovalRecord(Base):
     )
 
 
+class BatchApproval(Base):
+    """Một lần Manager duyệt hoặc trả hồ sơ trong lô (G4T-33): ghi rõ hồ sơ nào được duyệt, hồ sơ nào bị loại và lý do."""
+
+    __tablename__ = "batch_approvals"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["batch_id", "client_id"],
+            ["batches.id", "batches.client_id"],
+            name="fk_batch_approvals_batch_client",
+        ),
+        CheckConstraint("decision IN ('approved', 'returned')", name="ck_batch_approvals_decision"),
+        Index("ix_batch_approvals_batch_created", "batch_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    client_id: Mapped[str] = mapped_column(ForeignKey("clients.id"), nullable=False, index=True)
+    batch_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    engagement_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    decision: Mapped[str] = mapped_column(String(16), nullable=False)
+    document_ids: Mapped[list] = mapped_column(JSON, nullable=False)  # hồ sơ được duyệt / bị trả
+    excluded: Mapped[list] = mapped_column(JSON, nullable=False)      # [{document_id, reason}]
+    returned_to: Mapped[str | None] = mapped_column(String(16))       # reviewer | requester
+    note: Mapped[str | None] = mapped_column(Text)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
 class AuditLog(Base):
     __tablename__ = "audit_logs"
     __table_args__ = (Index("ix_audit_logs_tenant_created", "client_id", "created_at"),)

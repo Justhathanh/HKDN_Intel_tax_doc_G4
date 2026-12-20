@@ -35,6 +35,7 @@ ERRORS: dict[str, tuple[int, str]] = {
     "invalid_credentials": (401, "Tên đăng nhập hoặc mật khẩu không chính xác."),
     "review_not_allowed": (409, "Hồ sơ không ở bước review (đã gửi Manager, đã duyệt hoặc không thuộc queue nào)."),
     "review_blocked": (409, "Hồ sơ còn kiểm tra chặn chưa đạt hoặc lỗi xử lý; cần sửa trước khi gửi Manager."),
+    "nothing_to_approve": (409, "Không có hồ sơ nào đủ điều kiện duyệt (chưa review xong, còn lỗi chặn hoặc tự duyệt)."),
     "invalid_role": (400, "Role không hợp lệ. Chỉ nhận requester, reviewer, engagement_manager."),
 }
 
