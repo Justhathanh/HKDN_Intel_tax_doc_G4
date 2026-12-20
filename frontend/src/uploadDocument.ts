@@ -35,18 +35,21 @@ export class UploadError extends Error {
   code: string;
   status: number;
   documentId: string | null;
+  submissionId: string | null;
 
   constructor(
     code: string,
     message: string,
     status = 0,
     documentId: string | null = null,
+    submissionId: string | null = null,
   ) {
     super(message);
     this.name = "UploadError";
     this.code = code;
     this.status = status;
     this.documentId = documentId;
+    this.submissionId = submissionId;
   }
 }
 
@@ -170,6 +173,7 @@ export function uploadDocument(
           messageFor(code, fallback),
           xhr.status,
           body?.document_id ?? null,
+          body?.submission_id ?? null,
         ),
       );
     };
