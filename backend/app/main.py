@@ -254,14 +254,21 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
         reprocessable_errors = {
             "client_tax_id_unverified", "parser_error", "xml_unsupported_variant", "xml_schema_invalid"
         }
-        if (
-            existing.status == State.QUARANTINED
+        retry_quarantined = (
+            existing.status in (State.QUARANTINED, State.FAILED)
             and latest_job is not None
             and latest_job.status == jobs.JobStatus.DEAD_LETTER
             and latest_job.error_code in reprocessable_errors
             and not has_extraction
-            and not verdict.quarantine
-        ):
+        )
+        refresh_untriaged = (
+            existing.status == State.NEEDS_REVIEW
+            and existing.triage_decision is None
+            and existing.review_status is None
+            and latest_job is not None
+            and latest_job.status == jobs.JobStatus.SUCCEEDED
+        )
+        if (retry_quarantined or refresh_untriaged) and not verdict.quarantine:
             transition_document(
                 db, existing, State.PROCESSING, actor=user.name,
                 reason="resubmitted_same_original_for_reprocessing",
