@@ -419,6 +419,31 @@ export default function FileApprovalModal({
     return () => { active = false; };
   }, [documentId, selected, revision]);
 
+  // Refresh extraction data while the worker is still processing this document.
+  useEffect(() => {
+    const latestJob = jobs[jobs.length - 1];
+    if (!documentId || !latestJob || !["queued", "running"].includes(latestJob.status)) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const [nextDetail, nextHistory] = await Promise.all([
+          getInspectionState(documentId),
+          getInspectionJobs(documentId),
+        ]);
+        if (!active || nextDetail.document_id !== documentId) return;
+        setDetail(nextDetail);
+        setJobs(nextHistory?.items || []);
+        setStates((current) => ({ ...current, [documentId]: nextDetail }));
+      } catch (err) {
+        if (active) setDetailError(err.message || "Không thể cập nhật kết quả extraction.");
+      }
+    }, 2500);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [documentId, jobs, detail?.extraction_run_id, detail?.extraction_status]);
+
   const scope = requesterScope(me, batch);
   const owned = row?.outcome === "accepted" && row?.uploaded_by === me?.user_id;
   const canTriage = Boolean(scope && owned && detail?.document_id === documentId &&
