@@ -220,6 +220,24 @@ class DeadLetterListOut(BaseModel):
     total: int
     items: list[JobOut]
 
+
+class StateEventOut(BaseModel):
+    id: str
+    from_state: str | None
+    to_state: str
+    actor: str
+    reason: str
+    at: str
+
+
+class DocumentStatusOut(BaseModel):
+    document_id: str
+    status: str
+    latest_job_status: str | None
+    latest_error: JobErrorOut | None
+    events: list[StateEventOut]
+    
+
 class IntegrityOut(BaseModel):
     document_id: str
     sha256: str
