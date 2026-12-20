@@ -192,6 +192,7 @@ function OriginalPreview({ document }) {
         if (!(await matchesDeclaredFileType(blob, mime))) {
           throw new Error("Nội dung file không khớp định dạng đã khai báo. Không hiển thị bản xem trước.");
         }
+        if (controller.signal.aborted) return;
         const previewBlob = blob.type.split(";")[0].toLowerCase() === mime
           ? blob
           : new Blob([blob], { type: mime });
