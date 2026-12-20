@@ -276,5 +276,4 @@ def test_empty_ocr_output_fails_without_inventing_fields(api):
             ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id,
         ))
         assert run is None
-        assert db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)) is None if run else True
         assert main.store.get(db.get(Document, doc_id).storage_key) == data
