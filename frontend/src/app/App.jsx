@@ -340,6 +340,8 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
   const [clients, setClients] = useState([]);
   const [clientId, setClientId] = useState("");
   const [engagementId, setEngagementId] = useState("");
+  const [entityId, setEntityId] = useState("");
+  const [entities, setEntities] = useState({});
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -352,42 +354,44 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
     let active = true;
 
     listClients()
-      .then((data) => {
+      .then(async (data) => {
         if (!active) return;
-
-        setClients(data || []);
-
-        // Nếu đang có batch, chọn lại đúng khách hàng/engagement của batch đó
-        // để không vô tình tạo batch mới khi quay lại trang.
+        const clientRows = data || [];
+        setClients(clientRows);
+        const allowed = clientRows.filter((client) => client.engagements?.some((eng) =>
+          eng.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
+        ));
+        const entityResults = await Promise.allSettled(allowed.map(async (client) => ({
+          clientId: client.id,
+          rows: await apiRequest(`/clients/${encodeURIComponent(client.id)}/entities`),
+        })));
+        const entityMap = {};
+        entityResults.forEach((result) => {
+          if (result.status === "fulfilled") entityMap[result.value.clientId] = result.value.rows || [];
+        });
+        if (!active) return;
+        setEntities(entityMap);
+        if (entityResults.some((result) => result.status === "rejected")) {
+          setError("Không tải được danh sách pháp nhân/MST của một số khách hàng.");
+        }
         const batch = activeBatchRef.current;
         const batchClient = batch
-          ? (data || []).find((item) => String(item.id) === String(batch.clientId))
+          ? clientRows.find((item) => String(item.id) === String(batch.clientId))
           : null;
-
         if (batchClient) {
           setClientId(batchClient.id);
           setEngagementId(batch.engagementId);
+          setEntityId(batch.entityId || entityMap[batchClient.id]?.find((item) => item.is_active)?.id || "");
           return;
         }
-
-        const first = (data || []).find((item) =>
-          item.engagements?.some((eng) =>
-            eng.my_roles?.some((role) =>
-              ["requester", "engagement_manager"].includes(role)
-            )
-          )
-        );
-
+        const first = allowed[0];
         if (first) {
           setClientId(first.id);
-
           const engagement = first.engagements.find((item) =>
-            item.my_roles?.some((role) =>
-              ["requester", "engagement_manager"].includes(role)
-            )
+            item.my_roles?.some((role) => ["requester", "engagement_manager"].includes(role))
           );
-
           setEngagementId(engagement?.engagement_id || "");
+          setEntityId(entityMap[first.id]?.find((item) => item.is_active)?.id || "");
         }
       })
       .catch((err) => {
@@ -442,6 +446,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
       ["requester", "engagement_manager"].includes(role)
     )
   );
+  const availableEntities = (entities[clientId] || []).filter((entity) => entity.is_active);
 
   function handleClientChange(event) {
     const nextClientId = event.target.value;
@@ -458,11 +463,17 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
     setClientId(nextClientId);
     setEngagementId(nextEngagementId);
+    setEntityId((entities[nextClientId] || []).find((entity) => entity.is_active)?.id || "");
     setActiveBatch(null);
   }
 
   function handleEngagementChange(event) {
     setEngagementId(event.target.value);
+    setActiveBatch(null);
+  }
+
+  function handleEntityChange(event) {
+    setEntityId(event.target.value);
     setActiveBatch(null);
   }
 
@@ -505,9 +516,9 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
       return;
     }
 
-    if (!clientId || !engagementId || files.length === 0) {
+    if (!clientId || !engagementId || (availableEntities.length > 0 && !entityId) || files.length === 0) {
       setError(
-        "Hãy chọn khách hàng, engagement và ít nhất một chứng từ."
+        "Hãy chọn khách hàng, engagement, pháp nhân/MST và ít nhất một chứng từ."
       );
       return;
     }
@@ -520,18 +531,21 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
       const canReuseBatch =
         batch &&
         String(batch.clientId) === String(clientId) &&
-        String(batch.engagementId) === String(engagementId);
+        String(batch.engagementId) === String(engagementId) &&
+        String(batch.entityId || "") === String(entityId || "");
 
       if (!canReuseBatch) {
         const createdBatch = await createBatch({
           client_id: clientId,
           engagement_id: engagementId,
+          entity_id: entityId || undefined,
         });
 
         batch = {
           id: createdBatch.id,
           clientId,
           engagementId,
+          entityId,
         };
 
         setActiveBatch(batch);
@@ -676,6 +690,16 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
               </select>
             </label>
 
+            <label className="field-label">
+              Pháp nhân / MST
+              <select value={entityId} onChange={handleEntityChange} disabled={uploading || !availableEntities.length} required={availableEntities.length > 0}>
+                <option value="">Chọn pháp nhân</option>
+                {availableEntities.map((entity) => (
+                  <option key={entity.id} value={entity.id}>{entity.legal_name} — {entity.tax_id}</option>
+                ))}
+              </select>
+            </label>
+
             <label className="drop premium-drop">
               <UploadCloud size={40} />
               <strong>Chọn chứng từ PDF, JPG, PNG hoặc XML</strong>
@@ -734,7 +758,8 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
                   uploading ||
                   !files.length ||
                   !engagementId ||
-                  !clientId
+                  !clientId ||
+                  (availableEntities.length > 0 && !entityId)
                 }
               >
                 {uploading
@@ -794,8 +819,9 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
           onSupplement={(batch) => {
             setClientId(batch.client_id);
             setEngagementId(batch.engagement_id);
+            setEntityId(batch.entity_id || "");
             setFiles([]);
-            setActiveBatch({ id: batch.batch_id, clientId: batch.client_id, engagementId: batch.engagement_id });
+            setActiveBatch({ id: batch.batch_id, clientId: batch.client_id, engagementId: batch.engagement_id, entityId: batch.entity_id || "" });
             setInspection(null);
           }}
         />
