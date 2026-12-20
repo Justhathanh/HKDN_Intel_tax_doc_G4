@@ -207,20 +207,27 @@ def test_real_tesseract_ocr_on_official_dataset(api, monkeypatch, fixture_name):
     job_id = worker.process_one(SessionLocal, main.store, worker_id="test-worker")
     with SessionLocal() as db:
         job = db.get(ProcessingJob, job_id)
-        assert job.status == jobs.JobStatus.SUCCEEDED
-        run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
-        assert run.status in {"succeeded", "needs_review"}
-        field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"))
-        assert field.extraction_method == "ocr"
-        assert field.normalized_value
-        assert field.source_anchor["page_number"] == 1
-        assert field.raw_value
-        for key, expected in meta["fields"].items():
-            text = field.normalized_value
-            if key == "gross_total":
-                text = text.replace(".", "").replace(",", "")
-            assert str(expected) in text, f"{fixture_name}: missing {key}"
         doc = db.get(Document, doc_id)
+        run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
+        if doc.status == "quarantined":
+            # OCR chưa chứng minh được MST pháp nhân: không lưu ExtractionRun/page_text.
+            assert job.error_code == "client_tax_id_unverified"
+            assert run is None
+        else:
+            assert job.status == jobs.JobStatus.SUCCEEDED
+            assert run is not None and run.status in {"succeeded", "needs_review"}
+            field = db.scalar(select(ExtractedField).where(
+                ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"
+            ))
+            assert field.extraction_method == "ocr"
+            assert field.normalized_value
+            assert field.source_anchor["page_number"] == 1
+            assert field.raw_value
+            for key, expected in meta["fields"].items():
+                text = field.normalized_value
+                if key == "gross_total":
+                    text = text.replace(".", "").replace(",", "")
+                assert str(expected) in text, f"{fixture_name}: missing {key}"
         assert main.store.get(doc.storage_key) == _official(fixture_name)
 
 
