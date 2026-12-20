@@ -362,3 +362,53 @@ def test_pr38_edge_cases_address_tax_and_signature_date():
     )
     issue_d = r_date.field("issue_date")
     assert issue_d is not None and issue_d.normalized_value == "2026-12-10" and issue_d.field_status == "present"
+
+
+def test_pdf_text_split_seller_label_and_summary_totals_are_mapped_without_false_conflict():
+    """PDF text layer can split labels/cells across lines; do not treat 'hàng' as seller name."""
+    from types import SimpleNamespace
+    from app.ocr_invoice_parser import parse_invoice_pdf_text_results
+
+    lines = [
+        "Đơn vị bán hàng",
+        "Đơn vị bán hàng: CÔNG TY CỔ PHẦN THƯƠNG MẠI DỊCH VỤ DEMO VIỆT",
+        "Thành tiền chưa thuế",
+        "Thuế suất",
+        "Tiền thuế GTGT",
+        "Tổng tiền thanh toán",
+        "1",
+        "Dịch vụ tư vấn giải pháp chuyển đổi số doanh nghiệp",
+        "Gói",
+        "5",
+        "14.400.000",
+        "72.000.000",
+        "10%",
+        "7.200.000",
+        "79.200.000",
+        "2",
+        "Bản quyền phần mềm quản lý hóa đơn điện tử",
+        "Năm",
+        "2",
+        "4.400.000",
+        "8.800.000",
+        "10%",
+        "880.000",
+        "9.680.000",
+        "80.800.000",
+        "8.080.000",
+        "88.880.000",
+        "Số tiền viết bằng chữ: Tám mươi tám triệu tám trăm tám mươi nghìn đồng.",
+    ]
+    page = SimpleNamespace(page_number=1, has_text_layer=True, text="\n".join(lines))
+    result = parse_invoice_pdf_text_results([page])
+
+    seller = result.field("seller_name")
+    assert seller.field_status == "present"
+    assert seller.normalized_value == "CÔNG TY CỔ PHẦN THƯƠNG MẠI DỊCH VỤ DEMO VIỆT"
+
+    assert result.field("net_total").normalized_value == "80800000"
+    assert result.field("tax_total").normalized_value == "8080000"
+    assert result.field("gross_total").normalized_value == "88880000"
+    assert result.field("gross_total").field_status == "present"
+    totals = next(item for item in result.findings if item["rule_code"] == "totals_consistent")
+    assert totals["status"] == "passed"
