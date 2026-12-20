@@ -22,7 +22,7 @@ from defusedxml.common import DefusedXmlException
 from pydantic import BaseModel
 
 PARSER_NAME = "xml-parser"
-PARSER_VERSION = "0.3.0"
+PARSER_VERSION = "0.4.0"
 
 FieldStatus = Literal["present", "missing", "not_present", "needs_review", "conflict"]
 
@@ -238,10 +238,123 @@ def direction(client_tax_id: str, seller: str | None, buyer: str | None) -> tupl
     return "unknown", "conflict"
 
 
+def _extract_first(spec: FieldSpec, base: Element, base_path: str, paths: tuple[str, ...]) -> ExtractedField:
+    """Lấy alias đầu tiên có trong XML, vẫn giữ XML path chính xác làm bằng chứng."""
+    for candidate in paths:
+        if _find_all(base, candidate):
+            return _extract(FieldSpec(spec.name, candidate, spec.kind, spec.required), base, base_path)
+    return _extract(FieldSpec(spec.name, paths[0], spec.kind, spec.required), base, base_path)
+
+
+def _parse_synthetic_tax_document(
+    root: Element,
+    client_tax_id: str,
+    document_id: str | None,
+    job_id: str | None,
+) -> XmlParseResult:
+    """Parse internal Dataset Generator XML contract; this is NOT an official tax XML schema."""
+    base_path = "/" + _local(root.tag)
+    document_type = next(iter((_text(n) for n in _find_all(root, "DocumentType"))), None)
+    supported_types = {"vat_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"}
+    if document_type not in supported_types:
+        raise XmlParseError("xml_unsupported_variant")
+
+    parties = _find_all(root, "Parties")
+    if len(parties) != 1:
+        raise XmlParseError("xml_schema_invalid")
+    party_root = parties[0]
+    parties_path = f"{base_path}/Parties"
+
+    seller_nodes = _find_all(party_root, "Seller") or _find_all(party_root, "Issuer")
+    buyer_nodes = _find_all(party_root, "Buyer")
+    recipient_nodes = _find_all(party_root, "Recipient")
+    if len(seller_nodes) != 1 or len(buyer_nodes or recipient_nodes) != 1:
+        raise XmlParseError("xml_schema_invalid")
+
+    seller_tag = "Seller" if _find_all(party_root, "Seller") else "Issuer"
+    buyer_tag = "Buyer" if buyer_nodes else "Recipient"
+    seller, buyer = seller_nodes[0], (buyer_nodes or recipient_nodes)[0]
+    seller_path = f"{parties_path}/{seller_tag}"
+    buyer_path = f"{parties_path}/{buyer_tag}"
+
+    fields = [
+        _extract_first(FieldSpec("invoice_form", "DocumentIdentity/form_number", "code"),
+                       root, base_path, ("DocumentIdentity/form_number", "Metadata/form_number")),
+        _extract_first(FieldSpec("invoice_series", "DocumentIdentity/series", "code"),
+                       root, base_path, ("DocumentIdentity/series", "Metadata/series")),
+        _extract_first(FieldSpec("invoice_number", "DocumentIdentity/invoice_number", "code", True),
+                       root, base_path, ("DocumentIdentity/invoice_number", "Metadata/invoice_number")),
+        _extract(FieldSpec("issue_date", "IssueDate", "date", True), root, base_path),
+        _extract_first(FieldSpec("currency", "Currency", "code"),
+                       root, base_path, ("Currency", "Metadata/currency")),
+        _extract(FieldSpec("seller_name", "name", required=True), seller, seller_path),
+        _extract(FieldSpec("seller_tax_id", "tax_code", "tax_id", True), seller, seller_path),
+        _extract(FieldSpec("seller_address", "address"), seller, seller_path),
+        _extract(FieldSpec("buyer_name", "name"), buyer, buyer_path),
+        _extract(FieldSpec("buyer_tax_id", "tax_code", "tax_id"), buyer, buyer_path),
+        _extract(FieldSpec("buyer_address", "address"), buyer, buyer_path),
+        _extract_first(FieldSpec("net_total", "Totals/subtotal", "decimal"),
+                       root, base_path, ("Totals/subtotal", "Totals/total_before_tax", "Metadata/subtotal")),
+        _extract_first(FieldSpec("tax_total", "Totals/vat_total", "decimal"),
+                       root, base_path, ("Totals/vat_total", "Totals/vat_amount", "Metadata/vat_amount")),
+        _extract_first(FieldSpec("gross_total", "Totals/grand_total", "decimal", True),
+                       root, base_path, ("Totals/grand_total", "Totals/total_amount", "Totals/gross_total")),
+    ]
+
+    # Nếu XML có cả Buyer và Recipient, giữ Recipient thành các field riêng;
+    # không nhầm người nhận hàng với pháp nhân mua để xác minh ownership.
+    if buyer_nodes and recipient_nodes:
+        recipient = recipient_nodes[0]
+        recipient_path = f"{parties_path}/Recipient"
+        fields.extend([
+            _extract(FieldSpec("recipient_name", "name"), recipient, recipient_path),
+            _extract(FieldSpec("recipient_tax_id", "tax_code", "tax_id"), recipient, recipient_path),
+            _extract(FieldSpec("recipient_address", "address"), recipient, recipient_path),
+        ])
+
+    line_nodes = _find_all(root, "LineItems/Line")
+    if line_nodes:
+        raw_lines = "\n".join(
+            "".join(line.itertext()).strip() for line in line_nodes
+        )
+        fields.append(ExtractedField(
+            field_name="line_items", raw_value=raw_lines, normalized_value=raw_lines,
+            field_status="present", xml_path=f"{base_path}/LineItems/Line",
+        ))
+
+    by_name = {field.field_name: field for field in fields}
+    label, status = direction(
+        client_tax_id.strip(),
+        by_name["seller_tax_id"].normalized_value,
+        by_name["buyer_tax_id"].normalized_value,
+    )
+    fields.append(ExtractedField(
+        field_name="direction", raw_value=None, normalized_value=label,
+        field_status=status, xml_path=None,
+    ))
+
+    required = ("invoice_number", "issue_date", "seller_name", "seller_tax_id", "gross_total")
+    missing = sorted(name for name in required if by_name[name].field_status == "missing")
+    return XmlParseResult(
+        document_id=document_id,
+        job_id=job_id,
+        mapping_version="thtax-synthetic-internal-v1",
+        schema_check=SchemaCheck(
+            passed=not missing,
+            missing_required=missing,
+            conflicts=sorted(field.field_name for field in fields if field.field_status == "conflict"),
+        ),
+        fields=fields,
+    )
+
+
 def parse_invoice_xml(data: bytes, client_tax_id: str, document_id: str | None = None,
                       job_id: str | None = None) -> XmlParseResult:
     """Parse một file XML hóa đơn. Ném XmlParseError với mã trong XML_ERRORS nếu không parse được."""
     root = _parse_root(data)
+    if _local(root.tag) == "SyntheticTaxDocument":
+        return _parse_synthetic_tax_document(root, client_tax_id, document_id, job_id)
+
     variant, base, base_path = detect_variant(root)
 
     missing_sections = [s for s in variant.required_sections if not _find_all(base, s)]
