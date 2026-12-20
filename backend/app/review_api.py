@@ -368,6 +368,39 @@ def engagement_review_status(client_id: str, engagement_id: str, db: Session = D
                                      **total.model_dump())
 
 
+@router.get("/review-queues", response_model=QueueListOut)
+def list_all_review_queues(client_id: str | None = None, engagement_id: str | None = None,
+                           batch_id: str | None = None, limit: int = Query(50, ge=1, le=200),
+                           offset: int = Query(0, ge=0), db: Session = Depends(get_db),
+                           user: User = Depends(current_user)):
+    """Tất cả queue đang chờ Reviewer; không bao gồm DONE."""
+    if client_id and client_id not in client_ids_with_access(user):
+        raise ApiError("not_found")
+    if batch_id:
+        batch_for(db, user, batch_id)
+    where = [
+        visible_documents_condition(user),
+        Document.status.notin_(("rejected", "quarantined")),
+        Document.review_queue.in_(review.QUEUES),
+    ]
+    if client_id:
+        where.append(Batch.client_id == client_id)
+    if engagement_id:
+        where.append(Batch.engagement_id == engagement_id)
+    if batch_id:
+        where.append(Submission.batch_id == batch_id)
+    rows_q = (select(Document, Submission.batch_id, Batch.client_id, Batch.engagement_id)
+              .join(Submission, Submission.document_id == Document.id).join(Batch, Batch.id == Submission.batch_id)
+              .where(*where).distinct())
+    total = db.scalar(select(func.count()).select_from(rows_q.subquery())) or 0
+    rows = db.execute(rows_q.order_by(Document.received_at, Document.id, Submission.batch_id)
+                      .limit(limit).offset(offset)).all()
+    return QueueListOut(queue="ALL", total=total, items=[QueueItemOut(
+        **_state(doc), batch_id=b_id, client_id=c_id, engagement_id=e_id, file_name=doc.original_name,
+        mime_type=doc.mime_type, uploaded_by=doc.uploaded_by, received_at=_iso(doc.received_at))
+        for doc, b_id, c_id, e_id in rows])
+
+
 @router.get("/review-queues/{queue}", response_model=QueueListOut)
 def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: str | None = None,
                batch_id: str | None = None, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
