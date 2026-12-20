@@ -900,6 +900,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/status:
+    get:
+      summary: Get Document Status
+      description: Trạng thái xử lý hiện tại, lỗi gần nhất (nếu có) và lịch sử chuyển
+        trạng thái của tài liệu (G4T-5).
+      operationId: get_document_status_documents__document_id__status_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentStatusOut'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '404':
+          description: Không tìm thấy hoặc không có quyền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /batches/{batch_id}/manifest:
     get:
       summary: Manifest
@@ -1518,6 +1558,36 @@ components:
       - duplicate
       - received_at
       title: DocumentReceipt
+    DocumentStatusOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        status:
+          type: string
+          title: Status
+        latest_job_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Latest Job Status
+        latest_error:
+          anyOf:
+          - $ref: '#/components/schemas/JobErrorOut'
+          - type: 'null'
+        events:
+          items:
+            $ref: '#/components/schemas/StateEventOut'
+          type: array
+          title: Events
+      type: object
+      required:
+      - document_id
+      - status
+      - latest_job_status
+      - latest_error
+      - events
+      title: DocumentStatusOut
     DocumentValidationOut:
       properties:
         id:
@@ -2580,6 +2650,37 @@ components:
       - review_queue
       - review_status
       title: ReviewStateOut
+    StateEventOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        from_state:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: From State
+        to_state:
+          type: string
+          title: To State
+        actor:
+          type: string
+          title: Actor
+        reason:
+          type: string
+          title: Reason
+        at:
+          type: string
+          title: At
+      type: object
+      required:
+      - id
+      - from_state
+      - to_state
+      - actor
+      - reason
+      - at
+      title: StateEventOut
     SubmissionHistory:
       properties:
         total:
