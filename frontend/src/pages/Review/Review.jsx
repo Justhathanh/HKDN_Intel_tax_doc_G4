@@ -311,6 +311,7 @@ useEffect(() => {
                   <th><input type="checkbox" aria-label="Chọn tất cả chứng từ trên trang" checked={allVisibleSelected} onChange={(event) => setSelectedIds(event.target.checked ? [...new Set([...selectedIds, ...items.map((item) => item.document_id)])] : selectedIds.filter((id) => !items.some((item) => item.document_id === id)))} /></th>
                   <th>Tên chứng từ</th>
                   <th>Trạng thái xử lý</th>
+                  <th>Queue</th>
                   <th>Trạng thái kiểm duyệt</th>
                   <th>Người tải lên</th>
                   <th>Ngày tiếp nhận</th>
@@ -324,6 +325,7 @@ useEffect(() => {
                     <td><input type="checkbox" aria-label="Chọn chứng từ" checked={selectedIds.includes(item.document_id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, item.document_id] : current.filter((id) => id !== item.document_id))} /></td>
                     <td>{item.file_name}</td>
                     <td>{item.status}</td>
+                    <td>{item.review_queue || "—"}</td>
                     <td>{item.review_status || "—"}</td>
                     <td>{item.uploaded_by}</td>
 
