@@ -514,12 +514,14 @@ def list_submissions(
         {
             "submission_id": submission.id,
             "batch_id": submission.batch_id,
-            "file_name": submission.file_name,
-            "size": submission.size,
-            "sha256": submission.sha256,
-            "outcome": submission.outcome,
-            "reason": submission.reason,
-            "document_id": submission.document_id,
+            # Retain a generic receipt only; never expose invoice identity/content for blocked documents.
+            "file_name": "Tài liệu không được tiếp nhận" if status in ("rejected", "quarantined") else submission.file_name,
+            "size": 0 if status in ("rejected", "quarantined") else submission.size,
+            "sha256": None if status in ("rejected", "quarantined") else submission.sha256,
+            "outcome": "rejected" if status in ("rejected", "quarantined") else submission.outcome,
+            "reason": "client_tax_id_mismatch" if status == "rejected" else
+                      "client_tax_id_unverified" if status == "quarantined" else submission.reason,
+            "document_id": None if status in ("rejected", "quarantined") else submission.document_id,
             "status": status,
             "uploaded_by": submission.actor,
             "received_at": _iso(submission.received_at),
@@ -738,9 +740,16 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
     db.commit()
     response.headers["X-Correlation-ID"] = cid
     return Manifest(batch_id=batch.id, submissions=len(rows), by_outcome=counts, items=[{
-        "submission_id": s.id, "file_name": s.file_name, "size": s.size, "sha256": s.sha256, "outcome": s.outcome,
-        "reason": s.reason, "document_id": s.document_id, "status": status, "uploaded_by": s.actor,
-        "received_at": _iso(s.received_at)} for s, status in rows])
+        "submission_id": sub.id,
+        "file_name": "Tài liệu không được tiếp nhận" if status in ("rejected", "quarantined") else sub.file_name,
+        "size": 0 if status in ("rejected", "quarantined") else sub.size,
+        "sha256": None if status in ("rejected", "quarantined") else sub.sha256,
+        "outcome": "rejected" if status in ("rejected", "quarantined") else sub.outcome,
+        "reason": "client_tax_id_mismatch" if status == "rejected" else
+                  "client_tax_id_unverified" if status == "quarantined" else sub.reason,
+        "document_id": None if status in ("rejected", "quarantined") else sub.document_id,
+        "status": status, "uploaded_by": sub.actor, "received_at": _iso(sub.received_at)
+    } for sub, status in rows])
 
 
 @app.get(
