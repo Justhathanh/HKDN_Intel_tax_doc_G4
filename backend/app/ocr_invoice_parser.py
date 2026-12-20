@@ -133,7 +133,8 @@ _TAX_ID_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _SELLER_NAME_RE = re.compile(
-    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:\-]?\s*(.+)",
+    r"(?:đơn\s+vị\s+phát\s+hành(?:\s*/\s*người\s+bán)?|đơn\s+vị\s+bán(?:\s+hàng)?|"
+    r"người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:\-]?\s*(.+)",
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
@@ -146,7 +147,8 @@ _ADDRESS_RE = re.compile(
     re.IGNORECASE,
 )
 _RECIPIENT_NAME_RE = re.compile(
-    r"(?:tên\s+đơn\s+vị\s+nhận(?:\s+hàng)?|đơn\s+vị\s+nhận(?:\s+hàng)?|"
+    r"(?:đơn\s+vị\s+nhận(?:\s*/\s*người\s+nộp)?(?:\s*/\s*người\s+mua)?|"
+    r"tên\s+đơn\s+vị\s+nhận(?:\s+hàng)?|đơn\s+vị\s+nhận(?:\s+hàng)?|"
     r"(?:tên\s+)?người\s+nhận(?:\s+hàng)?|(?:tên\s+)?bên\s+nhận(?:\s+hàng)?|recipient)\s*[:\-]?\s*(.+)",
     re.IGNORECASE,
 )
@@ -469,6 +471,7 @@ def _parse_line_stream(
     for page_number, line_items in page_entries:
         in_buyer_section = False
         in_recipient_section = False
+        recipient_is_buyer = False
         for line_no, (raw_line, line_conf) in enumerate(line_items, start=1):
             line = raw_line.strip()
             if not line:
@@ -477,9 +480,11 @@ def _parse_line_stream(
             if _RECIPIENT_SECTION_RE.search(line):
                 in_recipient_section = True
                 in_buyer_section = False
+                recipient_is_buyer = bool(re.search(r"người\\s+mua|buyer", line, re.IGNORECASE))
             elif _BUYER_SECTION_RE.search(line):
                 in_buyer_section = True
                 in_recipient_section = False
+                recipient_is_buyer = False
 
             anchor_base = {"page_number": page_number, "line_number": line_no}
 
@@ -555,6 +560,11 @@ def _parse_line_stream(
                     candidates["recipient_name"].append(
                         (raw_r, cleaned_recipient, "present", line_conf, {**anchor_base, "label": "recipient_name"})
                     )
+                    if recipient_is_buyer:
+                        candidates["buyer_name"].append(
+                            (raw_r, cleaned_recipient, "present", line_conf,
+                             {**anchor_base, "label": "buyer_name", "role_alias": "recipient_is_buyer"})
+                        )
 
             if m_addr:
                 raw_a = m_addr.group(1).strip()
@@ -570,6 +580,11 @@ def _parse_line_stream(
                     candidates[addr_target].append(
                         (raw_a, cleaned_addr, "present", line_conf, {**anchor_base, "label": addr_target})
                     )
+                    if in_recipient_section and recipient_is_buyer:
+                        candidates["buyer_address"].append(
+                            (raw_a, cleaned_addr, "present", line_conf,
+                             {**anchor_base, "label": "buyer_address", "role_alias": "recipient_is_buyer"})
+                        )
 
             m_mst = _TAX_ID_LABEL_RE.search(line)
             if m_mst:
@@ -585,6 +600,11 @@ def _parse_line_stream(
                     if norm_mst != first_norm:
                         target = "buyer_tax_id"
                 candidates[target].append((raw_mst, norm_mst, status_mst, line_conf, {**anchor_base, "label": target}))
+                if in_recipient_section and recipient_is_buyer:
+                    candidates["buyer_tax_id"].append(
+                        (raw_mst, norm_mst, status_mst, line_conf,
+                         {**anchor_base, "label": "buyer_tax_id", "role_alias": "recipient_is_buyer"})
+                    )
 
             m_gross = _GROSS_TOTAL_RE.search(line)
             if m_gross:
