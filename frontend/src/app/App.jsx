@@ -70,10 +70,10 @@ function fromManifest(item, batchId) {
 }
 
 function resultKey(item) {
-  if (item.local) return `local:${item.localId}`;
-  // A submission is one durable upload attempt. Its outcome/document link may change
-  // after worker processing, so neither field may be part of its identity.
+  // Even a local HTTP-error row may carry the server's submission ID.
+  // Prefer that stable identity so the manifest replaces the provisional result.
   if (item.submissionId) return `submission:${item.batchId}:${item.submissionId}`;
+  if (item.local) return `local:${item.localId}`;
   return [
     "manifest",
     item.batchId,
@@ -589,6 +589,8 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
             file: file.name,
             ok: false,
             error: err.message || "Upload thất bại.",
+            submissionId: err.submissionId || null,
+            documentId: err.documentId || null,
             source: file,
           });
         }
@@ -600,6 +602,8 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         batchId: batch.id,
         file: item.file,
         size: item.source?.size,
+        submissionId: item.submissionId || item.receipt?.submission_id || null,
+        documentId: item.documentId || item.receipt?.document_id || null,
         ok: item.ok,
         status: item.ok ? "accepted" : undefined,
         error: item.error,
