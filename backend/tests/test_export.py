@@ -1,0 +1,163 @@
+"""G4T-60: chỉ export hồ sơ Manager đã duyệt, đúng engagement, có manifest/checksum, chống CSV injection, audit."""
+import csv
+import hashlib
+import io
+import json
+
+import pytest
+from sqlalchemy import select
+
+from app import export_api, main
+from app.db import SessionLocal
+from app.domain_models import AuditLog, ExportJob
+from app.worker import process_one
+from tests.authz_world import bearer, build_world, clean_copy, upload
+
+INJECTION = "=HYPERLINK(\"http://x\",\"bam\")"
+
+
+def _submit(api, document_id: str):
+    r = api.post(f"/documents/{document_id}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
+                 headers=bearer("rev-a"))
+    assert r.status_code == 200, r.text
+
+
+def _approve(api, batch_id: str, document_ids=None):
+    r = api.post(f"/batches/{batch_id}/approve", json={"document_ids": document_ids}, headers=bearer("mgr-a"))
+    assert r.status_code == 200, r.text
+
+
+def _field_id(api, document_id: str, name: str) -> str:
+    detail = api.get(f"/documents/{document_id}/review", headers=bearer("rev-a")).json()
+    return next(f["id"] for f in detail["fields"] if f["field_name"] == name)
+
+
+def _audits(entity_id: str, action: str) -> list[AuditLog]:
+    with SessionLocal() as db:
+        return list(db.scalars(select(AuditLog).where(AuditLog.entity_id == entity_id, AuditLog.action == action)
+                               .order_by(AuditLog.created_at)))
+
+
+@pytest.fixture()
+def world(api):
+    """Hai hóa đơn sạch đã review (doc_req_a, doc_ok2); Reviewer sửa buyer_name của doc_req_a thành chuỗi dạng
+    công thức. doc_req_a2 (INVOICE_3) còn lỗi chặn nên chưa review."""
+    w = build_world(api)
+    r = upload(api, "req-a2", w["batch_a1"], "hd_0000046.xml", clean_copy("0000046"))
+    assert r.status_code == 201, r.text
+    w["doc_ok2"] = r.json()["document_id"]
+    while process_one(SessionLocal, main.store, worker_id="w-export"):
+        pass
+    r = api.patch(f"/documents/{w['doc_req_a']}/fields/{_field_id(api, w['doc_req_a'], 'buyer_name')}",
+                  json={"value": INJECTION, "reason": "kiểm tra CSV injection"}, headers=bearer("rev-a"))
+    assert r.status_code == 200, r.text
+    _submit(api, w["doc_req_a"])
+    _submit(api, w["doc_ok2"])
+    return w
+
+
+def _export(api, batch_id, user="req-a", **body):
+    return api.post("/exports", json={"batch_id": batch_id, **body}, headers=bearer(user))
+
+
+def test_unapproved_document_is_rejected_with_audit(api, world):
+    r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"]])
+    assert r.status_code == 409 and r.json()["error_code"] == "export_not_allowed"
+    audit = _audits(world["batch_a1"], "export_requested")[-1]
+    assert audit.after_data["outcome"] == "conflict"
+    assert audit.after_data["rejected"] == [{"document_id": world["doc_req_a"],
+                                             "reason": "waiting_manager_approval"}]
+    with SessionLocal() as db:
+        assert db.scalars(select(ExportJob)).first() is None
+
+
+def test_reviewer_submit_alone_does_not_make_batch_exportable(api, world):
+    r = _export(api, world["batch_a1"])
+    assert r.status_code == 409 and r.json()["error_code"] == "nothing_to_export"
+
+
+@pytest.mark.parametrize("user,status", [("rev-a", 403), ("mgr-a-e2", 404), ("mgr-b", 404), ("admin-1", 404)])
+def test_only_export_role_in_same_engagement(api, world, user, status):
+    _approve(api, world["batch_a1"])
+    r = _export(api, world["batch_a1"], user=user)
+    assert r.status_code == status, r.text
+    if status == 403:
+        assert _audits(world["batch_a1"], "export_requested")[-1].after_data["outcome"] == "denied"
+
+
+def test_whole_batch_csv_export_and_download(api, world):
+    _approve(api, world["batch_a1"])
+    r = _export(api, world["batch_a1"])
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["status"] == "completed" and body["engagement_id"] == "E1" and body["format"] == "csv"
+    assert set(body["document_ids"]) == {world["doc_req_a"], world["doc_ok2"]}
+    assert {(e["document_id"], e["reason"]) for e in body["excluded"]} == {
+        (world["doc_dlq"], "processing_error"), (world["doc_req_a2"], "not_reviewed")}
+
+    d = api.get(f"/exports/{body['id']}/download", headers=bearer("req-a"))
+    assert d.status_code == 200
+    assert hashlib.sha256(d.content).hexdigest() == body["checksum"] == d.headers["X-Checksum-SHA256"]
+    rows = list(csv.DictReader(io.StringIO(d.content.decode("utf-8-sig"))))
+    by_id = {row["document_id"]: row for row in rows}
+    assert set(by_id) == set(body["document_ids"])
+    row = by_id[world["doc_req_a"]]
+    assert row["seller_tax_id"] == "0109988776"  # giữ số 0 đầu
+    assert row["buyer_name"] == "'" + INJECTION  # chống CSV injection, dùng giá trị Reviewer sửa
+    assert row["approved_by"] == "mgr-a" and row["engagement_id"] == "E1"
+
+    with SessionLocal() as db:
+        job = db.get(ExportJob, body["id"])
+        assert job.manifest["requested_by"] == "req-a" and job.manifest["batch_id"] == world["batch_a1"]
+        assert job.manifest["checksum_sha256"] == body["checksum"]
+    assert _audits(body["id"], "export_requested")[-1].after_data["format"] == "csv"
+    assert _audits(body["id"], "export_completed")[-1].correlation_id == \
+        _audits(body["id"], "export_requested")[-1].correlation_id
+    assert _audits(body["id"], "export_downloaded")[-1].actor == "req-a"
+
+
+def test_partial_batch_export_only_approved_documents(api, world):
+    _approve(api, world["batch_a1"], [world["doc_req_a"]])
+    r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"], world["doc_ok2"]])
+    assert r.status_code == 409 and r.json()["error_code"] == "export_not_allowed"
+    r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"]], format="json")
+    assert r.status_code == 201, r.text
+    data = json.loads(api.get(f"/exports/{r.json()['id']}/download", headers=bearer("req-a")).content)
+    assert data["manifest"]["document_ids"] == [world["doc_req_a"]]
+    doc = data["documents"][0]
+    assert doc["approval_status"] == "APPROVED" and doc["fields"]["seller_tax_id"] == "0109988776"
+    assert doc["fields"]["buyer_name"] == INJECTION and doc["corrected_fields"] == ["buyer_name"]
+    assert len(doc["file_sha256"]) == 64
+
+
+def test_document_outside_batch_is_not_found(api, world):
+    _approve(api, world["batch_a1"])
+    r = _export(api, world["batch_a1"], document_ids=[world["doc_b"]])
+    assert r.status_code == 404
+
+
+def test_other_engagement_cannot_read_or_download(api, world):
+    _approve(api, world["batch_a1"])
+    export_id = _export(api, world["batch_a1"]).json()["id"]
+    assert api.get(f"/exports/{export_id}", headers=bearer("mgr-a")).status_code == 200
+    for user in ("mgr-a-e2", "mgr-b", "admin-1"):
+        assert api.get(f"/exports/{export_id}/download", headers=bearer(user)).status_code == 404
+    assert api.get(f"/exports/{export_id}/download", headers=bearer("rev-a")).status_code == 403
+
+
+def test_render_failure_is_recorded(api, world, monkeypatch):
+    _approve(api, world["batch_a1"])
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(export_api, "render_csv", boom)
+    r = _export(api, world["batch_a1"])
+    assert r.status_code == 201 and r.json()["status"] == "failed"
+    assert _audits(r.json()["id"], "export_failed")[-1].after_data["outcome"] == "failure"
+    assert api.get(f"/exports/{r.json()['id']}/download", headers=bearer("req-a")).status_code == 404
+
+
+def test_safe_cell():
+    assert [export_api.safe_cell(v) for v in ("=1+1", "+84", "-5", "@a", "\tx", "0101", None, "ABC")] == \
+        ["'=1+1", "'+84", "'-5", "'@a", "'\tx", "0101", "", "ABC"]

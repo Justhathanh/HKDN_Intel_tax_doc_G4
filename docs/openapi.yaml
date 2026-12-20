@@ -692,6 +692,91 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /exports:
+    post:
+      tags:
+      - export
+      summary: Create Export
+      description: Tạo export cho một lô (cả lô hoặc tập hồ sơ đã duyệt). File được
+        tạo ngay và tải qua /exports/{id}/download.
+      operationId: create_export_exports_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportIn'
+        required: true
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
+  /exports/{export_id}:
+    get:
+      tags:
+      - export
+      summary: Get Export
+      operationId: get_export_exports__export_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: export_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Export Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /exports/{export_id}/download:
+    get:
+      tags:
+      - export
+      summary: Download Export
+      operationId: download_export_exports__export_id__download_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: export_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Export Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+            text/csv: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /health:
     get:
       summary: Health
@@ -2189,6 +2274,106 @@ components:
       - document_id
       - reason
       title: ExcludedOut
+    ExportIn:
+      properties:
+        batch_id:
+          type: string
+          maxLength: 36
+          minLength: 1
+          title: Batch Id
+        document_ids:
+          anyOf:
+          - items:
+              type: string
+            type: array
+            maxItems: 500
+          - type: 'null'
+          title: Document Ids
+          description: null = mọi hồ sơ APPROVED trong lô
+        format:
+          type: string
+          enum:
+          - csv
+          - json
+          title: Format
+          default: csv
+      type: object
+      required:
+      - batch_id
+      title: ExportIn
+    ExportOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Engagement Id
+        batch_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Batch Id
+        format:
+          type: string
+          title: Format
+        status:
+          type: string
+          title: Status
+        requested_by:
+          type: string
+          title: Requested By
+        document_ids:
+          items:
+            type: string
+          type: array
+          title: Document Ids
+        excluded:
+          items:
+            $ref: '#/components/schemas/ExcludedOut'
+          type: array
+          title: Excluded
+        checksum:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Checksum
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+        finished_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Finished At
+        error_message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Message
+      type: object
+      required:
+      - id
+      - client_id
+      - engagement_id
+      - batch_id
+      - format
+      - status
+      - requested_by
+      - document_ids
+      - excluded
+      - checksum
+      - created_at
+      - finished_at
+      - error_message
+      title: ExportOut
     ExtractedFieldOut:
       properties:
         id:
