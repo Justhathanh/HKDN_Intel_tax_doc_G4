@@ -226,6 +226,7 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
     existing = db.scalar(select(Document).where(
         Document.client_id == batch.client_id,
         Document.entity_id == batch.entity_id,
+        Document.engagement_id == batch.engagement_id,
         Document.sha256 == digest))
     if existing is not None:
         sub.document_id = existing.id
@@ -289,7 +290,7 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
             db.commit()
             raise ApiError(sub.reason, sub.id, existing.id)
 
-        sub.outcome, sub.reason = "duplicate", "same_hash_in_client_entity"
+        sub.outcome, sub.reason = "duplicate", "same_hash_in_client_entity_engagement"
         _upload_event(db, batch, user, cid, sub)
         db.commit()
         return _receipt(sub, existing, True, 200)
