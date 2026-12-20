@@ -9,7 +9,7 @@ from app import main, worker
 from app.db import SessionLocal
 from app.domain_models import ExtractedField, ExtractionRun, TaxEntity
 from app.extraction import extract_processor
-from app.models import Client, Engagement, ProcessingJob, UserCredential, UserEngagementRole
+from app.models import Client, Document, Engagement, ProcessingJob, UserCredential, UserEngagementRole
 from app.passwords import hash_password
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -125,7 +125,6 @@ def test_ocr_garbled_output_without_tax_fields_does_not_fabricate_fields(api):
         assert job.error_code == "client_tax_id_unverified"
         assert doc.status == "quarantined"
         assert run is None
-        assert db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)) is None if run else True
 
     doc_res = api.get(
         f"/documents/{doc_id}",
