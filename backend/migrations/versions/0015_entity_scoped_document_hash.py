@@ -17,8 +17,8 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    # Downgrade can fail if the upgraded database already contains identical
-    # bytes under two TaxEntities of the same Client; those are now valid rows.
+    # Downgrade can fail if identical bytes now exist under different
+    # TaxEntities or Engagements of the same Client; those are valid rows.
     with op.batch_alter_table("documents") as batch:
         batch.drop_constraint("uq_documents_client_entity_engagement_sha256", type_="unique")
         batch.create_unique_constraint(
