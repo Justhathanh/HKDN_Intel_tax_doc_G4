@@ -330,6 +330,12 @@ def test_foreign_invoice_is_rejected_without_persisting_extraction(api, world):
     assert receipt["file_name"] == "Tài liệu không được tiếp nhận"
     assert receipt["size"] == 0 and receipt["sha256"] is None
 
+    manifest = api.get(f"/batches/{world['batch_a1']}/manifest", headers=bearer("req-a")).json()
+    manifest_item = next(item for item in manifest["items"] if item["submission_id"] == submission_id)
+    assert manifest_item["document_id"] is None
+    assert manifest_item["file_name"] == "Tài liệu không được tiếp nhận"
+    assert manifest_item["size"] == 0 and manifest_item["sha256"] is None
+
 
 def test_unverified_invoice_is_quarantined_without_persisting_extraction(api, world):
     ambiguous = _replace_invoice_tax_ids(invoice(INVOICE_1), [b"9999999999", b""])
