@@ -136,3 +136,15 @@ def test_batch_rejects_client_without_active_tax_entity(api):
 
     assert response.status_code == 409
     assert response.json()["error_code"] == "no_tax_entity"
+
+def test_admin_can_list_tax_entities_for_client(api):
+    headers = {"X-User": "tenant-admin"}
+    client = api.post(
+        "/clients",
+        json={"name": "Cong ty co nhieu phap nhan", "tax_id": "0012345678"},
+        headers=headers,
+    ).json()
+    response = api.get(f"/clients/{client['id']}/entities", headers=headers)
+    assert response.status_code == 200, response.text
+    assert len(response.json()) == 1
+    assert response.json()[0]["tax_id"] == "0012345678"
