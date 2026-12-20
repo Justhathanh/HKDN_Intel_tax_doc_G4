@@ -183,13 +183,13 @@ class Batch(Base):
 
 
 class Document(Base):
-    """Một file gốc duy nhất trong phạm vi Client, TaxEntity và Engagement."""
+    """Một file gốc duy nhất trong phạm vi Client và TaxEntity."""
 
     __tablename__ = "documents"
     __table_args__ = (
         UniqueConstraint(
-            "client_id", "entity_id", "engagement_id", "sha256",
-            name="uq_documents_client_entity_engagement_sha256",
+            "client_id", "entity_id", "sha256",
+            name="uq_documents_client_entity_sha256",
         ),
         UniqueConstraint(
             "id", "client_id",
