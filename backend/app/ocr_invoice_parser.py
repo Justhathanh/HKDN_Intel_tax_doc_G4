@@ -480,7 +480,7 @@ def _parse_line_stream(
             if _RECIPIENT_SECTION_RE.search(line):
                 in_recipient_section = True
                 in_buyer_section = False
-                recipient_is_buyer = bool(re.search(r"người\\s+mua|buyer", line, re.IGNORECASE))
+                recipient_is_buyer = bool(re.search(r"người\s+mua|buyer", line, re.IGNORECASE))
             elif _BUYER_SECTION_RE.search(line):
                 in_buyer_section = True
                 in_recipient_section = False
