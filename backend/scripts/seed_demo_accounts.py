@@ -28,6 +28,7 @@ giữ nguyên ID/lịch sử; requester demo được thu hồi grant công ty c
 """
 import argparse
 import getpass
+from datetime import datetime, timezone
 import os
 import sys
 
@@ -147,7 +148,7 @@ def seed_database() -> list[tuple[str, str]]:
                     UserEngagementRole.engagement_id == ENGAGEMENT,
                     UserEngagementRole.revoked_at.is_(None),
                     UserEngagementRole.client_id.notin_(target_ids),
-                ).update({UserEngagementRole.revoked_at: __import__("datetime").datetime.now(__import__("datetime").timezone.utc)},
+                ).update({UserEngagementRole.revoked_at: datetime.now(timezone.utc)},
                          synchronize_session=False)
             for client in targets:
                 _grant(db, username, client.id, role)
