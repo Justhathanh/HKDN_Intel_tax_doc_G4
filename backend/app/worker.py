@@ -122,7 +122,9 @@ def process_one(
                 safe_code = jobs.safe_error(job.error_code)[0]
                 target = (
                     State.REJECTED if safe_code == "client_tax_id_mismatch"
-                    else State.QUARANTINED if safe_code == "client_tax_id_unverified"
+                    else State.QUARANTINED if safe_code in {
+                        "client_tax_id_unverified", "ocr_timeout", "ocr_unavailable", "parser_error"
+                    }
                     else State.FAILED
                 )
                 _sync_document_finished(
