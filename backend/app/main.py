@@ -631,15 +631,14 @@ def list_submissions(
         items.append({
             "submission_id": submission.id,
             "batch_id": submission.batch_id,
-            "file_name": "Tài liệu không được tiếp nhận" if blocked else submission.file_name,
-            "size": 0 if blocked else submission.size,
+            # Submission outcome is immutable intake history. Pipeline state is returned
+            # separately in status; never rewrite an earlier accepted upload as rejected.
+            "file_name": submission.file_name,
+            "size": submission.size,
             "sha256": None if blocked else submission.sha256,
-            "outcome": (
-                "rejected" if status == "rejected" else "quarantined"
-            ) if blocked else submission.outcome,
-            "reason": (
-                "client_tax_id_mismatch" if status == "rejected" else "client_tax_id_unverified"
-            ) if blocked else submission.reason,
+            "outcome": submission.outcome,
+            "reason": submission.reason,
+            # Keep blocked document content inaccessible while preserving its submission record.
             "document_id": None if blocked else submission.document_id,
             "status": status,
             "uploaded_by": submission.actor,
@@ -859,13 +858,10 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
         db, {sub.document_id for sub, status in rows
              if sub.document_id and status in ("rejected", "quarantined")}
     )
+    # Counts describe immutable upload outcomes, not mutable processing states.
     counts: dict[str, int] = {}
-    for sub, status in rows:
-        blocked = _is_ownership_blocked(status, sub.document_id, blocked_ids)
-        outcome = (
-            "rejected" if status == "rejected" else "quarantined"
-        ) if blocked else sub.outcome
-        counts[outcome] = counts.get(outcome, 0) + 1
+    for sub, _status in rows:
+        counts[sub.outcome] = counts.get(sub.outcome, 0) + 1
     audit.record(db, client_id=batch.client_id, actor=user.name, cid=cid,
                  action="manifest_accessed", entity_type="batch", entity_id=batch.id)
     db.commit()
@@ -875,15 +871,12 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
         blocked = _is_ownership_blocked(status, sub.document_id, blocked_ids)
         items.append({
             "submission_id": sub.id,
-            "file_name": "Tài liệu không được tiếp nhận" if blocked else sub.file_name,
-            "size": 0 if blocked else sub.size,
+            # Keep the original submission visible; pipeline state is a separate dimension.
+            "file_name": sub.file_name,
+            "size": sub.size,
             "sha256": None if blocked else sub.sha256,
-            "outcome": (
-                "rejected" if status == "rejected" else "quarantined"
-            ) if blocked else sub.outcome,
-            "reason": (
-                "client_tax_id_mismatch" if status == "rejected" else "client_tax_id_unverified"
-            ) if blocked else sub.reason,
+            "outcome": sub.outcome,
+            "reason": sub.reason,
             "document_id": None if blocked else sub.document_id,
             "status": status, "uploaded_by": sub.actor, "received_at": _iso(sub.received_at),
         })
