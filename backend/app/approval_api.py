@@ -104,7 +104,10 @@ def _approver_batch(db: Session, user: User, batch_id: str, action: str) -> tupl
 
 def _batch_documents(db: Session, batch: Batch) -> dict[str, Document]:
     docs = db.scalars(select(Document).join(Submission, Submission.document_id == Document.id)
-                      .where(Submission.batch_id == batch.id).distinct()).all()
+                      .where(
+                          Submission.batch_id == batch.id,
+                          Document.status.notin_(("rejected", "quarantined")),
+                      ).distinct()).all()
     return {d.id: d for d in docs}
 
 
