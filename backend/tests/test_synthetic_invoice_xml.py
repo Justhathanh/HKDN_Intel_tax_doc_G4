@@ -4,7 +4,7 @@ from sqlalchemy import select
 
 from app import jobs
 from app.db import SessionLocal
-from app.domain_models import TaxEntity
+from app.domain_models import ExtractedField, TaxEntity
 from app.main import store
 from app.models import Document, ExtractionRun, ProcessingJob
 from app.states import State
@@ -113,9 +113,9 @@ def test_dataset_generator_xml_upload_reaches_extraction_and_preserves_recipient
         assert run is not None
         fields = {
             field.field_name: field.normalized_value
-            for field in db.query(__import__("app.domain_models", fromlist=["ExtractedField"]).ExtractedField)
-            .filter_by(extraction_run_id=run.id)
-            .all()
+            for field in db.scalars(
+                select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)
+            ).all()
         }
         assert fields["buyer_tax_id"] == "9901111222"
         assert fields["recipient_tax_id"] == "9909999888"
