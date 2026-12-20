@@ -120,8 +120,13 @@ def process_one(
             doc = db.get(Document, job.document_id)
             if doc is not None and retry is None and job.status == jobs.JobStatus.DEAD_LETTER:
                 safe_code = jobs.safe_error(job.error_code)[0]
+                target = (
+                    State.REJECTED if safe_code == "client_tax_id_mismatch"
+                    else State.QUARANTINED if safe_code == "client_tax_id_unverified"
+                    else State.FAILED
+                )
                 _sync_document_finished(
-                    db, doc, worker_id, target=State.FAILED, reason=f"processing_failed:{safe_code}"
+                    db, doc, worker_id, target=target, reason=f"processing_failed:{safe_code}"
                 )
         except Exception:
             db.rollback()
