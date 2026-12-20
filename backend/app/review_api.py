@@ -389,28 +389,6 @@ def get_review(document_id: str, db: Session = Depends(get_db), user: User = Dep
     return review_detail(db, doc)
 
 
-@router.get("/documents/{document_id}/original", responses={200: {"content": {"application/octet-stream": {}}}})
-def get_original(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """File gốc (chỉ đọc) để Reviewer đối chiếu; luôn xác minh SHA-256 trước khi trả."""
-    from . import main  # dùng chung luồng xác minh và audit với endpoint gốc
-
-    cid = main.audit.correlation()
-    doc = main._access_document(db, user, document_id, cid, "original_downloaded")
-    if doc.status == "quarantined":
-        main._document_access_event(db, doc, user, cid, "original_downloaded",
-                                    "denied", error_code="quarantined")
-        exc = ApiError("quarantined", document_id=doc.id)
-        exc.correlation_id = cid
-        raise exc
-    data = main._read_verified(db, doc, user.name, cid, "original_downloaded")
-    main._document_access_event(db, doc, user, cid, "original_downloaded")
-    return Response(content=data, media_type="application/octet-stream",
-                    headers={"Content-Disposition": "attachment; filename=original",
-                             "X-Content-Type-Options": "nosniff",
-                             "Cache-Control": "no-store",
-                             "X-Correlation-ID": cid})
-
-
 @router.patch("/documents/{document_id}/fields/{field_id}", response_model=ReviewDetailOut)
 def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: Session = Depends(get_db),
                   user: User = Depends(current_user)):
