@@ -2,14 +2,15 @@
 
 Dữ liệu dựng bằng API thật và token thật (tests/authz_world.py): khách hàng A (E1, E2), khách hàng B (E1).
 """
+import re
 import uuid
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import main
 from app.db import SessionLocal
-from app.domain_models import AuditLog, ExtractedField, ReviewCase, ReviewChange
+from app.domain_models import AuditLog, ExtractedField, ExtractionRun, ReviewCase, ReviewChange
 from app.models import Document
 from app.worker import process_one
 from tests.authz_world import INVOICE_1, bearer, build_world, invoice, upload
@@ -285,3 +286,64 @@ def test_original_file_for_reviewer_only_in_scope(api, world):
     assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("req-a2")).status_code == 404
     assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("admin-1")).status_code == 404
     assert api.get(f"/documents/{uuid.uuid4()}/original", headers=bearer("rev-a")).status_code == 404
+
+# ---------------------------------------------------------------- ownership gate: reject before persisting extracted content
+
+def _replace_invoice_tax_ids(data: bytes, replacements: list[bytes]) -> bytes:
+    matches = list(re.finditer(rb"<MST>.*?</MST>", data, flags=re.DOTALL))
+    assert len(matches) >= len(replacements), "fixture must contain seller and buyer MST"
+    for match, value in reversed(list(zip(matches, replacements))):
+        data = data[:match.start()] + b"<MST>" + value + b"</MST>" + data[match.end():]
+    return data
+
+
+def _run_worker_until_idle():
+    while process_one(SessionLocal, main.store, worker_id="w-mst-gate"):
+        pass
+
+
+def test_foreign_invoice_is_rejected_without_persisting_extraction(api, world):
+    foreign = _replace_invoice_tax_ids(invoice(INVOICE_1), [b"9999999999", b"8888888888"])
+    response = upload(api, "req-a", world["batch_a1"], "foreign-company.xml", foreign)
+    assert response.status_code == 201, response.text
+    document_id = response.json()["document_id"]
+    submission_id = response.json()["submission_id"]
+
+    _run_worker_until_idle()
+
+    doc = _doc(document_id)
+    assert doc.status == "rejected"
+    assert doc.review_queue is None
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(ExtractionRun)
+                         .where(ExtractionRun.document_id == document_id)) == 0
+
+    assert api.get(f"/documents/{document_id}", headers=bearer("req-a")).status_code == 404
+    assert api.get(f"/documents/{document_id}/extraction", headers=bearer("req-a")).status_code == 404
+    assert api.get(f"/documents/{document_id}/original", headers=bearer("req-a")).status_code == 404
+    queue = api.get("/review-queues/READY_FOR_REVIEW", headers=bearer("rev-a")).json()
+    assert document_id not in {item["document_id"] for item in queue["items"]}
+
+    history = api.get("/submissions", headers=bearer("req-a")).json()["items"]
+    receipt = next(item for item in history if item["submission_id"] == submission_id)
+    assert receipt["document_id"] is None
+    assert receipt["file_name"] == "Tài liệu không được tiếp nhận"
+    assert receipt["size"] == 0 and receipt["sha256"] is None
+
+
+def test_unverified_invoice_is_quarantined_without_persisting_extraction(api, world):
+    ambiguous = _replace_invoice_tax_ids(invoice(INVOICE_1), [b"9999999999", b""])
+    response = upload(api, "req-a", world["batch_a1"], "unverified-company.xml", ambiguous)
+    assert response.status_code == 201, response.text
+    document_id = response.json()["document_id"]
+
+    _run_worker_until_idle()
+
+    doc = _doc(document_id)
+    assert doc.status == "quarantined"
+    assert doc.review_queue is None
+    with SessionLocal() as db:
+        assert db.scalar(select(func.count()).select_from(ExtractionRun)
+                         .where(ExtractionRun.document_id == document_id)) == 0
+    assert api.get(f"/documents/{document_id}/review", headers=bearer("rev-a")).status_code == 404
+    assert api.get(f"/documents/{document_id}/original", headers=bearer("rev-a")).status_code == 404
