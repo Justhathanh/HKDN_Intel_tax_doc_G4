@@ -246,11 +246,15 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
             .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
             .limit(1)
         )
-        has_extraction = db.scalar(
-            select(ExtractionRun.id)
+        latest_run = db.scalar(
+            select(ExtractionRun)
             .where(ExtractionRun.document_id == existing.id)
+            .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc())
             .limit(1)
-        ) is not None
+        )
+        has_successful_extraction = (
+            latest_run is not None and latest_run.status in {"succeeded", "needs_review"}
+        )
         reprocessable_errors = {
             "client_tax_id_unverified", "parser_error", "xml_unsupported_variant", "xml_schema_invalid"
         }
@@ -259,7 +263,7 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
             and latest_job is not None
             and latest_job.status == jobs.JobStatus.DEAD_LETTER
             and latest_job.error_code in reprocessable_errors
-            and not has_extraction
+            and not has_successful_extraction
         )
         refresh_untriaged = (
             existing.status == State.NEEDS_REVIEW
