@@ -141,6 +141,31 @@ function PdfPreview({ url }) {
     </div>
   );
 }
+async function matchesDeclaredFileType(blob, mime) {
+  if (mime === "application/pdf") {
+    const bytes = new Uint8Array(await blob.slice(0, 1024).arrayBuffer());
+    const marker = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
+    return bytes.some((value, index) =>
+      index <= bytes.length - marker.length &&
+      marker.every((expected, offset) => bytes[index + offset] === expected)
+    );
+  }
+  if (mime === "image/png") {
+    const signature = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    const bytes = new Uint8Array(await blob.slice(0, signature.length).arrayBuffer());
+    return signature.every((value, index) => bytes[index] === value);
+  }
+  if (mime === "image/jpeg") {
+    const bytes = new Uint8Array(await blob.slice(0, 3).arrayBuffer());
+    return bytes.length === 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (mime === "application/xml" || mime === "text/xml") {
+    const prefix = (await blob.slice(0, 4096).text()).replace(/^\uFEFF/, "").trimStart();
+    return /^<\?xml\b|^<[A-Za-z_:][^>]*>/i.test(prefix);
+  }
+  return false;
+}
+
 function OriginalPreview({ document }) {
   const [preview, setPreview] = useState(null);
   const [error, setError] = useState("");
@@ -161,14 +186,20 @@ function OriginalPreview({ document }) {
       try {
         const blob = await fetchOriginal(document.document_id, controller.signal);
         if (controller.signal.aborted) return;
-        if (blob.type.split(";")[0].toLowerCase() !== mime) {
-          throw new Error("Kiểu dữ liệu file gốc không khớp. Không hiển thị bản xem trước.");
+        // API intentionally serves originals as application/octet-stream + attachment (SEC 04).
+        // Verify the bytes against trusted document metadata instead of comparing Blob.type,
+        // which reflects the transport response header rather than the original file format.
+        if (!(await matchesDeclaredFileType(blob, mime))) {
+          throw new Error("Nội dung file không khớp định dạng đã khai báo. Không hiển thị bản xem trước.");
         }
+        const previewBlob = blob.type.split(";")[0].toLowerCase() === mime
+          ? blob
+          : new Blob([blob], { type: mime });
         if (mime.endsWith("/xml")) {
-          const content = await blob.text();
+          const content = await previewBlob.text();
           if (!controller.signal.aborted) setPreview({ mime, content });
         } else {
-          url = URL.createObjectURL(blob);
+          url = URL.createObjectURL(previewBlob);
           setPreview({ mime, url });
         }
       } catch (err) {
