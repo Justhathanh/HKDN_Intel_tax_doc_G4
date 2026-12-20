@@ -69,7 +69,7 @@ from .schemas import (
     SubmissionHistory,
     DocumentExtractionOut,
 )
-from .states import State
+from .states import State, transition_document
 from .storage import create_store, OriginalExists, LocalWriteOnceStore, StorageIntegrityError
 
 _cors_origins = [
@@ -229,11 +229,6 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
         Document.sha256 == digest))
     if existing is not None:
         sub.document_id = existing.id
-        if verdict.quarantine or existing.status == State.QUARANTINED:
-            sub.outcome, sub.reason = "quarantined", verdict.reason or "quarantined"
-            _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
-            db.commit()
-            raise ApiError(sub.reason, sub.id, existing.id)
         try:
             _read_verified(db, existing, user.name, cid, "document_uploaded")
         except ApiError as exc:
@@ -241,6 +236,48 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
             _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
             db.commit()
             raise
+
+        # Sau khi cập nhật parser, cho phép upload lại cùng bản gốc đang quarantine
+        # vì thiếu bằng chứng/không hỗ trợ parser cũ. Ownership gate vẫn chạy lại từ đầu.
+        # Không tự chạy lại mismatch, file hỏng, hoặc tài liệu đã có extraction.
+        latest_job = db.scalar(
+            select(ProcessingJob)
+            .where(ProcessingJob.document_id == existing.id, ProcessingJob.job_type == "extract")
+            .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
+            .limit(1)
+        )
+        has_extraction = db.scalar(
+            select(ExtractionRun.id)
+            .where(ExtractionRun.document_id == existing.id)
+            .limit(1)
+        ) is not None
+        reprocessable_errors = {
+            "client_tax_id_unverified", "parser_error", "xml_unsupported_variant", "xml_schema_invalid"
+        }
+        if (
+            existing.status == State.QUARANTINED
+            and latest_job is not None
+            and latest_job.status == jobs.JobStatus.DEAD_LETTER
+            and latest_job.error_code in reprocessable_errors
+            and not has_extraction
+            and not verdict.quarantine
+        ):
+            transition_document(
+                db, existing, State.PROCESSING, actor=user.name,
+                reason="resubmitted_same_original_for_reprocessing",
+            )
+            jobs.enqueue(db, existing, correlation_id=cid)
+            sub.outcome, sub.reason = "accepted", "reprocessing_existing_original"
+            _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
+            db.commit()
+            return _receipt(sub, existing, True, 200)
+
+        if verdict.quarantine or existing.status == State.QUARANTINED:
+            sub.outcome, sub.reason = "quarantined", verdict.reason or "quarantined"
+            _upload_event(db, batch, user, cid, sub.outcome, sub, sub.reason)
+            db.commit()
+            raise ApiError(sub.reason, sub.id, existing.id)
+
         sub.outcome, sub.reason = "duplicate", "same_hash_in_client_entity"
         _upload_event(db, batch, user, cid, sub)
         db.commit()
