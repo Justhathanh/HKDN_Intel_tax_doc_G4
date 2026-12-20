@@ -282,14 +282,17 @@ def _process_pdf(
             # Không tạo ExtractionRun khi chưa đủ bằng chứng ownership; worker chỉ lưu mã lỗi an toàn.
             raise JobError(err.code) from err
 
-    # Ownership gate chạy trên dữ liệu RAM trước save_pdf_text_result (page_text/fields/run).
-    structured = None
+    # Gom bằng chứng PDF text và OCR trong RAM; không bỏ sót MST ở trang có lớp chữ
+    # khi một trang khác cần OCR. Verifier phát hiện xung đột giữa hai nguồn.
+    ownership_fields = []
+    if any(page.has_text_layer for page in result.pages):
+        pdf_parse = parse_invoice_pdf_text_results(result.pages)
+        ownership_fields.extend(pdf_parse.fields)
     if ocr_results:
         ordered_ocr = [ocr_results[p_no] for p_no in sorted(ocr_results)]
-        structured = parse_invoice_ocr_results(ordered_ocr)
-    elif any(page.has_text_layer for page in result.pages):
-        structured = parse_invoice_pdf_text_results(result.pages)
-    _verify_ownership(db, document, structured.fields if structured is not None else [])
+        ocr_parse = parse_invoice_ocr_results(ordered_ocr)
+        ownership_fields.extend(ocr_parse.fields)
+    _verify_ownership(db, document, ownership_fields)
 
     save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ocr_results:
