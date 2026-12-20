@@ -88,3 +88,14 @@
 .g97-file-row > input { margin-top: 20px; }
 .g97-file-row .g97-file { min-width: 0; }
 .g97-file-row.is-active .g97-file { background: #eaf2ff; border-color: #356ad1; }
+
+
+/* Requester: hiển thị toàn bộ trường extraction và bằng chứng nguồn trong panel bên phải. */
+.g97-fields { min-width: 0; }
+.g97-field-summary { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 6px 0 10px; color: #475569; font-size: 12px; }
+.g97-fields-scroll { max-width: 100%; overflow-x: auto; border: 1px solid #e2e8f0; border-radius: 7px; }
+.g97-fields table { min-width: 680px; }
+.g97-fields th { position: sticky; top: 0; z-index: 1; background: #f1f5f9; white-space: nowrap; }
+.g97-fields td code { color: #183b66; font-size: 11px; font-weight: 600; }
+.g97-fields .g97-field-value { max-width: 230px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.g97-fields .g97-field-value small { display: block; margin-top: 3px; }
