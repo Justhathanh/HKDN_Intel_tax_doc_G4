@@ -208,3 +208,42 @@ def test_reupload_requeues_quarantined_document_after_parser_fix(api):
         assert document.status == State.PROCESSING
         assert len(all_jobs) == 2
         assert all_jobs[-1].status == jobs.JobStatus.QUEUED
+
+
+def test_reupload_refreshes_untriaged_extraction_instead_of_showing_stale_fields(api):
+    _, batch_id, headers = _client_and_batch(api, user="refresh.synthetic.tester")
+    first = api.post(
+        f"/batches/{batch_id}/documents",
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        files={"file": ("old_parser_invoice.xml", SYNTHETIC_XML, "application/xml")},
+    )
+    assert first.status_code == 201
+    document_id = first.json()["document_id"]
+
+    with SessionLocal() as db:
+        document = db.get(Document, document_id)
+        job = db.scalar(select(ProcessingJob).where(ProcessingJob.document_id == document_id))
+        job.status = jobs.JobStatus.SUCCEEDED
+        job.processor_version = "xml-parser 0.3.0"
+        document.status = State.NEEDS_REVIEW
+        document.triage_decision = None
+        document.review_status = None
+        db.commit()
+
+    refreshed = api.post(
+        f"/batches/{batch_id}/documents",
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        files={"file": ("same_invoice_reprocessed.xml", SYNTHETIC_XML, "application/xml")},
+    )
+    assert refreshed.status_code == 200
+    assert refreshed.json()["document_id"] == document_id
+    assert refreshed.json()["outcome"] == "accepted"
+
+    with SessionLocal() as db:
+        document = db.get(Document, document_id)
+        attempts = db.scalars(select(ProcessingJob).where(
+            ProcessingJob.document_id == document_id
+        ).order_by(ProcessingJob.attempt_no)).all()
+        assert document.status == State.PROCESSING
+        assert len(attempts) == 2
+        assert attempts[-1].status == jobs.JobStatus.QUEUED
