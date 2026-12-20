@@ -5,6 +5,7 @@ import {
   REVIEW_QUEUES,
   getReviewQueue,
   getEngagementReviewStatus,
+  setReviewDoneBulk,
 } from "../../services/reviewService";
 
 
@@ -29,6 +30,9 @@ const [batchError, setBatchError] = useState("");
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [selectedDocument, setSelectedDocument] = useState(null);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkError, setBulkError] = useState("");
 
   const engagements = (me?.engagements || []).filter(
     (item) => item.roles?.includes("reviewer")
@@ -45,6 +49,24 @@ const [batchError, setBatchError] = useState("");
       ])
     ).values(),
   ];
+
+  const allVisibleSelected = items.length > 0 && items.every((item) => selectedIds.includes(item.document_id));
+
+  async function handleBulkState(action) {
+    if (!selectedIds.length || bulkBusy) return;
+    if (!window.confirm("Xác nhận cập nhật " + selectedIds.length + " chứng từ đã chọn?")) return;
+    setBulkBusy(true);
+    setBulkError("");
+    try {
+      await setReviewDoneBulk(selectedIds, action);
+      setSelectedIds([]);
+      setRefresh((value) => value + 1);
+    } catch (err) {
+      setBulkError(err.message || "Không thể cập nhật danh sách đã chọn.");
+    } finally {
+      setBulkBusy(false);
+    }
+  }
 
   const availableEngagements = engagements.filter(
     (item) => !clientId || item.client_id === clientId
@@ -286,6 +308,7 @@ useEffect(() => {
             <table className="review-table">
               <thead>
                 <tr>
+                  <th><input type="checkbox" aria-label="Chọn tất cả chứng từ trên trang" checked={allVisibleSelected} onChange={(event) => setSelectedIds(event.target.checked ? [...new Set([...selectedIds, ...items.map((item) => item.document_id)])] : selectedIds.filter((id) => !items.some((item) => item.document_id === id)))} /></th>
                   <th>Tên chứng từ</th>
                   <th>Trạng thái xử lý</th>
                   <th>Trạng thái kiểm duyệt</th>
@@ -298,6 +321,7 @@ useEffect(() => {
               <tbody>
                 {items.map((item) => (
                   <tr key={item.document_id}>
+                    <td><input type="checkbox" aria-label="Chọn chứng từ" checked={selectedIds.includes(item.document_id)} onChange={(event) => setSelectedIds((current) => event.target.checked ? [...current, item.document_id] : current.filter((id) => id !== item.document_id))} /></td>
                     <td>{item.file_name}</td>
                     <td>{item.status}</td>
                     <td>{item.review_status || "—"}</td>
@@ -327,6 +351,19 @@ useEffect(() => {
             </table>
           </div>
         )}
+
+        {selectedIds.length > 0 && (
+          <div className="review-bulk-actions">
+            <strong>Đã chọn {selectedIds.length} chứng từ</strong>
+            {queue === "DONE" ? (
+              <button disabled={bulkBusy} onClick={() => handleBulkState("REOPEN")}>Đưa lại vào Sẵn sàng xem xét</button>
+            ) : (
+              <button disabled={bulkBusy} onClick={() => handleBulkState("DONE")}>Đánh dấu Done</button>
+            )}
+            <button className="secondary" disabled={bulkBusy} onClick={() => setSelectedIds([])}>Bỏ chọn</button>
+          </div>
+        )}
+        {bulkError && <div className="review-error" role="alert">{bulkError}</div>}
 
         <div className="review-pagination">
           <button
