@@ -75,7 +75,7 @@ GRANTED_BY = "seed_demo_accounts"
 
 
 def _client(db, company: dict[str, str]) -> Client:
-    """Upsert Client/TaxEntity demo theo MST; giữ nguyên ID và quan hệ lịch sử."""
+    """Đồng bộ Client và tạo TaxEntity chuẩn, không sửa MST của entity lịch sử."""
     name = company["legal_name"]
     tax_id = company["tax_id"]
     legacy_tax_id = company["legacy_tax_id"]
@@ -92,22 +92,33 @@ def _client(db, company: dict[str, str]) -> Client:
         client.name = name
         client.tax_id = tax_id
 
-    entities = db.scalars(
-        select(TaxEntity).where(TaxEntity.client_id == client.id)
-    ).all()
-    if len(entities) > 1:
-        raise RuntimeError(
-            f"Client {client.id} có nhiều TaxEntity; từ chối tự chọn entity để tránh đổi sai MST."
+    # Không sửa MST của TaxEntity cũ vì các chứng từ lịch sử đang tham chiếu entity_id đó.
+    # Tạo/tìm entity mới theo MST chuẩn; entity cũ giữ nguyên và chuyển inactive.
+    entity = db.scalar(
+        select(TaxEntity).where(
+            TaxEntity.client_id == client.id,
+            TaxEntity.tax_id == tax_id,
         )
-    entity = entities[0] if entities else None
+    )
     if entity is None:
-        entity = TaxEntity(client_id=client.id, tax_id=tax_id, legal_name=name, address=company["address"], is_active=True)
+        entity = TaxEntity(
+            client_id=client.id,
+            tax_id=tax_id,
+            legal_name=name,
+            address=company["address"],
+            is_active=True,
+        )
         db.add(entity)
     else:
-        entity.tax_id = tax_id
         entity.legal_name = name
         entity.address = company["address"]
         entity.is_active = True
+
+    db.query(TaxEntity).filter(
+        TaxEntity.client_id == client.id,
+        TaxEntity.tax_id == legacy_tax_id,
+        TaxEntity.tax_id != tax_id,
+    ).update({TaxEntity.is_active: False}, synchronize_session=False)
 
     if db.get(Engagement, (client.id, ENGAGEMENT)) is None:
         db.add(Engagement(client_id=client.id, code=ENGAGEMENT))
