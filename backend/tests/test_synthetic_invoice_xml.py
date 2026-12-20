@@ -1,11 +1,13 @@
 import uuid
 
+import pytest
 from sqlalchemy import select
 
 from app import jobs
 from app.db import SessionLocal
 from app.domain_models import ExtractedField, ExtractionRun, TaxEntity
 from app.main import store
+from app.ownership import OwnershipCheckError, verify_invoice_ownership
 from app.models import Document, ProcessingJob
 from app.states import State
 from app.worker import process_one
@@ -271,3 +273,38 @@ def test_reupload_refreshes_untriaged_extraction_instead_of_showing_stale_fields
         assert document.status == State.PROCESSING
         assert len(attempts) == 2
         assert attempts[-1].status == jobs.JobStatus.QUEUED
+
+
+def test_exact_ocr_mst_can_verify_ownership_but_remains_needs_review(api):
+    _, batch_id, headers = _client_and_batch(api, user="ocr-ownership-threshold.tester")
+    uploaded = api.post(
+        f"/batches/{batch_id}/documents",
+        headers={**headers, "Idempotency-Key": str(uuid.uuid4())},
+        files={"file": ("ocr_gate_invoice.xml", SYNTHETIC_XML, "application/xml")},
+    )
+    assert uploaded.status_code == 201
+    document_id = uploaded.json()["document_id"]
+
+    with SessionLocal() as db:
+        document = db.get(Document, document_id)
+        borderline = SimpleNamespace(
+            field_name="buyer_tax_id",
+            normalized_value="9901111222",
+            raw_value="9901111222",
+            field_status="needs_review",
+            extraction_method="ocr",
+            confidence=0.92,
+        )
+        verdict = verify_invoice_ownership(db, document, [borderline])
+        assert verdict.status == "VERIFIED"
+
+        low_confidence = SimpleNamespace(
+            field_name="buyer_tax_id",
+            normalized_value="9901111222",
+            raw_value="9901111222",
+            field_status="needs_review",
+            extraction_method="ocr",
+            confidence=0.89,
+        )
+        with pytest.raises(OwnershipCheckError):
+            verify_invoice_ownership(db, document, [low_confidence])
