@@ -30,12 +30,12 @@ def _setup_env(tmp_path):
     store = LocalWriteOnceStore(str(tmp_path / "originals"))
 
     with SessionTesting() as db:
-        client = Client(name="Cong ty Test", tax_id="0101234567")
+        client = Client(name="Cong ty Test", tax_id="0108877665")
         db.add(client)
         db.flush()
         db.add(TaxEntity(
             client_id=client.id,
-            tax_id="0101234567",
+            tax_id="0108877665",
             legal_name="CONG TY TEST",
             is_active=True,
         ))
