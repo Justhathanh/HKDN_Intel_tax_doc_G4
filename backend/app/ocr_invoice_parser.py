@@ -164,7 +164,7 @@ _TAX_TOTAL_WITH_RATE_RE = re.compile(
     re.IGNORECASE,
 )
 _NET_TOTAL_RE = re.compile(
-    r"(?:cộng\s+tiền\s+hàng(?:\s+hóa,?\s+dịch\s+vụ)?|tổng\s+tiền\s+hàng|tiền\s+hàng\s+chưa(?:\s+có)?\s+thuế)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
+    r"(?:cộng\s+tiền\s+hàng(?:\s+hóa,?\s+dịch\s+vụ)?|tổng\s+tiền\s+hàng|tiền\s+hàng\s+chưa(?:\s+có)?\s+thuế|thành\s+tiền\s+chưa\s+thuế)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
     re.IGNORECASE,
 )
 _TAX_TOTAL_RE = re.compile(
@@ -406,6 +406,7 @@ def _pdf_summary_total_candidates(
             for name, (raw, line_no), value in zip(names, selected, normalized)
         }
     return {}
+
 
 def _apply_confidence_gate(
     field_name: str,
