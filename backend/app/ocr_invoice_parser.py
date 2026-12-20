@@ -31,6 +31,7 @@ CRITICAL_INVOICE_FIELDS: frozenset[str] = frozenset(
     {
         "seller_tax_id",
         "buyer_tax_id",
+        "recipient_tax_id",
         "invoice_number",
         "issue_date",
         "net_total",
@@ -59,6 +60,9 @@ ALL_OCR_FIELDS: tuple[str, ...] = (
     "buyer_name",
     "buyer_tax_id",
     "buyer_address",
+    "recipient_name",
+    "recipient_tax_id",
+    "recipient_address",
     "vat_rate",
     "net_total",
     "tax_total",
@@ -137,8 +141,16 @@ _BUYER_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
-    r"(?:địa\s+chỉ(?:\s+(?:bán|mua|trụ\s+sở))?|đ/c)\s*[:\-]?\s*(.+)",
+    r"(?:địa\s+chỉ(?:\s+(?:bán|mua|nhận|trụ\s+sở))?|đ/c)\s*[:\-]?\s*(.+)",
     re.IGNORECASE,
+)
+_RECIPIENT_NAME_RE = re.compile(
+    r"(?:tên\s+đơn\s+vị\s+nhận(?:\s+hàng)?|đơn\s+vị\s+nhận(?:\s+hàng)?|"
+    r"người\s+nhận(?:\s+hàng)?|bên\s+nhận(?:\s+hàng)?|recipient)\s*[:\-]?\s*(.+)",
+    re.IGNORECASE,
+)
+_RECIPIENT_SECTION_RE = re.compile(
+    r"(?:đơn\s+vị\s+nhận|người\s+nhận|bên\s+nhận|recipient)", re.IGNORECASE
 )
 _BUYER_SECTION_RE = re.compile(
     r"(?:người\s+mua|đơn\s+vị\s+mua|khách\s+hàng|họ\s+tên\s+người\s+mua)",
@@ -455,13 +467,18 @@ def _parse_line_stream(
 
     for page_number, line_items in page_entries:
         in_buyer_section = False
+        in_recipient_section = False
         for line_no, (raw_line, line_conf) in enumerate(line_items, start=1):
             line = raw_line.strip()
             if not line:
                 continue
 
-            if _BUYER_SECTION_RE.search(line):
+            if _RECIPIENT_SECTION_RE.search(line):
+                in_recipient_section = True
+                in_buyer_section = False
+            elif _BUYER_SECTION_RE.search(line):
                 in_buyer_section = True
+                in_recipient_section = False
 
             anchor_base = {"page_number": page_number, "line_number": line_no}
 
@@ -529,12 +546,25 @@ def _parse_line_stream(
                         (raw_b, cleaned_buyer, "present", line_conf, {**anchor_base, "label": "buyer_name"})
                     )
 
+            m_recipient = _RECIPIENT_NAME_RE.search(line)
+            if m_recipient:
+                raw_r = m_recipient.group(1).strip()
+                cleaned_recipient = _clean_text_value(raw_r)
+                if cleaned_recipient:
+                    candidates["recipient_name"].append(
+                        (raw_r, cleaned_recipient, "present", line_conf, {**anchor_base, "label": "recipient_name"})
+                    )
+
             if m_addr:
                 raw_a = m_addr.group(1).strip()
                 cleaned_addr = _clean_text_value(raw_a)
                 if cleaned_addr:
-                    addr_target = "buyer_address" if in_buyer_section else "seller_address"
-                    if addr_target == "seller_address" and candidates["seller_address"] and not in_buyer_section:
+                    addr_target = (
+                        "recipient_address" if in_recipient_section
+                        else "buyer_address" if in_buyer_section
+                        else "seller_address"
+                    )
+                    if addr_target == "seller_address" and candidates["seller_address"] and not in_buyer_section and not in_recipient_section:
                         addr_target = "buyer_address"
                     candidates[addr_target].append(
                         (raw_a, cleaned_addr, "present", line_conf, {**anchor_base, "label": addr_target})
@@ -544,8 +574,12 @@ def _parse_line_stream(
             if m_mst:
                 raw_mst = m_mst.group(1).strip()
                 norm_mst, status_mst = _normalize_tax_id(raw_mst)
-                target = "buyer_tax_id" if in_buyer_section else "seller_tax_id"
-                if target == "seller_tax_id" and candidates["seller_tax_id"] and not in_buyer_section:
+                target = (
+                    "recipient_tax_id" if in_recipient_section
+                    else "buyer_tax_id" if in_buyer_section
+                    else "seller_tax_id"
+                )
+                if target == "seller_tax_id" and candidates["seller_tax_id"] and not in_buyer_section and not in_recipient_section:
                     first_norm = candidates["seller_tax_id"][0][1]
                     if norm_mst != first_norm:
                         target = "buyer_tax_id"
