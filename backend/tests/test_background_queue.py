@@ -132,8 +132,7 @@ def test_worker_processes_queued_job_and_verifies_original(tmp_path, monkeypatch
 
 
 def test_worker_rejects_non_invoice_xml_instead_of_false_success(tmp_path, monkeypatch, caplog):
-    """Tờ khai thuế XML không phải hóa đơn: trước đây job vẫn SUCCEEDED (báo thành công giả); nay vào
-    dead_letter với mã xml_unsupported_variant và có extraction_run trạng thái failed để truy vết."""
+    """XML không xác định được MST hóa đơn phải quarantine, không lưu ExtractionRun hoặc nội dung trích xuất."""
     SessionTesting, store, _, batch_id, user = _setup_env(tmp_path)
     monkeypatch.setattr(main, "store", store)
     _accept_file(SessionTesting, batch_id, user, "to_khai.xml", SAMPLE_XML, "idem-1")
@@ -142,11 +141,13 @@ def test_worker_rejects_non_invoice_xml_instead_of_false_success(tmp_path, monke
 
     with SessionTesting() as db:
         job = db.get(ProcessingJob, processed_id)
+        doc = db.get(Document, job.document_id)
         assert (job.status, job.error_code, job.error_retryable) == (
-            JobStatus.DEAD_LETTER, "xml_unsupported_variant", False)
+            JobStatus.DEAD_LETTER, "client_tax_id_unverified", False)
+        assert doc.status == State.QUARANTINED
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id))
-        assert (run.status, run.error_code) == ("failed", "xml_unsupported_variant")
-        assert "status=dead_letter error_code=xml_unsupported_variant will_retry=False" in caplog.text
+        assert run is None
+        assert "status=dead_letter error_code=client_tax_id_unverified will_retry=False" in caplog.text
         assert f"correlation_id={job.correlation_id}" in caplog.text
 
 
