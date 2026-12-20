@@ -79,3 +79,12 @@
 .g97-fields th, .g97-fields td { text-align: left; vertical-align: top; padding: 5px 6px; border-bottom: 1px solid #e2e8f0; overflow-wrap: anywhere; }
 .g97-fields small { color: #64748b; }
 .g97-fields .g97-row-bad td { background: #fff7ed; }
+
+.g97-bulk { display: grid; gap: 9px; padding: 10px; margin: 10px 0 14px; border: 1px solid #d5e0eb; border-radius: 8px; background: #f8fafc; font-size: 13px; }
+.g97-bulk label { display: grid; gap: 5px; }
+.g97-bulk .g97-select-all { display: flex; align-items: center; gap: 8px; }
+.g97-bulk select, .g97-bulk textarea { width: 100%; box-sizing: border-box; }
+.g97-file-row { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 7px; }
+.g97-file-row > input { margin-top: 20px; }
+.g97-file-row .g97-file { min-width: 0; }
+.g97-file-row.is-active .g97-file { background: #eaf2ff; border-color: #356ad1; }
