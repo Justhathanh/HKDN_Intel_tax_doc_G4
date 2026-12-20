@@ -420,3 +420,5 @@
 .review-modal .review-detail{padding:22px}
 .review-modal .review-extracted{max-height:calc(94vh - 170px)}
 @media(max-width:700px){.review-modal-backdrop{padding:6px}.review-modal{width:100%;max-height:98vh}.review-modal .review-detail{padding:12px}}
+
+.review-bulk-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:16px;padding:12px 14px;border:1px solid #cbd5e1;border-radius:10px;background:#f8fafc}.review-bulk-actions strong{margin-right:auto;color:#334155}.review-bulk-actions button{padding:9px 13px;border:1px solid #2563eb;border-radius:8px;background:#2563eb;color:#fff;cursor:pointer}.review-bulk-actions button.secondary{border-color:#cbd5e1;background:#fff;color:#334155}
