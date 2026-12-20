@@ -78,6 +78,30 @@ def test_synthetic_issuer_recipient_contract_maps_recipient_to_buyer():
     assert result.field("direction").normalized_value == "incoming"
 
 
+def test_adjustment_scenario_xml_extracts_adjusted_invoice_and_reference():
+    adjusted = ISSUER_RECIPIENT_XML.replace(
+        b"<DocumentType>sales_invoice</DocumentType>",
+        b"<DocumentType>adjustment_invoice</DocumentType>",
+    ).replace(
+        b"<Totals>",
+        b"<Metadata><reference_invoice_number>00000998</reference_invoice_number>"
+        b"<reference_series>C26TAA</reference_series></Metadata><Totals>",
+    )
+    scenario = (
+        b'<?xml version="1.0" encoding="UTF-8"?>'
+        b'<SyntheticAdjustmentScenario formatVersion="1.0" schemaStatus="unverified" synthetic="true">'
+        b'<ScenarioId>scenario-001</ScenarioId><ScenarioType>adjustment_invoice</ScenarioType>'
+        b'<Root>' + ISSUER_RECIPIENT_XML + b'</Root>'
+        b'<Adjusted>' + adjusted + b'</Adjusted>'
+        b'</SyntheticAdjustmentScenario>'
+    )
+    result = parse_invoice_xml(scenario, "9901111222")
+    assert result.mapping_version == "thtax-synthetic-internal-v1"
+    assert result.field("invoice_number").raw_value == "00000999"
+    assert result.field("related_invoice_number").raw_value == "00000998"
+    assert result.field("buyer_tax_id").normalized_value == "9901111222"
+
+
 def test_synthetic_parser_rejects_non_invoice_documents():
     data = SYNTHETIC_XML.replace(b"<DocumentType>vat_invoice</DocumentType>", b"<DocumentType>tax_notice</DocumentType>")
     try:
