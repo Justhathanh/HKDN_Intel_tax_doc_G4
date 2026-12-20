@@ -129,11 +129,13 @@ _TAX_ID_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _SELLER_NAME_RE = re.compile(
-    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:\-]?\s*(.+)",
+    # Require a label/value separator. Otherwise "Đơn vị bán hàng" can be
+    # backtracked as label "Đơn vị bán" + value "hàng", creating a false conflict.
+    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:：]\s*(.+)",
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
-    r"(?:tên\s+đơn\s+vị(?:\s+mua)?|đơn\s+vị\s+mua(?:\s+hàng)?|họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)\s*[:\-]?\s*(.+)",
+    r"(?:tên\s+đơn\s+vị(?:\s+mua)?|đơn\s+vị\s+mua(?:\s+hàng)?|họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)\s*[:：]\s*(.+)",
     re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
@@ -356,6 +358,55 @@ def _parse_line_item_row(line: str) -> dict[str, str] | None:
     }
 
 
+
+
+def _pdf_summary_total_candidates(
+    page_entries: list[tuple[int, list[tuple[str, float | None]]]],
+) -> dict[str, tuple[str, str, FieldStatus, float | None, dict[str, Any]]]:
+    """Recover totals when pypdf flattens a PDF table into one text cell per line.
+
+    This PDF-text-only fallback requires all three summary labels, the amount-in-words
+    footer, three trailing amount-only cells, and arithmetic agreement. It never
+    guesses a missing total from only one or two values.
+    """
+    amount_only = re.compile(r"^\s*-?\d[\d.,\s]*(?:\s*(?:vnđ|vnd|đ|₫))?\s*$", re.IGNORECASE)
+    for page_number, line_items in page_entries:
+        lines = [(text.strip(), line_no) for line_no, (text, _confidence) in enumerate(line_items, start=1) if text.strip()]
+        joined = "\n".join(line for line, _ in lines)
+        has_summary_labels = (
+            re.search(r"thành\s+tiền\s+chưa\s+thuế", joined, re.IGNORECASE)
+            and re.search(r"tiền\s+thuế\s+gtgt", joined, re.IGNORECASE)
+            and re.search(r"tổng\s+tiền\s+thanh\s+toán", joined, re.IGNORECASE)
+        )
+        footer = next((idx for idx, (line, _no) in enumerate(lines)
+                       if re.search(r"số\s+tiền\s+viết\s+bằng\s+chữ", line, re.IGNORECASE)), None)
+        if not has_summary_labels or footer is None:
+            continue
+        amounts = [(line, line_no) for line, line_no in lines[:footer] if amount_only.fullmatch(line)]
+        if len(amounts) < 3:
+            continue
+        selected = amounts[-3:]
+        normalized = [_normalize_vn_decimal(raw)[0] for raw, _line_no in selected]
+        if any(value is None for value in normalized):
+            continue
+        try:
+            net, tax, gross = (Decimal(value) for value in normalized)
+        except InvalidOperation:
+            continue
+        if net + tax != gross:
+            continue
+        names = ("net_total", "tax_total", "gross_total")
+        return {
+            name: (raw, value, "present", None, {
+                "page_number": page_number,
+                "line_number": line_no,
+                "label": "pdf_summary_totals",
+                "mapping": "ordered_summary_amounts",
+            })
+            for name, (raw, line_no), value in zip(names, selected, normalized)
+        }
+    return {}
+
 def _apply_confidence_gate(
     field_name: str,
     status: FieldStatus,
@@ -568,6 +619,13 @@ def _parse_line_stream(
                     raw_t = m_tax.group(1).strip()
                     norm_t, status_t = _normalize_vn_decimal(raw_t)
                     candidates["tax_total"].append((raw_t, norm_t, status_t, line_conf, {**anchor_base, "label": "tax_total"}))
+
+    # pypdf can flatten table cells into separate lines. Recover totals only from
+    # an explicitly labelled summary block whose final three amounts reconcile.
+    if extraction_method == "pdf_text":
+        for field_name, candidate in _pdf_summary_total_candidates(page_entries).items():
+            if not candidates[field_name]:
+                candidates[field_name].append(candidate)
 
     if parsed_items:
         raw_joined = "\n".join(x[0] for x in parsed_items)
