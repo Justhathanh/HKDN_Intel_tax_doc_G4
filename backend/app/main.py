@@ -764,8 +764,7 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
     counts: dict[str, int] = {}
     for submission, status in rows:
         outcome = (
-            "rejected" if status == "rejected"
-            else "quarantined" if status == "quarantined"
+            "rejected" if status in ("rejected", "quarantined")
             else submission.outcome
         )
         counts[outcome] = counts.get(outcome, 0) + 1
