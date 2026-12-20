@@ -96,7 +96,7 @@ export default function PermissionsPage() {
       <div className="panel" style={{ marginBottom: 16 }}>
         <h2>Cấp quyền mới</h2>
         <form onSubmit={grant} style={{ display: "grid", gridTemplateColumns: "repeat(4,minmax(150px,1fr)) auto", gap: 10, alignItems: "end" }}>
-          <label>Tài khoản (Keycloak username)<input value={userId} onChange={(e) => setUserId(e.target.value)} maxLength={128} required placeholder="username" /></label>
+          <label>User ID / sub (định danh trong /me.user_id)<input value={userId} onChange={(e) => setUserId(e.target.value)} maxLength={128} required placeholder="username" /></label>
           <label>Khách hàng<select value={clientId} onChange={(e) => setClientId(e.target.value)} required>
             <option value="">Chọn khách hàng</option>{clients.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select></label>
