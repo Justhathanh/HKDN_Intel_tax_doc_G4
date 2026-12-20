@@ -44,8 +44,9 @@ function buildQuery(params = {}) {
 
 // Lấy danh sách chứng từ theo queue
 export function getReviewQueue(queue, filters = {}) {
+  const path = queue === "ALL" ? "/review-queues" : `/review-queues/${encodeURIComponent(queue)}`;
   return apiRequest(
-    `/review-queues/${encodeURIComponent(queue)}${buildQuery({
+    `${path}${buildQuery({
       client_id: filters.client_id,
       engagement_id: filters.engagement_id,
       batch_id: filters.batch_id,
