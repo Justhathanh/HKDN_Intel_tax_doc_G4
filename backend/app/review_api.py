@@ -214,7 +214,9 @@ def _doc_in_batch(db: Session, user: User, batch: Batch, perms: set[str], docume
 
 def _scoped_counts(db: Session, where: list) -> StatusCountsOut:
     docs = (select(Document).join(Submission, Submission.document_id == Document.id)
-            .join(Batch, Batch.id == Submission.batch_id).where(*where).distinct().subquery())
+            .join(Batch, Batch.id == Submission.batch_id)
+            .where(*where, Document.status.notin_(("rejected", "quarantined")))
+            .distinct().subquery())
 
     def by(col) -> dict[str, int]:
         rows = db.execute(select(col, func.count()).select_from(docs).group_by(col)).all()
@@ -297,6 +299,8 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
     batch, perms = batch_for(db, user, batch_id)
     doc = _doc_in_batch(db, user, batch, perms, document_id)
     try:
+        if doc.status in ("rejected", "quarantined"):
+            raise ApiError("review_not_allowed", document_id=doc.id)
         if DOCUMENT_TRIAGE not in perms:
             raise ApiError("forbidden", document_id=doc.id)
         if doc.review_status in review.LOCKED_REVIEW_STATUSES:
