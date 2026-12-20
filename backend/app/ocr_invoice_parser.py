@@ -137,7 +137,8 @@ _SELLER_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
-    r"(?:tên\s+đơn\s+vị(?:\s+mua)?|đơn\s+vị\s+mua(?:\s+hàng)?|họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)\s*[:\-]?\s*(.+)",
+    r"(?:tên\s+đơn\s+vị(?:\s+mua)?(?:\s+hàng)?|đơn\s+vị\s+mua(?:\s+hàng)?|"
+    r"họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)\s*[:\-]?\s*(.+)",
     re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
@@ -146,7 +147,7 @@ _ADDRESS_RE = re.compile(
 )
 _RECIPIENT_NAME_RE = re.compile(
     r"(?:tên\s+đơn\s+vị\s+nhận(?:\s+hàng)?|đơn\s+vị\s+nhận(?:\s+hàng)?|"
-    r"người\s+nhận(?:\s+hàng)?|bên\s+nhận(?:\s+hàng)?|recipient)\s*[:\-]?\s*(.+)",
+    r"(?:tên\s+)?người\s+nhận(?:\s+hàng)?|(?:tên\s+)?bên\s+nhận(?:\s+hàng)?|recipient)\s*[:\-]?\s*(.+)",
     re.IGNORECASE,
 )
 _RECIPIENT_SECTION_RE = re.compile(
