@@ -61,6 +61,8 @@ SAFE_ERRORS: dict[str, tuple[bool, str]] = {
     "original_tampered": (False, "Mã băm bản gốc không khớp; dừng xử lý."),
     "unsupported_document": (False, "Loại tài liệu chưa được hỗ trợ."),
     "parser_error": (False, "Không đọc được cấu trúc tài liệu."),
+    "client_tax_id_mismatch": (False, "Mã số thuế hóa đơn không thuộc pháp nhân được giao."),
+    "client_tax_id_unverified": (False, "Không đủ bằng chứng xác minh mã số thuế của hóa đơn."),
     # G4T-61: lỗi parse XML (app/xml_parser.py), đều không thử lại vì file không đổi
     "xml_unsafe": (False, "XML có DTD, entity hoặc tham chiếu ngoài; không xử lý."),
     "xml_malformed": (False, "XML sai cú pháp, không đọc được."),
