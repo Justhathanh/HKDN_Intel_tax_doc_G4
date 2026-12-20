@@ -64,7 +64,7 @@ def verify_invoice_ownership(db: Session, document: Document, fields) -> Ownersh
     party_values: dict[str, str | None] = {}
     reliable: dict[str, bool] = {}
 
-    for name in ("seller_tax_id", "buyer_tax_id"):
+    for name in ("seller_tax_id", "buyer_tax_id", "recipient_tax_id"):
         candidates = by_name.get(name, [])
         values: set[str] = set()
         has_conflict = any(getattr(field, "field_status", None) == "conflict" for field in candidates)
@@ -88,7 +88,14 @@ def verify_invoice_ownership(db: Session, document: Document, fields) -> Ownersh
             party_values[name] = None
             reliable[name] = False
 
-    if any(reliable[name] and party_values[name] == expected for name in party_values):
+    # Dataset Generator có biến thể issuer/recipient thay cho seller/buyer.
+    # Chỉ dùng Recipient làm buyer khi KHÔNG có Buyer đáng tin cậy; nếu có cả hai,
+    # MST người nhận không được thay thế MST pháp nhân mua hàng.
+    if not reliable.get("buyer_tax_id") and reliable.get("recipient_tax_id"):
+        party_values["buyer_tax_id"] = party_values["recipient_tax_id"]
+        reliable["buyer_tax_id"] = True
+
+    if any(reliable[name] and party_values[name] == expected for name in ("seller_tax_id", "buyer_tax_id")):
         return OwnershipVerdict("VERIFIED", "assigned_tax_id_match")
 
     both_proven = all(reliable[name] for name in ("seller_tax_id", "buyer_tax_id"))
