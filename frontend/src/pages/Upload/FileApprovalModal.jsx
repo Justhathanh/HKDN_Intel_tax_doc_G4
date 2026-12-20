@@ -42,7 +42,7 @@ const fieldLabels = {
   related_invoice_form: "Mẫu số HĐ liên quan", related_invoice_series: "Ký hiệu HĐ liên quan",
   related_invoice_number: "Số HĐ liên quan", related_invoice_date: "Ngày HĐ liên quan",
 };
-const fieldLabel = (name) => (fieldLabels[name] ? `${fieldLabels[name]} (${name})` : name);
+const fieldLabel = (name) => name;
 const fieldStatusLabels = {
   present: "Có dữ liệu", missing: "Thiếu", not_present: "Không có trên chứng từ",
   needs_review: "Cần kiểm tra", conflict: "Xung đột",
@@ -340,6 +340,9 @@ export default function FileApprovalModal({
   const [manifest, setManifest] = useState(null);
   const [batch, setBatch] = useState(null);
   const [selected, setSelected] = useState("");
+  const [selectedSubmissionIds, setSelectedSubmissionIds] = useState([]);
+  const [bulkDecision, setBulkDecision] = useState("ACCEPT");
+  const [bulkReason, setBulkReason] = useState("");
   const [states, setStates] = useState({});
   const [detail, setDetail] = useState(null);
   const [document, setDocument] = useState(null);
@@ -433,6 +436,20 @@ export default function FileApprovalModal({
     document?.document_id === documentId && document?.batch_id === batchId &&
     !locked.has(detail.review_status) && detail.status !== "quarantined" &&
     !loading && !detailLoading && !busy);
+  const triageableRows = (manifest?.items || []).filter((item) => {
+    const state = states[item.document_id];
+    return item.outcome === "accepted" && item.document_id &&
+      item.uploaded_by === me?.user_id && state &&
+      !state.unavailable && !locked.has(state.review_status) &&
+      state.status !== "quarantined" && state.status !== "rejected";
+  });
+  const triageableIds = new Set(triageableRows.map((item) => item.submission_id));
+  const selectedBulkRows = (manifest?.items || []).filter((item) =>
+    selectedSubmissionIds.includes(item.submission_id) && triageableIds.has(item.submission_id));
+  const canBulkTriage = Boolean(scope && !loading && !busy && selectedBulkRows.length > 0 &&
+    selectedBulkRows.length === selectedSubmissionIds.length &&
+    (bulkDecision === "ACCEPT" || bulkReason.trim()));
+
   const returnNote = detail?.review_status === "NEEDS_RESUBMISSION"
     ? [...(detail.changes || [])].reverse().find((change) => change.field_name === "__review_note__")?.reason
     : null;
@@ -451,6 +468,27 @@ export default function FileApprovalModal({
     } finally {
       setBusy(false);
     }
+  }
+
+  async function submitBulk(event) {
+    event.preventDefault();
+    if (!canBulkTriage) return;
+    setBusy(true); setNotice(""); setError("");
+    const results = await Promise.allSettled(selectedBulkRows.map((item) =>
+      saveTriage(batchId, item.document_id, bulkDecision, bulkReason)));
+    const succeeded = results.filter((result) => result.status === "fulfilled").length;
+    const failed = results.map((result, index) => ({ result, item: selectedBulkRows[index] }))
+      .filter(({ result }) => result.status === "rejected");
+    const failedIds = failed.map(({ item }) => item.submission_id);
+    setSelectedSubmissionIds(failedIds);
+    setNotice(`Đã phân loại ${succeeded}/${selectedBulkRows.length} file.`);
+    if (failed.length) {
+      setError(failed.map(({ result, item }) =>
+        `${item.file_name}: ${result.reason?.message || "Không thể lưu"}`).join(" • "));
+    }
+    setBusy(false);
+    setRevision((value) => value + 1);
+    onChanged?.();
   }
 
   return (
@@ -481,27 +519,62 @@ export default function FileApprovalModal({
       <div className="g97-body">
         <section className="g97-list" aria-label="Danh sách chứng từ">
           <h3>Danh sách file ({manifest?.items?.length || 0})</h3>
+          <div className="g97-bulk">
+            <label className="g97-select-all">
+              <input type="checkbox" checked={triageableRows.length > 0 &&
+                triageableRows.every((item) => selectedSubmissionIds.includes(item.submission_id))}
+                disabled={busy || !triageableRows.length}
+                onChange={(event) => setSelectedSubmissionIds(event.target.checked
+                  ? triageableRows.map((item) => item.submission_id) : [])} />
+              Chọn tất cả file có thể phân loại ({selectedSubmissionIds.length} đã chọn)
+            </label>
+            <label>Quyết định cho các file đã chọn
+              <select value={bulkDecision} onChange={(event) => setBulkDecision(event.target.value)}
+                disabled={busy}>
+                {TRIAGE_OPTIONS.map(([key, name]) =>
+                  <option key={key} value={key}>{name}</option>)}
+              </select>
+            </label>
+            {bulkDecision !== "ACCEPT" && <label>Lý do (bắt buộc)
+              <textarea rows={2} maxLength={1000} value={bulkReason}
+                onChange={(event) => setBulkReason(event.target.value)} disabled={busy} />
+            </label>}
+            <button type="button" disabled={!canBulkTriage} onClick={submitBulk}>
+              Phân loại {selectedBulkRows.length} file
+            </button>
+          </div>
           {manifest?.items?.map((item) => {
             const state = states[item.document_id];
+            const selectable = triageableIds.has(item.submission_id);
             return (
-              <button key={item.submission_id} type="button"
-                className={`g97-file${item.outcome === "duplicate" ? " g97-file-dup" : ""}`}
-                aria-pressed={selected === item.submission_id} disabled={busy}
-                onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
-                <strong>{item.file_name}</strong>
-                <small>Upload: {label(item.outcome)}</small>
-                {item.outcome === "duplicate" ? (
-                  <small>Biên nhận trùng — không tạo xử lý mới</small>
-                ) : (<>
-                  <small>Xử lý: {label(state?.status || item.status)}</small>
-                  <small>Extraction: {label(state?.extraction_status)}</small>
-                  <small>Validation: {label(state?.document_verdict)}</small>
-                  <small>{state?.unavailable ? "Không tải được trạng thái review"
-                    : state?.review_status ? label(state.review_status)
-                      : state?.review_queue ? label(state.review_queue)
-                        : reasonLabels[item.reason] || item.reason || label(state?.triage_decision)}</small>
-                </>)}
-              </button>
+              <div key={item.submission_id}
+                className={`g97-file-row${selected === item.submission_id ? " is-active" : ""}`}>
+                <input aria-label={`Chọn ${item.file_name} để phân loại`} type="checkbox"
+                  checked={selectedSubmissionIds.includes(item.submission_id)}
+                  disabled={busy || !selectable}
+                  onChange={(event) => setSelectedSubmissionIds((current) =>
+                    event.target.checked
+                      ? [...current, item.submission_id]
+                      : current.filter((id) => id !== item.submission_id))} />
+                <button type="button"
+                  className={`g97-file${item.outcome === "duplicate" ? " g97-file-dup" : ""}`}
+                  aria-pressed={selected === item.submission_id} disabled={busy}
+                  onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
+                  <strong>{item.file_name}</strong>
+                  <small>Upload: {label(item.outcome)}</small>
+                  {item.outcome === "duplicate" ? (
+                    <small>Biên nhận trùng — không tạo xử lý mới</small>
+                  ) : (<>
+                    <small>Xử lý: {label(state?.status || item.status)}</small>
+                    <small>Extraction: {label(state?.extraction_status)}</small>
+                    <small>Validation: {label(state?.document_verdict)}</small>
+                    <small>{state?.unavailable ? "Không tải được trạng thái review"
+                      : state?.review_status ? label(state.review_status)
+                        : state?.review_queue ? label(state.review_queue)
+                          : reasonLabels[item.reason] || item.reason || label(state?.triage_decision)}</small>
+                  </>)}
+                </button>
+              </div>
             );
           })}
           {!loading && !manifest?.items?.length && <p>Batch chưa có file tiếp nhận.</p>}
