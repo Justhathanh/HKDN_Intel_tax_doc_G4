@@ -28,7 +28,7 @@ const date = (value) => value ? new Date(value).toLocaleString("vi-VN") : "Chưa
 
 const reasonLabels = {
   same_hash_in_client: "File có nội dung trùng với chứng từ đã có của cùng khách hàng",
-  same_hash_in_client_entity_engagement: "File trùng trong cùng khách hàng, pháp nhân và engagement",
+  same_hash_in_client_entity: "File trùng trong cùng khách hàng và pháp nhân được giao",
   reprocessing_existing_original: "Đang xử lý lại bản gốc bằng bộ trích xuất hiện tại",
   client_tax_id_mismatch: "Mã số thuế hóa đơn không thuộc pháp nhân được giao",
   client_tax_id_unverified: "Không đủ bằng chứng xác minh mã số thuế; hồ sơ được cách ly",
