@@ -361,3 +361,37 @@ def test_requester_can_list_tax_entities_only_inside_assigned_client(api, world)
     assert own.status_code == 200, own.text
     assert len(own.json()) >= 1
     assert foreign.status_code == 404
+
+
+# ---------------------------------------------------------------- Done queue / bulk Reviewer actions
+
+def test_reviewer_can_mark_done_and_reopen_documents(api, world):
+    document_id = world["doc_req_a"]
+    done = api.post("/review-documents/bulk-state",
+                    json={"document_ids": [document_id], "action": "DONE"},
+                    headers=bearer("rev-a"))
+    assert done.status_code == 200, done.text
+    assert done.json()["updated"] == 1
+    doc = _doc(document_id)
+    assert doc.review_status == "DONE" and doc.review_queue is None
+
+    listed = api.get("/review-queues/DONE", headers=bearer("rev-a"))
+    assert listed.status_code == 200, listed.text
+    assert document_id in {item["document_id"] for item in listed.json()["items"]}
+
+    reopened = api.post("/review-documents/bulk-state",
+                        json={"document_ids": [document_id], "action": "REOPEN"},
+                        headers=bearer("rev-a"))
+    assert reopened.status_code == 200, reopened.text
+    doc = _doc(document_id)
+    assert doc.review_status is None and doc.review_queue == "READY_FOR_REVIEW"
+
+
+def test_bulk_done_is_atomic_when_one_document_is_not_eligible(api, world):
+    good_id = world["doc_req_a"]
+    bad_id = world["doc_dlq"]
+    response = api.post("/review-documents/bulk-state",
+                        json={"document_ids": [good_id, bad_id], "action": "DONE"},
+                        headers=bearer("rev-a"))
+    assert response.status_code in (400, 403, 409, 422), response.text
+    assert _doc(good_id).review_status is None
