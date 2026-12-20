@@ -304,7 +304,6 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
                     doc = Document(
                         client_id=client.id,
                         entity_id=entity.id,
-                        engagement_id=eng.code,
                         batch_id=batch.id,
                         original_name=file_path.name,
                         mime_type=mime,
