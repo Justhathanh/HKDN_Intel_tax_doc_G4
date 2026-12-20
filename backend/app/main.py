@@ -572,20 +572,27 @@ _OWNERSHIP_BLOCKING_JOB_ERRORS = (
 )
 
 
-def _ownership_blocked_ids(db: Session, document_ids: set[str]) -> set[str]:
+def _ownership_blocking_errors(db: Session, document_ids: set[str]) -> dict[str, str]:
+    """Return the latest blocking processing error for each affected document."""
     if not document_ids:
-        return set()
-    return set(db.scalars(
-        select(ProcessingJob.document_id).where(
+        return {}
+    rows = db.execute(
+        select(ProcessingJob.document_id, ProcessingJob.error_code)
+        .where(
             ProcessingJob.document_id.in_(document_ids),
             ProcessingJob.error_code.in_(_OWNERSHIP_BLOCKING_JOB_ERRORS),
         )
-    ).all())
+        .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
+    ).all()
+    errors: dict[str, str] = {}
+    for document_id, error_code in rows:
+        errors.setdefault(document_id, error_code)
+    return errors
 
 
-def _is_ownership_blocked(status: str | None, document_id: str | None, blocked_ids: set[str]) -> bool:
-    return status == "rejected" or (status == "quarantined" and document_id in blocked_ids)
-
+def _is_ownership_blocked(status: str | None, document_id: str | None,
+                           blocking_errors: dict[str, str]) -> bool:
+    return status in ("rejected", "quarantined") and document_id in blocking_errors
 
 @app.get(
     "/submissions",
@@ -621,13 +628,13 @@ def list_submissions(
         .offset(offset)
     ).all()
 
-    blocked_ids = _ownership_blocked_ids(
+    blocking_errors = _ownership_blocking_errors(
         db, {submission.document_id for submission, status in rows
              if submission.document_id and status in ("rejected", "quarantined")}
     )
     items = []
     for submission, status in rows:
-        blocked = _is_ownership_blocked(status, submission.document_id, blocked_ids)
+        blocked = _is_ownership_blocked(status, submission.document_id, blocking_errors)
         items.append({
             "submission_id": submission.id,
             "batch_id": submission.batch_id,
@@ -640,6 +647,7 @@ def list_submissions(
             "reason": submission.reason,
             # Keep blocked document content inaccessible while preserving its submission record.
             "document_id": None if blocked else submission.document_id,
+            "pipeline_reason": blocking_errors.get(submission.document_id) if blocked else None,
             "status": status,
             "uploaded_by": submission.actor,
             "received_at": _iso(submission.received_at),
@@ -854,7 +862,7 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
         in_scope.append(Submission.actor == user.name)
     rows = db.execute(select(Submission, Document.status).outerjoin(Document, Submission.document_id == Document.id)
                       .where(*in_scope).order_by(Submission.received_at)).all()
-    blocked_ids = _ownership_blocked_ids(
+    blocking_errors = _ownership_blocking_errors(
         db, {sub.document_id for sub, status in rows
              if sub.document_id and status in ("rejected", "quarantined")}
     )
@@ -868,7 +876,7 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
     response.headers["X-Correlation-ID"] = cid
     items = []
     for sub, status in rows:
-        blocked = _is_ownership_blocked(status, sub.document_id, blocked_ids)
+        blocked = _is_ownership_blocked(status, sub.document_id, blocking_errors)
         items.append({
             "submission_id": sub.id,
             # Keep the original submission visible; pipeline state is a separate dimension.
@@ -878,6 +886,7 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
             "outcome": sub.outcome,
             "reason": sub.reason,
             "document_id": None if blocked else sub.document_id,
+            "pipeline_reason": blocking_errors.get(sub.document_id) if blocked else None,
             "status": status, "uploaded_by": sub.actor, "received_at": _iso(sub.received_at),
         })
     return Manifest(batch_id=batch.id, submissions=len(rows), by_outcome=counts, items=items)
