@@ -3,17 +3,18 @@
 Sửa nhận xét P0 của trưởng nhóm "worker báo thành công giả": trước đây bộ xử lý mặc định chỉ đọc bản gốc
 rồi báo SUCCEEDED mà không trích xuất gì. Nay:
 
-- XML hóa đơn: parse bằng `xml_parser.parse_invoice_xml`, lưu kết quả vào `extraction_runs`,
-  `extracted_fields` (lớp đánh giá theo TRƯỜNG) và `document_validations` (lớp đánh giá theo CẢ TÀI LIỆU),
-  tất cả gắn `document_id` + `job_id`. Chỉ khi đó job mới SUCCEEDED.
-- XML không parse được: job lỗi với mã cố định (xml_*), không thử lại, vào `dead_letter`; vẫn lưu một
-  `extraction_runs` trạng thái failed để truy vết.
+- XML/PDF/OCR: xác minh MST bên bán/bên mua với Client/TaxEntity được gán trước mọi thao tác lưu.
+  MISMATCH -> REJECTED; không đủ bằng chứng -> QUARANTINED. Hai trường hợp này không tạo
+  `ExtractionRun`, `ExtractedField`, `page_text` hay validation chứa nội dung hóa đơn.
+- Chỉ khi ownership verifier xác nhận mới lưu `extraction_runs`, `extracted_fields` và
+  `document_validations`, tất cả gắn `document_id` + `job_id`.
 - PDF (G4T-62 + G4T-90): đọc lớp chữ theo từng trang, mỗi trang một `extracted_fields` (`page_text`,
   `extraction_method='pdf_text'`, neo `page_number`). Khi bật OCR (`OCR_ENABLED=1` hoặc truyền `ocr_backend`),
   các trang không có chữ được render trong RAM và chạy OCR (`extraction_method='ocr'`); khi chưa bật OCR,
   run giữ trạng thái `needs_ocr`, không lưu chuỗi rỗng như thể đã đọc được.
-- Ảnh JPG/PNG (G4T-90): khi bật OCR thì chạy qua `ocr_handler.run_ocr_on_image_bytes`; khi chưa bật OCR thì
-  báo lỗi `unsupported_document`, KHÔNG báo thành công giả.
+- PDF nhiều trang: kết hợp bằng chứng từ lớp chữ và các trang OCR trong RAM; nếu hai nguồn mâu thuẫn,
+  hồ sơ được cách ly thay vì chọn một MST tùy ý.
+- Ảnh JPG/PNG: OCR không đọc được MST đủ tin cậy thì cách ly, không lưu nội dung OCR.
 
 Hàm dùng chung session của worker (lấy qua `object_session(job)`), nên kết quả và trạng thái job được
 commit cùng một transaction: không có job SUCCEEDED mà thiếu kết quả, hoặc ngược lại.
@@ -23,10 +24,10 @@ from datetime import datetime, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
-from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, TaxEntity
+from .domain_models import DocumentValidation, ExtractedField, ExtractionRun
 from .field_validation import save_field_validations
 from .jobs import JobError
-from .models import Client, Document, ProcessingJob
+from .models import Document, ProcessingJob
 from .ownership import OwnershipCheckError, expected_tax_id, verify_invoice_ownership
 from .ocr_handler import (
     OCR_ENGINE_NAME,
