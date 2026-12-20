@@ -1,4 +1,4 @@
-"""Scope original-file deduplication to the assigned legal entity and engagement."""
+"""Scope original-file deduplication to the assigned legal entity."""
 from alembic import op
 
 revision = "g4t55_entity_scoped_hash"
@@ -11,16 +11,16 @@ def upgrade() -> None:
     with op.batch_alter_table("documents") as batch:
         batch.drop_constraint("uq_documents_client_sha256", type_="unique")
         batch.create_unique_constraint(
-            "uq_documents_client_entity_engagement_sha256",
-            ["client_id", "entity_id", "engagement_id", "sha256"],
+            "uq_documents_client_entity_sha256",
+            ["client_id", "entity_id", "sha256"],
         )
 
 
 def downgrade() -> None:
     # Downgrade can fail if identical bytes now exist under different
-    # TaxEntities or Engagements of the same Client; those are valid rows.
+    # TaxEntities of the same Client; those are valid rows.
     with op.batch_alter_table("documents") as batch:
-        batch.drop_constraint("uq_documents_client_entity_engagement_sha256", type_="unique")
+        batch.drop_constraint("uq_documents_client_entity_sha256", type_="unique")
         batch.create_unique_constraint(
             "uq_documents_client_sha256",
             ["client_id", "sha256"],
