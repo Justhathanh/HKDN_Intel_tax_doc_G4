@@ -388,13 +388,14 @@ export default function FileApprovalModal({
         setManifest(result.manifest);
         setBatch(result.batch);
         // Keep selection on refresh. Prefer the requested document and accepted receipts.
-        setSelected((current) => rows.some((row) => row.submission_id === current)
-          ? current
-          : (rows.find((row) => row.submission_id === initialSubmissionId)
-            || rows.find((row) => row.document_id === initialDocumentId && row.outcome === "accepted")
-            || rows.find((row) => row.document_id === initialDocumentId)
-            || rows.find((row) => row.outcome === "accepted")
-            || rows[0])?.submission_id || "");
+        setSelected((current) => (
+          rows.find((row) => row.submission_id === initialSubmissionId)
+          || rows.find((row) => row.submission_id === current)
+          || rows.find((row) => row.document_id === initialDocumentId && row.outcome === "accepted")
+          || rows.find((row) => row.document_id === initialDocumentId)
+          || rows.find((row) => row.outcome === "accepted")
+          || rows[0]
+        )?.submission_id || "");
         // Limit simultaneous requests; the manifest has no per-document review metadata.
         const ids = [...new Set(rows.filter((row) => row.document_id).map((row) => row.document_id))];
         const next = {};
