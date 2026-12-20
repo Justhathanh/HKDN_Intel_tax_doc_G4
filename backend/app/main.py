@@ -570,9 +570,9 @@ def list_submissions(
     )
 
 
-def _access_document(db, user, document_id, cid, action):
+def _access_document(db, user, document_id, cid, action, allow_blocked=False):
     try:
-        return document_for(db, user, document_id)
+        return document_for(db, user, document_id, allow_blocked=allow_blocked)
     except ApiError as exc:
         audit.denied(action, cid, exc.code)
         exc.correlation_id = cid
@@ -637,10 +637,14 @@ def verify_document(document_id: str, db: Session = Depends(get_db), user: User 
                     **_errors(401, 404, 409, 422, 503)})
 def download_original(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     cid = audit.correlation()
-    doc = _access_document(db, user, document_id, cid, "original_downloaded")
-    if doc.status in (State.QUARANTINED, State.REJECTED):
-        _document_access_event(db, doc, user, cid, "original_downloaded", "denied",
-                               error_code="ownership_blocked")
+    doc = _access_document(db, user, document_id, cid, "original_downloaded", allow_blocked=True)
+    if doc.status == State.QUARANTINED:
+        _document_access_event(db, doc, user, cid, "original_downloaded", "denied", error_code="quarantined")
+        exc = ApiError("quarantined")
+        exc.correlation_id = cid
+        raise exc
+    if doc.status == State.REJECTED:
+        _document_access_event(db, doc, user, cid, "original_downloaded", "denied", error_code="rejected")
         exc = ApiError("not_found")
         exc.correlation_id = cid
         raise exc
