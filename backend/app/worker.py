@@ -123,7 +123,8 @@ def process_one(
                 target = (
                     State.REJECTED if safe_code == "client_tax_id_mismatch"
                     else State.QUARANTINED if safe_code in {
-                        "client_tax_id_unverified", "ocr_timeout", "ocr_unavailable", "parser_error"
+                        "client_tax_id_unverified", "ocr_timeout", "ocr_unavailable", "parser_error",
+                        "xml_unsupported_variant", "xml_schema_invalid", "xml_malformed"
                     }
                     else State.FAILED
                 )
