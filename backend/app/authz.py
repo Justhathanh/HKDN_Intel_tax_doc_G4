@@ -253,6 +253,11 @@ def document_for(
     if perms is None:
         raise ApiError("not_found")
 
+    # Rejected/quarantined records are not readable as documents, even by an otherwise
+    # authorized engagement member. Generic submission history is handled separately.
+    if document.status in ("rejected", "quarantined"):
+        raise ApiError("not_found")
+
     if permission is not None and permission not in perms:
         raise ApiError("forbidden")
 
@@ -317,8 +322,10 @@ def visible_document_ids(user: User):
     return (
         select(Submission.document_id)
         .join(Batch, Batch.id == Submission.batch_id)
+        .join(Document, Document.id == Submission.document_id)
         .where(
             Submission.document_id.is_not(None),
+            Document.status.notin_(("rejected", "quarantined")),
             visible_documents_condition(user),
         )
     )
