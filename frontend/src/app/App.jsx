@@ -58,6 +58,7 @@ function fromManifest(item, batchId) {
   return {
     batchId,
     file: item.file_name,
+    size: item.size,
     ok: ["accepted", "duplicate"].includes(item.outcome),
     outcome: item.outcome,
     status: item.status || item.outcome,
@@ -70,27 +71,32 @@ function fromManifest(item, batchId) {
 
 function resultKey(item) {
   if (item.local) return `local:${item.localId}`;
+  // A submission is one durable upload attempt. Its outcome/document link may change
+  // after worker processing, so neither field may be part of its identity.
+  if (item.submissionId) return `submission:${item.batchId}:${item.submissionId}`;
   return [
-    "m",
+    "manifest",
     item.batchId,
-    item.submissionId ?? "",
-    item.documentId ?? "",
     item.file,
-    item.outcome,
+    item.size ?? "",
+    item.receivedAt ?? "",
   ].join(":");
 }
 
 function mergeResults(current, incoming) {
-  // Bản ghi cục bộ (fallback / lỗi mạng) sẽ được thay bằng bản từ Backend khi đã có.
+  // Backend manifest is authoritative for every persisted outcome, including rejected
+  // and quarantined submissions. Do not keep a local "success" beside a persisted failure.
   const persistedFiles = new Set(
     incoming
-      .filter((item) => !item.local && item.ok)
-      .map((item) => `${item.batchId}:${item.file}`)
+      .filter((item) => !item.local)
+      .map((item) => `${item.batchId}:${item.file}:${item.size ?? ""}`)
   );
 
   const merged = new Map();
   [...current, ...incoming].forEach((item) => {
-    if (item.local && persistedFiles.has(`${item.batchId}:${item.file}`)) return;
+    if (item.local && persistedFiles.has(
+      `${item.batchId}:${item.file}:${item.size ?? item.source?.size ?? ""}`
+    )) return;
     const key = resultKey(item);
     merged.set(key, { ...merged.get(key), ...item });
   });
@@ -593,6 +599,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         localId: crypto.randomUUID(),
         batchId: batch.id,
         file: item.file,
+        size: item.source?.size,
         ok: item.ok,
         status: item.ok ? "accepted" : undefined,
         error: item.error,
