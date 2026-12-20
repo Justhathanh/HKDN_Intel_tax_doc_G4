@@ -311,7 +311,7 @@ def _process_image(
 ) -> str:
     active_backend = _resolve_ocr_backend(ocr_backend)
     if active_backend is None:
-        raise JobError("client_tax_id_unverified")
+        raise JobError("unsupported_document")
 
     try:
         ocr_page = run_ocr_on_image_bytes(data, page_number=1, backend=active_backend)
