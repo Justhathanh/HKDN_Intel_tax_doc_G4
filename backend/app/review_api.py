@@ -243,6 +243,8 @@ def _open_case(db: Session, doc: Document, user: User) -> ReviewCase:
 
 
 def _require_reviewable(doc: Document) -> None:
+    if doc.status in ("rejected", "quarantined"):
+        raise ApiError("review_not_allowed", document_id=doc.id)
     if doc.review_status in review.LOCKED_REVIEW_STATUSES or doc.triage_decision in review.NO_QUEUE_TRIAGE:
         raise ApiError("review_not_allowed", document_id=doc.id)
 
@@ -361,7 +363,10 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
         raise ApiError("not_found")
     if batch_id:
         batch_for(db, user, batch_id)
-    where = [visible_documents_condition(user)]
+    where = [
+        visible_documents_condition(user),
+        Document.status.notin_(("rejected", "quarantined")),
+    ]
     if queue == review.NEEDS_RESUBMISSION:
         where.append(Document.review_status == review.NEEDS_RESUBMISSION)
     else:
