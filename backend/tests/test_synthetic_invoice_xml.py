@@ -92,11 +92,11 @@ def test_adjustment_scenario_xml_extracts_adjusted_invoice_and_reference():
     )
     scenario = (
         b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<SyntheticAdjustmentScenario formatVersion="1.0" schemaStatus="unverified" synthetic="true">'
-        b'<ScenarioId>scenario-001</ScenarioId><ScenarioType>adjustment_invoice</ScenarioType>'
-        b'<Root>' + ISSUER_RECIPIENT_XML + b'</Root>'
-        b'<Adjusted>' + adjusted + b'</Adjusted>'
-        b'</SyntheticAdjustmentScenario>'
+        + b'<SyntheticAdjustmentScenario formatVersion="1.0" schemaStatus="unverified" synthetic="true">'
+        + b'<ScenarioId>scenario-001</ScenarioId><ScenarioType>adjustment_invoice</ScenarioType>'
+        + b'<Root>' + ISSUER_RECIPIENT_XML + b'</Root>'
+        + b'<Adjusted>' + adjusted + b'</Adjusted>'
+        + b'</SyntheticAdjustmentScenario>'
     )
     result = parse_invoice_xml(scenario, "9901111222")
     assert result.mapping_version == "thtax-synthetic-internal-v1"
