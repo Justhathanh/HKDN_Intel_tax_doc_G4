@@ -262,6 +262,329 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/documents/{document_id}/triage:
+    post:
+      tags:
+      - review
+      summary: Triage Document
+      description: Requester (hoặc Manager) ghi quyết định tiếp nhận. Không phải ACCEPT
+        thì bắt buộc có lý do.
+      operationId: triage_document_batches__batch_id__documents__document_id__triage_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriageIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewStateOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/review-status:
+    get:
+      tags:
+      - review
+      summary: Batch Review Status
+      description: Số hồ sơ theo queue, trạng thái review, triage và trạng thái pipeline
+        trong lô.
+      operationId: batch_review_status_batches__batch_id__review_status_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchReviewStatusOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /clients/{client_id}/engagements/{engagement_id}/review-status:
+    get:
+      tags:
+      - review
+      summary: Engagement Review Status
+      operationId: engagement_review_status_clients__client_id__engagements__engagement_id__review_status_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: engagement_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Engagement Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementReviewStatusOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /review-queues/{queue}:
+    get:
+      tags:
+      - review
+      summary: List Queue
+      description: 'Danh sách hồ sơ trong một queue, chỉ trong phạm vi người dùng
+        được xem.
+
+
+        NEEDS_RESUBMISSION là danh sách trả về Requester (theo `review_status`), không
+        phải queue của Reviewer.'
+      operationId: list_queue_review_queues__queue__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: queue
+        in: path
+        required: true
+        schema:
+          enum:
+          - READY_FOR_REVIEW
+          - NEEDS_CORRECTION
+          - PROCESSING_ERROR
+          - NEEDS_RESUBMISSION
+          type: string
+          title: Queue
+      - name: client_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+      - name: engagement_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Engagement Id
+      - name: batch_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Batch Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/QueueListOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/review:
+    get:
+      tags:
+      - review
+      summary: Get Review
+      description: Kết quả trích xuất (gốc, đã sửa), độ tin cậy, validation hiện tại
+        và lịch sử sửa của hồ sơ.
+      operationId: get_review_documents__document_id__review_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/original:
+    get:
+      tags:
+      - review
+      summary: Get Original
+      description: File gốc (chỉ đọc) để Reviewer đối chiếu.
+      operationId: get_original_documents__document_id__original_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+            application/octet-stream: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/fields/{field_id}:
+    patch:
+      tags:
+      - review
+      summary: Correct Field
+      description: 'Lưu nháp một lần sửa: giữ giá trị trích xuất gốc, ghi lịch sử,
+        chạy lại kiểm tra G4T-29/G4T-30.'
+      operationId: correct_field_documents__document_id__fields__field_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      - name: field_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Field Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FieldCorrectionIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/submit-review:
+    post:
+      tags:
+      - review
+      summary: Submit Review
+      description: Gửi kết quả review. Gửi Manager chỉ khi không còn kiểm tra chặn
+        và hồ sơ không ở PROCESSING_ERROR.
+      operationId: submit_review_documents__document_id__submit_review_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SubmitReviewIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /health:
     get:
       summary: Health
@@ -739,6 +1062,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/status:
+    get:
+      summary: Get Document Status
+      description: Trạng thái xử lý hiện tại, lỗi gần nhất (nếu có) và lịch sử chuyển
+        trạng thái của tài liệu (G4T-5).
+      operationId: get_document_status_documents__document_id__status_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentStatusOut'
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '404':
+          description: Không tìm thấy hoặc không có quyền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /batches/{batch_id}/manifest:
     get:
       summary: Manifest
@@ -1084,6 +1447,51 @@ components:
       - client_id
       - engagement_id
       title: BatchOut
+    BatchReviewStatusOut:
+      properties:
+        total:
+          type: integer
+          title: Total
+        by_queue:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Queue
+        by_review_status:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Review Status
+        by_triage:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Triage
+        by_pipeline_status:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Pipeline Status
+        batch_id:
+          type: string
+          title: Batch Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+      type: object
+      required:
+      - total
+      - by_queue
+      - by_review_status
+      - by_triage
+      - by_pipeline_status
+      - batch_id
+      - client_id
+      - engagement_id
+      title: BatchReviewStatusOut
     Body_upload_document_batches__batch_id__documents_post:
       properties:
         file:
@@ -1312,6 +1720,36 @@ components:
       - duplicate
       - received_at
       title: DocumentReceipt
+    DocumentStatusOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        status:
+          type: string
+          title: Status
+        latest_job_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Latest Job Status
+        latest_error:
+          anyOf:
+          - $ref: '#/components/schemas/JobErrorOut'
+          - type: 'null'
+        events:
+          items:
+            $ref: '#/components/schemas/StateEventOut'
+          type: array
+          title: Events
+      type: object
+      required:
+      - document_id
+      - status
+      - latest_job_status
+      - latest_error
+      - events
+      title: DocumentStatusOut
     DocumentValidationOut:
       properties:
         id:
@@ -1422,6 +1860,53 @@ components:
       - engagement_id
       - my_roles
       title: EngagementOut
+    EngagementReviewStatusOut:
+      properties:
+        total:
+          type: integer
+          title: Total
+        by_queue:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Queue
+        by_review_status:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Review Status
+        by_triage:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Triage
+        by_pipeline_status:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Pipeline Status
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        batches:
+          items:
+            $ref: '#/components/schemas/BatchReviewStatusOut'
+          type: array
+          title: Batches
+      type: object
+      required:
+      - total
+      - by_queue
+      - by_review_status
+      - by_triage
+      - by_pipeline_status
+      - client_id
+      - engagement_id
+      - batches
+      title: EngagementReviewStatusOut
     ErrorBody:
       properties:
         error_code:
@@ -1543,6 +2028,26 @@ components:
       - error_code
       - metadata
       title: ExtractionRunOut
+    FieldCorrectionIn:
+      properties:
+        value:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Value
+          description: Giá trị đúng; null để bỏ lần sửa và dùng lại giá trị trích
+            xuất
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Reason
+      type: object
+      required:
+      - value
+      - reason
+      title: FieldCorrectionIn
     FieldValidationOut:
       properties:
         id:
@@ -1925,6 +2430,105 @@ components:
       - username
       - password
       title: PasswordLoginIn
+    QueueItemOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        status:
+          type: string
+          title: Status
+          description: Trạng thái pipeline (G4T-5)
+        triage_decision:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Decision
+        triage_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Reason
+        triage_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage By
+        triage_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage At
+        review_queue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Queue
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+        batch_id:
+          type: string
+          title: Batch Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        file_name:
+          type: string
+          title: File Name
+        mime_type:
+          type: string
+          title: Mime Type
+        uploaded_by:
+          type: string
+          title: Uploaded By
+        received_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Received At
+      type: object
+      required:
+      - document_id
+      - status
+      - triage_decision
+      - triage_reason
+      - triage_by
+      - triage_at
+      - review_queue
+      - review_status
+      - batch_id
+      - client_id
+      - engagement_id
+      - file_name
+      - mime_type
+      - uploaded_by
+      - received_at
+      title: QueueItemOut
+    QueueListOut:
+      properties:
+        queue:
+          type: string
+          title: Queue
+        total:
+          type: integer
+          title: Total
+        items:
+          items:
+            $ref: '#/components/schemas/QueueItemOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - queue
+      - total
+      - items
+      title: QueueListOut
     RetryPolicyOut:
       properties:
         default_max_attempts:
@@ -1958,6 +2562,308 @@ components:
       - retryable_errors
       - non_retryable_errors
       title: RetryPolicyOut
+    ReviewChangeOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        review_case_id:
+          type: string
+          title: Review Case Id
+        extracted_field_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Extracted Field Id
+        field_name:
+          type: string
+          title: Field Name
+        old_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Old Value
+        new_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: New Value
+        reason:
+          type: string
+          title: Reason
+        actor:
+          type: string
+          title: Actor
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+      type: object
+      required:
+      - id
+      - review_case_id
+      - extracted_field_id
+      - field_name
+      - old_value
+      - new_value
+      - reason
+      - actor
+      - created_at
+      title: ReviewChangeOut
+    ReviewDetailOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        status:
+          type: string
+          title: Status
+          description: Trạng thái pipeline (G4T-5)
+        triage_decision:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Decision
+        triage_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Reason
+        triage_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage By
+        triage_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage At
+        review_queue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Queue
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+        extraction_run_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Extraction Run Id
+        extraction_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Extraction Status
+        blocking:
+          items:
+            type: string
+          type: array
+          title: Blocking
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+        document_verdict:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Document Verdict
+        can_submit_to_manager:
+          type: boolean
+          title: Can Submit To Manager
+        fields:
+          items:
+            $ref: '#/components/schemas/ReviewFieldOut'
+          type: array
+          title: Fields
+        validations:
+          items:
+            $ref: '#/components/schemas/ValidationOut'
+          type: array
+          title: Validations
+        changes:
+          items:
+            $ref: '#/components/schemas/ReviewChangeOut'
+          type: array
+          title: Changes
+      type: object
+      required:
+      - document_id
+      - status
+      - triage_decision
+      - triage_reason
+      - triage_by
+      - triage_at
+      - review_queue
+      - review_status
+      - extraction_run_id
+      - extraction_status
+      - blocking
+      - warnings
+      - document_verdict
+      - can_submit_to_manager
+      - fields
+      - validations
+      - changes
+      title: ReviewDetailOut
+    ReviewFieldOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        field_name:
+          type: string
+          title: Field Name
+        raw_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Raw Value
+        normalized_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Normalized Value
+        corrected_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Corrected Value
+        effective_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Effective Value
+        corrected_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Corrected By
+        corrected_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Corrected At
+        confidence:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Confidence
+        field_status:
+          type: string
+          title: Field Status
+        extraction_method:
+          type: string
+          title: Extraction Method
+        source_anchor:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Source Anchor
+      type: object
+      required:
+      - id
+      - field_name
+      - raw_value
+      - normalized_value
+      - corrected_value
+      - effective_value
+      - corrected_by
+      - corrected_at
+      - confidence
+      - field_status
+      - extraction_method
+      - source_anchor
+      title: ReviewFieldOut
+    ReviewStateOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        status:
+          type: string
+          title: Status
+          description: Trạng thái pipeline (G4T-5)
+        triage_decision:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Decision
+        triage_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage Reason
+        triage_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage By
+        triage_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Triage At
+        review_queue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Queue
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+      type: object
+      required:
+      - document_id
+      - status
+      - triage_decision
+      - triage_reason
+      - triage_by
+      - triage_at
+      - review_queue
+      - review_status
+      title: ReviewStateOut
+    StateEventOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        from_state:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: From State
+        to_state:
+          type: string
+          title: To State
+        actor:
+          type: string
+          title: Actor
+        reason:
+          type: string
+          title: Reason
+        at:
+          type: string
+          title: At
+      type: object
+      required:
+      - id
+      - from_state
+      - to_state
+      - actor
+      - reason
+      - at
+      title: StateEventOut
     SubmissionHistory:
       properties:
         total:
@@ -2038,6 +2944,26 @@ components:
       - uploaded_by
       - received_at
       title: SubmissionHistoryItem
+    SubmitReviewIn:
+      properties:
+        outcome:
+          type: string
+          enum:
+          - WAITING_MANAGER_APPROVAL
+          - NEEDS_RESUBMISSION
+          - PROCESSING_RETRY
+          - MANUAL_INVESTIGATION
+          title: Outcome
+        note:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Note
+      type: object
+      required:
+      - outcome
+      title: SubmitReviewIn
     TaxEntityIn:
       properties:
         tax_id:
@@ -2113,6 +3039,27 @@ components:
       - access_token
       - expires_in
       title: TokenOut
+    TriageIn:
+      properties:
+        decision:
+          type: string
+          enum:
+          - ACCEPT
+          - DUPLICATE
+          - INVALID
+          - IRRELEVANT
+          - NEEDS_RESUBMISSION
+          title: Decision
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Reason
+      type: object
+      required:
+      - decision
+      title: TriageIn
     ValidationError:
       properties:
         loc:
@@ -2134,6 +3081,51 @@ components:
       - msg
       - type
       title: ValidationError
+    ValidationOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        scope:
+          type: string
+          enum:
+          - field
+          - whole_document
+          title: Scope
+        extracted_field_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Extracted Field Id
+        rule_code:
+          type: string
+          title: Rule Code
+        status:
+          type: string
+          title: Status
+        message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Message
+        details:
+          anyOf:
+          - additionalProperties: true
+            type: object
+          - type: 'null'
+          title: Details
+        revision:
+          type: integer
+          title: Revision
+      type: object
+      required:
+      - id
+      - scope
+      - rule_code
+      - status
+      - message
+      - revision
+      title: ValidationOut
   securitySchemes:
     HTTPBearer:
       type: http

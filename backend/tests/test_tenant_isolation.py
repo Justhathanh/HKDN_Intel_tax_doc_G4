@@ -24,12 +24,34 @@ ID_ROUTES = {
                                                         "headers": {"Idempotency-Key": str(uuid.uuid4())}}),
     ("GET", "/batches/{batch_id}/manifest"): lambda t: ("get", f"/batches/{t['batch']}/manifest", {}),
     ("GET", "/documents/{document_id}"): lambda t: ("get", f"/documents/{t['document']}", {}),
+    ("GET", "/documents/{document_id}/status"): lambda t: ("get", f"/documents/{t['document']}/status", {}),
     ("GET", "/documents/{document_id}/extraction"): lambda t: ("get", f"/documents/{t['document']}/extraction", {}),
     ("GET", "/documents/{document_id}/original"): lambda t: ("get", f"/documents/{t['document']}/original", {}),
     ("GET", "/documents/{document_id}/integrity"): lambda t: ("get", f"/documents/{t['document']}/integrity", {}),
     ("GET", "/documents/{document_id}/jobs"): lambda t: ("get", f"/documents/{t['document']}/jobs", {}),
     ("GET", "/jobs/{job_id}"): lambda t: ("get", f"/jobs/{t['job']}", {}),
     ("POST", "/jobs/{job_id}/retry"): lambda t: ("post", f"/jobs/{t['retry_job']}/retry", {}),
+    # G4T-98: triage, queue và màn hình Reviewer
+    ("POST", "/batches/{batch_id}/documents/{document_id}/triage"): lambda t: (
+        "post", f"/batches/{t['batch']}/documents/{t['document']}/triage", {"json": {"decision": "ACCEPT"}}),
+    ("GET", "/batches/{batch_id}/review-status"): lambda t: ("get", f"/batches/{t['batch']}/review-status", {}),
+    ("GET", "/clients/{client_id}/engagements/{engagement_id}/review-status"): lambda t: (
+        "get", f"/clients/{t['client']}/engagements/E1/review-status", {}),
+    ("GET", "/review-queues/{queue}"): lambda t: ("get", "/review-queues/READY_FOR_REVIEW",
+                                                  {"params": {"batch_id": t["batch"]}}),
+    ("GET", "/documents/{document_id}/review"): lambda t: ("get", f"/documents/{t['document']}/review", {}),
+    ("GET", "/documents/{document_id}/original"): lambda t: ("get", f"/documents/{t['document']}/original", {}),
+    ("PATCH", "/documents/{document_id}/fields/{field_id}"): lambda t: (
+        "patch", f"/documents/{t['document']}/fields/{t['job']}", {"json": {"value": "1", "reason": "x"}}),
+    ("POST", "/documents/{document_id}/submit-review"): lambda t: (
+        "post", f"/documents/{t['document']}/submit-review", {"json": {"outcome": "WAITING_MANAGER_APPROVAL"}}),
+}
+# API mà engagement_manager không phải role thực hiện (Reviewer sửa / gửi), hoặc cần dữ liệu chuẩn bị trước:
+# vẫn test cách ly khách hàng ở trên, còn đường thành công nằm ở file test riêng.
+OWN_PATH_TESTED_ELSEWHERE = {
+    ("POST", "/clients/{client_id}/entities"): "chỉ administrator; test ở test_tax_entities.py",
+    ("PATCH", "/documents/{document_id}/fields/{field_id}"): "role reviewer; test ở test_review_workflow.py",
+    ("POST", "/documents/{document_id}/submit-review"): "role reviewer; test ở test_review_workflow.py",
 }
 # API nhận client_id + engagement_id trong body.
 BODY_CLIENT_ROUTES = {
@@ -44,13 +66,13 @@ ADMIN_ROUTES = {
 NO_TENANT_ROUTES = {
     ("GET", "/health"): "không có dữ liệu",
     ("GET", "/retry-policy"): "cấu hình chung",
-    ("POST", "/auth/dev-token"): "chỉ bật ở môi trường dev; test ở test_role_permissions.py",
-    ("GET", "/auth/config"): "thông tin đăng nhập công khai, không có dữ liệu",
-    ("POST", "/auth/login"): "endpoint xác thực công khai",
-    ("GET", "/submissions"): "tự lọc theo quyền trên các batch người dùng được xem",
+    ("GET", "/auth/config"): "cấu hình đăng nhập OIDC công khai",
+    ("POST", "/auth/login"): "đăng nhập qua OIDC",
+    ("POST", "/auth/dev-token"): "đăng nhập môi trường dev (tắt thì 404)",
     ("GET", "/me"): "chỉ trả quyền của chính người gọi",
     ("GET", "/documents"): "tự lọc theo quyền trước phân trang; test ở test_security_sprint4.py",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
+    ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
 }
 NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
@@ -73,7 +95,8 @@ def _call(api, head: dict, spec):
 
 
 def _app_routes() -> set[tuple[str, str]]:
-    return {(m, r.path) for r in main.app.routes if isinstance(r, APIRoute) for m in r.methods}
+    all_routes = list(main.app.routes) + list(main.access_router.routes)
+    return {(m, r.path) for r in all_routes if isinstance(r, APIRoute) for m in r.methods}
 
 
 def test_every_route_is_classified():
@@ -81,7 +104,8 @@ def test_every_route_is_classified():
     classified = set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES | set(NO_TENANT_ROUTES)
     missing = _app_routes() - classified
     assert not missing, f"API chưa có kiểm tra phân quyền: {sorted(missing)}"
-    assert not (classified - _app_routes()), "Bảng có API không còn tồn tại"
+    extra = classified - _app_routes()
+    assert not extra, f"Bảng có API không còn tồn tại: {sorted(extra)}"
     assert all("{" not in path for _, path in NO_TENANT_ROUTES), "API có ID không được để ở nhóm không gắn khách hàng"
 
 
@@ -104,8 +128,7 @@ def test_other_tenant_looks_like_missing(api, world, route):
     assert (cross.status_code, cross.json()) == (missing.status_code, missing.json())
 
 
-@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - {("POST", "/clients/{client_id}/entities")})
-                         + sorted(BODY_CLIENT_ROUTES))
+@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - set(OWN_PATH_TESTED_ELSEWHERE)) + sorted(BODY_CLIENT_ROUTES))
 def test_own_ids_are_allowed(api, world, route):
     _, a = world
     r = _call(api, bearer("mgr-a"), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
@@ -126,7 +149,9 @@ def test_requires_login(api, world, route):
     method, path = route
     url = path.replace("{grant_id}", "1")
     for key, value in (("{client_id}", a["client"]), ("{batch_id}", a["batch"]),
-                       ("{document_id}", a["document"]), ("{job_id}", a["job"])):
+                       ("{document_id}", a["document"]), ("{job_id}", a["job"]), ("{engagement_id}", "E1"),
+                       ("{queue}", "READY_FOR_REVIEW"), ("{field_id}", a["job"]),
+                       ("{export_id}", a.get("export", a["job"]))):
         url = url.replace(key, value)
     r = api.request(method, url)
     assert (r.status_code, r.json()["error_code"]) == (401, "unauthenticated")
@@ -154,3 +179,4 @@ def test_manifest_only_lists_own_batch(api, world):
     w, _ = world
     items = api.get(f"/batches/{w['batch_b1']}/manifest", headers=bearer("mgr-b")).json()["items"]
     assert {i["document_id"] for i in items} == {w["doc_b"]}
+    
