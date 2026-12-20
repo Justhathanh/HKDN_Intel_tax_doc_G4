@@ -80,7 +80,7 @@ def save_xml_result(db: Session, job: ProcessingJob, document: Document, result:
                         finished_at=_now(),
                         metadata_json={"mapping_version": result.mapping_version,
                                        "schema_passed": result.schema_check.passed,
-                                       "schema_verified": result.mapping_version != "thtax-synthetic-internal-v1"})
+                                       "schema_verified": False})
     db.add(run)
     db.flush()
     for field in result.fields:
