@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from .domain_models import TaxEntity
 from .models import Client, Document
 
-TAX_ID_RE = re.compile(r"^(?:\\d{10}(?:-\\d{3})?|\\d{12})$")
+TAX_ID_RE = re.compile(r"^(?:\d{10}(?:-\d{3})?|\d{12})$")
 
 
 @dataclass(frozen=True)
@@ -29,7 +29,7 @@ class OwnershipCheckError(ValueError):
 def normalize_tax_id(value: str | None) -> str | None:
     if value is None:
         return None
-    normalized = re.sub(r"[\\s.]", "", str(value)).strip()
+    normalized = re.sub(r"[\s.]", "", str(value)).strip()
     return normalized if TAX_ID_RE.fullmatch(normalized) else None
 
 
