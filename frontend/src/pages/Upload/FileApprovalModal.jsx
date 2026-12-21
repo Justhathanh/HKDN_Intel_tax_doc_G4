@@ -332,8 +332,9 @@ export default function FileApprovalModal({
   const canOpenTriage = Boolean(scope && selectedDocuments.length > 0 &&
     selectedRows.length === selectedDocuments.length && !loading && !detailLoading && !busy);
   const canTriage = canOpenTriage && invalidSelectionValid;
-  const returnNote = detail?.review_status === "NEEDS_RESUBMISSION"
-    ? [...(detail.changes || [])].reverse().find((change) => change.field_name === "__review_note__")?.reason
+  const returnNote = ["NEEDS_RESUBMISSION", "RETURNED"].includes(detail?.review_status)
+    ? [...(detail.changes || [])].reverse().find((change) =>
+        ["__manager_note__", "__review_note__"].includes(change.field_name))?.reason
     : null;
 
   async function deleteRejected(item) {
@@ -505,7 +506,7 @@ export default function FileApprovalModal({
             {jobs.filter((job) => job.error).map((job, index) =>
               <p key={job.job_id || job.id || index} className="g97-error">
                 {job.error.code}: {job.error.message}</p>)}
-            {returnNote && <p className="g97-warn">Lý do reviewer yêu cầu bổ sung: {returnNote}</p>}
+            {returnNote && <p className="g97-warn">Lý do trả chứng từ: {returnNote}</p>}
             {scope && owned && detail?.review_status === "NEEDS_RESUBMISSION" && onSupplement && (
               <button type="button" className="secondary" disabled={busy || loading}
                 onClick={() => onSupplement(batch)}>Gửi chứng từ bổ sung vào batch này</button>
