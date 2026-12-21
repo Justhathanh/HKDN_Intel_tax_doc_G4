@@ -179,6 +179,9 @@ def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
         return PROCESSING_ERROR, "extraction_failed"
     if run.status != "succeeded":  # ví dụ PDF chưa OCR (needs_ocr): cần người nhập / kiểm tra
         return NEEDS_CORRECTION, f"extraction_{run.status}"
+    fields = run_fields(db, run)
+    if not any(field.field_name != "page_text" for field in fields):
+        return NEEDS_CORRECTION, "structured_fields_missing"
     summary = summarize_validation(db, document, run)
     if summary.blocking:
         return NEEDS_CORRECTION, "validation_blocking"
