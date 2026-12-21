@@ -209,6 +209,8 @@ def save_pdf_text_result(
             **(run.metadata_json or {}),
             "document_type": structured_parse.document_type,
         }
+        if structured_parse.document_type == "unknown":
+            run.status = "needs_review"
 
     if structured_parse is not None and any(f.field_status != "missing" for f in structured_parse.fields):
         for field in structured_parse.fields:
@@ -348,6 +350,7 @@ def _process_image(
         (ocr_page.confidence is not None and ocr_page.confidence < threshold)
         or is_blurry
         or ocr_parse.has_fields_needing_review
+        or ocr_parse.document_type == "unknown"
     )
 
     run = ExtractionRun(
