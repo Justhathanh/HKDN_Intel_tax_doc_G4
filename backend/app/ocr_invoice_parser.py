@@ -676,7 +676,7 @@ def _parse_line_stream(
         document_type = "tax_notice"
     elif re.search(r"(?:hóa|hoá)\s+đơn\s+(?:giá\s+trị\s+gia\s+tăng|gtgt)", normalized_text):
         document_type = "tax_invoice"
-    elif re.search(r"(?:hóa|hoá)\\s+đơn\\s+bán\\s+hàng", normalized_text):
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+bán\s+hàng", normalized_text):
         document_type = "sales_invoice"
     # Some official invoice templates omit the literal "Hóa đơn GTGT" heading.
     # Require coherent invoice identifiers, seller/tax identity and payment totals.
