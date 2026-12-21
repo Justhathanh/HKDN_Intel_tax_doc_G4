@@ -227,7 +227,7 @@ class OcrExtractedField(BaseModel):
 class OcrInvoiceParseResult(BaseModel):
     parser_name: str = OCR_PARSER_NAME
     parser_version: str = OCR_PARSER_VERSION
-    document_type: Literal["invoice", "fee_receipt", "unknown"] = "invoice"
+    document_type: Literal["tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice", "state_budget_payment", "tax_notice", "fee_receipt", "pit_withholding", "unknown"] = "invoice"
     fields: list[OcrExtractedField]
     findings: list[dict[str, Any]]
 
@@ -566,13 +566,13 @@ def _apply_confidence_gate(
 def ocr_document_findings(
     fields: list[OcrExtractedField],
     extraction_method: Literal["ocr", "pdf_text"] = "ocr",
-    document_type: Literal["invoice", "fee_receipt", "unknown"] = "invoice",
+    document_type: Literal["invoice", "fee_receipt", "unknown"] = "unknown",
 ) -> list[dict[str, Any]]:
     """Tạo danh sách kiểm tra chéo theo đúng loại chứng từ."""
     by_name = {f.field_name: f for f in fields}
     required_fields = (
         REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt"
-        else REQUIRED_OCR_FIELDS if document_type == "invoice"
+        else REQUIRED_OCR_FIELDS if document_type in {"tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"}
         else ()
     )
     missing = [name for name in required_fields if by_name[name].field_status == "missing"]
@@ -646,10 +646,24 @@ def _parse_line_stream(
     extraction_method: Literal["ocr", "pdf_text"],
 ) -> OcrInvoiceParseResult:
     all_text = "\n".join(raw for _, rows in page_entries for raw, _ in rows)
-    if re.search(r"biên\s+lai\s+(?:thu\s+tiền|thu\s+phí|thu\s+lệ\s+phí)", all_text, re.IGNORECASE):
-        document_type: Literal["invoice", "fee_receipt", "unknown"] = "fee_receipt"
-    elif re.search(r"(?:hóa\s+đơn|hoá\s+đơn|hđ\s*(?:gtgt|bán\s+hàng)?|số\s+hóa\s+đơn|ký\s+hiệu\s+hóa\s+đơn)", all_text, re.IGNORECASE):
-        document_type = "invoice"
+    # Dataset Generator taxonomy; only explicit document signals can assign a type.
+    normalized_text = unicodedata.normalize("NFC", all_text).lower()
+    if re.search(r"biên\s+lai\s+(?:thu\s+tiền|thu\s+phí|thu\s+lệ\s+phí)", normalized_text):
+        document_type = "fee_receipt"
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+điều\s+chỉnh", normalized_text):
+        document_type = "adjustment_invoice"
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+thay\s+thế", normalized_text):
+        document_type = "replacement_invoice"
+    elif re.search(r"(?:chứng\s+từ\s+khấu\s+trừ\s+thuế\s+(?:thu\s+nhập\s+cá\s+nhân|tncn)|khấu\s+trừ\s+thuế\s+tncn)", normalized_text):
+        document_type = "pit_withholding"
+    elif re.search(r"(?:giấy\s+nộp\s+tiền\s+vào\s+ngân\s+sách\s+nhà\s+nước|chứng\s+từ\s+nộp\s+ngân\s+sách\s+nhà\s+nước|nộp\s+tiền\s+vào\s+nsnn)", normalized_text):
+        document_type = "state_budget_payment"
+    elif re.search(r"(?:thông\s+báo\s+(?:thuế|nghĩa\s+vụ\s+thuế)|thông\s+tin\s+nghĩa\s+vụ\s+thuế)", normalized_text):
+        document_type = "tax_notice"
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+(?:giá\s+trị\s+gia\s+tăng|gtgt)", normalized_text):
+        document_type = "tax_invoice"
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+bán\s+hàng", normalized_text):
+        document_type = "sales_invoice"
     else:
         document_type = "unknown"
     candidates: dict[str, list[tuple[str, str | None, FieldStatus, float | None, dict[str, Any]]]] = {
