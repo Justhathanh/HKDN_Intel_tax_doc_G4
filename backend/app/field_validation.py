@@ -183,9 +183,11 @@ def validate_fields(
             f.field_name == "receipt_number" and f.field_status not in ("missing", "not_present")
             for f in fields
         ) else "invoice"
+    invoice_types = {"tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice", "invoice"}
+    is_invoice = document_type in invoice_types
     required_fields = (
         REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt"
-        else REQUIRED_FIELDS if document_type == "invoice"
+        else REQUIRED_FIELDS if is_invoice
         else frozenset()
     )
     issue = by_name.get("issue_date")
@@ -202,7 +204,7 @@ def validate_fields(
         if not (
             name in TAX_ID_FIELDS
             or name in required_fields
-            or name in INVOICE_VALIDATED_FIELDS
+            or (is_invoice and name in INVOICE_VALIDATED_FIELDS)
             or _is_amount_field(name)
         ):
             continue  # trường khác (page_text, địa chỉ, ...) chưa có quy tắc ở G4T-29
@@ -217,9 +219,9 @@ def validate_fields(
             checks.append(low_conf)
         if name in TAX_ID_FIELDS:
             checks.append(_check_tax_id(field))
-        elif name == "invoice_number":
+        elif is_invoice and name == "invoice_number":
             checks.append(_check_invoice_number(field))
-        elif name == "invoice_series":
+        elif is_invoice and name == "invoice_series":
             checks.append(_check_invoice_series(field, issue_date))
         elif name == "issue_date":
             checks.append(_check_issue_date(field, today))
