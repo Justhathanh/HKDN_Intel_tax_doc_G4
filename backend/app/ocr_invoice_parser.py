@@ -438,7 +438,7 @@ def _parse_vertical_invoice_table(
     # Keep the existing eight-cell VAT-aware parser above as the preferred path.
     six_cell_amounts: list[Decimal] = []
     for i, token in enumerate(values):
-        if i in consumed or not re.fullmatch(r"\\d{1,3}", token):
+        if i in consumed or not re.fullmatch(r"\d{1,3}", token):
             continue
         row_no = int(token)
         if row_no < 1:
@@ -472,7 +472,7 @@ def _parse_vertical_invoice_table(
                 "unit": _clean_text_value(unit), "quantity": qn or "",
                 "unit_price": pn or "", "amount": an or "",
             }
-            parsed.append(("\\n".join(values[i:unit_idx + 4]), item, None, page_number, i + 1))
+            parsed.append(("\n".join(values[i:unit_idx + 4]), item, None, page_number, i + 1))
             six_cell_amounts.append(Decimal(an))
             consumed.update(cell_range)
             break
@@ -481,8 +481,8 @@ def _parse_vertical_invoice_table(
     # trailing total only when it exactly equals the sum of parsed line amounts.
     if parsed and six_cell_amounts:
         has_tax_breakdown = bool(re.search(
-            r"(?:thuế\\s+suất|tiền\\s+thuế|thuế\\s+gtgt|cộng\\s+tiền\\s+hàng|"
-            r"tổng\\s+tiền\\s+thanh\\s+toán)", "\\n".join(values), re.I
+            r"(?:thuế\s+suất|tiền\s+thuế|thuế\s+gtgt|cộng\s+tiền\s+hàng|"
+            r"tổng\s+tiền\s+thanh\s+toán)", "\n".join(values), re.I
         ))
         if not has_tax_breakdown:
             last = max(consumed)
