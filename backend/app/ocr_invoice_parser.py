@@ -129,7 +129,7 @@ _TAX_ID_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _SELLER_NAME_RE = re.compile(
-    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?!\s+hàng)|tên\s+đơn\s+vị\s+bán)\s*[:\-]?\s*(.+)",
+    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:\-]\s*(.+)",
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
