@@ -133,9 +133,11 @@ _SELLER_NAME_RE = re.compile(
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
-    r"(?:tên\s+đơn\s+vị\s+mua\s+hàng|tên\s+đơn\s+vị\s+mua|"
-    r"đơn\s+vị\s+mua(?:\s+hàng)?|họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)"
-    r"\s*[:\-]?\s*(.+)",
+    # Longest labels first to avoid capturing the suffix "hàng:" as the value.
+    r"(?:tên\\s+đơn\\s+vị\\s+mua\\s+hàng|tên\\s+đơn\\s+vị\\s+mua|"
+    r"đơn\\s+vị\\s+mua\\s+hàng|đơn\\s+vị\\s+mua|"
+    r"họ\\s+tên\\s+người\\s+mua\\s+hàng|họ\\s+tên\\s+người\\s+mua|khách\\s+hàng)"
+    r"\\s*[:\\-]\\s*(.+)",
     re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
@@ -781,12 +783,21 @@ def parse_invoice_ocr_results(pages: list[OcrPageResult]) -> OcrInvoiceParseResu
     return _parse_line_stream(entries, extraction_method="ocr")
 
 
+def _split_pdf_text_layer(text: str) -> list[str]:
+    """Split flattened PDF text on explicit cell delimiters without inventing data."""
+    if "\\n" in text:
+        return [line.strip() for line in text.splitlines() if line.strip()]
+    if "|" in text:
+        return [part.strip() for part in text.split("|") if part.strip()]
+    return [text.strip()] if text.strip() else []
+
+
 def parse_invoice_pdf_text_results(pages: Sequence[Any]) -> OcrInvoiceParseResult:
     """Bóc tách các trường hóa đơn từ lớp chữ sẵn có của PDF (`extraction_method='pdf_text'`)."""
     entries: list[tuple[int, list[tuple[str, float | None]]]] = []
     for page in pages:
         if not page.has_text_layer or not page.text.strip():
             continue
-        lines = [(ln.strip(), None) for ln in page.text.splitlines() if ln.strip()]
+        lines = [(line, None) for line in _split_pdf_text_layer(page.text)]
         entries.append((page.page_number, lines))
     return _parse_line_stream(entries, extraction_method="pdf_text")
