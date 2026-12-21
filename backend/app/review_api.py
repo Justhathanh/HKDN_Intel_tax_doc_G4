@@ -26,6 +26,7 @@ from .authz import (
     DOCUMENT_READ_OWN,
     DOCUMENT_REVIEW,
     DOCUMENT_TRIAGE,
+    JOB_RETRY,
     batch_for,
     client_ids_with_access,
     document_for,
@@ -361,6 +362,55 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
     log_audit(action="document_triaged", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
     return ReviewStateOut(**_state(doc))
+
+
+@router.post("/documents/{document_id}/reprocess")
+def reprocess_document(document_id: str, db: Session = Depends(get_db),
+                       user: User = Depends(current_user)):
+    """Chạy lại extraction/classification cho tài liệu needs_review chưa triage; chỉ Engagement Manager."""
+    try:
+        doc = document_for(db, user, document_id, JOB_RETRY)
+    except ApiError as exc:
+        target = db.get(Document, document_id)
+        if target is not None and exc.code == "forbidden":
+            _deny(db, exc, target, "document_reprocess_requested", user)
+        raise
+
+    if (doc.status != "needs_review" or doc.triage_decision is not None
+            or doc.review_status in review.LOCKED_REVIEW_STATUSES):
+        reject_with_audit(
+            db, ApiError("review_not_allowed", document_id=doc.id),
+            client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+            action="document_reprocess_requested", actor=user.name,
+        )
+
+    run = review.latest_run(db, doc.id)
+    latest_job = review.latest_job(db, doc.id)
+    document_type = (run.metadata_json or {}).get("document_type") if run else None
+    if (run is None or latest_job is None or latest_job.status != review.jobs.JobStatus.SUCCEEDED
+            or run.status not in ("succeeded", "needs_review") or document_type != "unknown"):
+        reject_with_audit(
+            db, ApiError("review_blocked", document_id=doc.id),
+            client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+            action="document_reprocess_requested", actor=user.name,
+        )
+
+    active = review.jobs.active_job(db, doc.id, "extract")
+    created = active is None
+    job = active or review.jobs.enqueue(db, doc, job_type="extract")
+    cid = add_audit(
+        db, client_id=doc.client_id, entity_type="processing_job", entity_id=job.id,
+        action="document_reprocess_requested", actor=user.name,
+        correlation_id=job.correlation_id,
+        data={"document_id": doc.id, "previous_extraction_run_id": run.id,
+              "reason": "refresh_document_type_classifier", "created": created,
+              "attempt_no": job.attempt_no},
+    )
+    db.commit()
+    log_audit(action="document_reprocess_requested", outcome="success" if created else "duplicate",
+              entity_type="processing_job", entity_id=job.id, correlation_id=cid)
+    return {"document_id": doc.id, "job_id": job.id, "status": job.status,
+            "attempt_no": job.attempt_no, "created": created}
 
 
 # ---------------------------------------------------------------- tổng hợp và queue
