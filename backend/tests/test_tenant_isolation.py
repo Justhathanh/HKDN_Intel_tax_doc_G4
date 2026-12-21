@@ -25,6 +25,7 @@ ID_ROUTES = {
                                                        {"files": {"file": ("kiem_tra.xml", NEUTRAL_XML)},
                                                         "headers": {"Idempotency-Key": str(uuid.uuid4())}}),
     ("GET", "/batches/{batch_id}/manifest"): lambda t: ("get", f"/batches/{t['batch']}/manifest", {}),
+    ("DELETE", "/submissions/{submission_id}"): lambda t: ("delete", f"/submissions/{t['document']}", {}),
     ("GET", "/documents/{document_id}"): lambda t: ("get", f"/documents/{t['document']}", {}),
     ("GET", "/documents/{document_id}/status"): lambda t: ("get", f"/documents/{t['document']}/status", {}),
     ("GET", "/documents/{document_id}/extraction"): lambda t: ("get", f"/documents/{t['document']}/extraction", {}),
@@ -67,6 +68,7 @@ OWN_PATH_TESTED_ELSEWHERE = {
     ("PATCH", "/documents/{document_id}/fields/{field_id}"): "role reviewer; test ở test_review_workflow.py",
     ("POST", "/documents/{document_id}/submit-review"): "role reviewer; test ở test_review_workflow.py",
     ("POST", "/documents/{document_id}/ready-for-review"): "role reviewer; test ở test_review_workflow.py",
+    ("DELETE", "/submissions/{submission_id}"): "chỉ xóa upload technical reject của chính người gửi; test riêng",
     ("POST", "/batches/{batch_id}/approve"): "cần hồ sơ đã review; test ở test_approval.py",
     ("POST", "/batches/{batch_id}/return"): "cần hồ sơ đã review; test ở test_approval.py",
 }
@@ -181,7 +183,7 @@ def test_requires_login(api, world, route):
     url = path.replace("{grant_id}", "1")
     for key, value in (("{client_id}", a["client"]), ("{batch_id}", a["batch"]),
                        ("{document_id}", a["document"]), ("{job_id}", a["job"]), ("{engagement_id}", "E1"),
-                       ("{queue}", "READY_FOR_REVIEW"), ("{field_id}", a["job"]),
+                       ("{queue}", "READY_FOR_REVIEW"), ("{submission_id}", a["document"]), ("{field_id}", a["job"]),
                        ("{export_id}", a.get("export", a["job"]))):
         url = url.replace(key, value)
     r = api.request(method, url)
