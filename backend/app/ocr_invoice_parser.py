@@ -681,18 +681,18 @@ def _parse_line_stream(
     # Some official invoice templates omit the literal "Hóa đơn GTGT" heading.
     # Require coherent invoice identifiers, seller/tax identity and payment totals.
     elif (
-        re.search(r"(?:mẫu\\s+số|ký\\s+hiệu(?:\\s+hóa\\s+đơn|\\s+hđ)?)", normalized_text)
-        and re.search(r"(?:đơn\\s+vị\\s+bán|người\\s+bán)", normalized_text)
-        and re.search(r"(?:mã\\s+số\\s+thuế|\\bmst\\b)", normalized_text)
-        and re.search(r"(?:tổng\\s+cộng\\s+tiền\\s+thanh\\s+toán|tổng\\s+tiền\\s+thanh\\s+toán)", normalized_text)
+        re.search(r"(?:mẫu\s+số|ký\s+hiệu(?:\s+hóa\s+đơn|\s+hđ)?)", normalized_text)
+        and re.search(r"(?:đơn\s+vị\s+bán|người\s+bán)", normalized_text)
+        and re.search(r"(?:mã\s+số\s+thuế|\bmst\b)", normalized_text)
+        and re.search(r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán)", normalized_text)
     ):
         document_type = "tax_invoice"
     elif (
         _INVOICE_NUMBER_CANDIDATE_RE.search(normalized_text)
-        and re.search(r"ngày\\s*(?:lập\\s*)?[:\\-]?\\s*\\d{1,2}[/\\-]\\d{1,2}[/\\-]\\d{4}|ngày\\s*\\d{1,2}\\s*tháng\\s*\\d{1,2}\\s*năm\\s*\\d{4}", normalized_text)
-        and re.search(r"(?:đơn\\s+vị\\s+bán|người\\s+bán)", normalized_text)
-        and re.search(r"(?:mã\\s+số\\s+thuế|\\bmst\\b)", normalized_text)
-        and re.search(r"(?:tổng\\s+cộng|tổng\\s+thanh\\s+toán)", normalized_text)
+        and re.search(r"ngày\s*(?:lập\s*)?[:\-]?\s*\d{1,2}[/\-]\d{1,2}[/\-]\d{4}|ngày\s*\d{1,2}\s*tháng\s*\d{1,2}\s*năm\s*\d{4}", normalized_text)
+        and re.search(r"(?:đơn\s+vị\s+bán|người\s+bán)", normalized_text)
+        and re.search(r"(?:mã\s+số\s+thuế|\bmst\b)", normalized_text)
+        and re.search(r"(?:tổng\s+cộng|tổng\s+thanh\s+toán)", normalized_text)
     ):
         document_type = "tax_invoice"
     else:
