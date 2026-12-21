@@ -204,6 +204,12 @@ def save_pdf_text_result(
     elif not ocr_results and any(p.has_text_layer for p in result.pages):
         structured_parse = parse_invoice_pdf_text_results(result.pages)
 
+    if structured_parse is not None:
+        run.metadata_json = {
+            **(run.metadata_json or {}),
+            "document_type": structured_parse.document_type,
+        }
+
     if structured_parse is not None and any(f.field_status != "missing" for f in structured_parse.fields):
         for field in structured_parse.fields:
             db.add(ExtractedField(
@@ -357,6 +363,7 @@ def _process_image(
             "ocr_pages": [1],
             "needs_review": needs_review,
             "fields_needing_review": ocr_parse.has_fields_needing_review,
+            "document_type": ocr_parse.document_type,
             "validation_failed_rules": [f["rule_code"] for f in ocr_parse.findings if f["status"] == "failed"],
             "preprocessing": prep_meta,
         },
