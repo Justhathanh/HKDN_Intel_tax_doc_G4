@@ -16,6 +16,8 @@ const labels = {
   PROCESSING_ERROR: "Lỗi xử lý", WAITING_MANAGER_APPROVAL: "Chờ Manager phê duyệt",
   APPROVED: "Đã phê duyệt", IN_REVIEW: "Đang kiểm tra",
   MANUAL_INVESTIGATION: "Điều tra thủ công", PROCESSING_RETRY: "Chờ xử lý lại",
+  passed: "Đạt", failed: "Thất bại", not_checked: "Chưa kiểm tra (không phải thất bại)",
+  warning: "Cảnh báo", skipped: "Bỏ qua do thiếu dữ liệu",
   accepted: "Đã nhận", duplicate: "Trùng file", rejected: "Không tiếp nhận",
   received: "Đã nhận", queued: "Đang chờ", running: "Đang xử lý",
   processing: "Đang xử lý", succeeded: "Hoàn tất", failed: "Thất bại",
@@ -462,6 +464,28 @@ export default function FileApprovalModal({
             {detailError && <p role="alert" className="g97-error">{detailError}</p>}
             {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
             {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
+            {!!detail?.validations?.some((item) => ["failed", "warning", "not_checked"].includes(item.status)) && (
+              <div className="g97-validation-details">
+                <h4>Chi tiết Validation</h4>
+                <ul>
+                  {detail.validations.filter((item) => ["failed", "warning", "not_checked"].includes(item.status))
+                    .map((item) => (
+                      <li key={item.id} className={item.status === "failed" ? "g97-error" : "g97-warn"}>
+                        <strong>{item.rule_code}</strong> — {item.message || label(item.status)}
+                        {item.details?.expected_value && <span> · Expected: {item.details.expected_value}</span>}
+                        {item.details?.actual_value && <span> · Actual: {item.details.actual_value}</span>}
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            )}
+            {detail?.document_verdict === "not_checked" && (
+              <p className="g97-warn">
+                Kiểm tra toàn chứng từ chưa được triển khai cho PDF/ảnh trong Sprint 4.
+                Đây không phải lỗi validation; hệ thống vẫn kiểm tra các trường đã trích xuất
+                và chuyển Reviewer đối chiếu bản gốc nếu không còn lỗi/cảnh báo khác.
+              </p>
+            )}
             {jobs.filter((job) => job.error).map((job, index) =>
               <p key={job.job_id || job.id || index} className="g97-error">
                 {job.error.code}: {job.error.message}</p>)}
