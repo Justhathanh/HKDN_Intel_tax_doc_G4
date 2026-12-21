@@ -480,6 +480,12 @@ def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session 
         _require_reviewable(doc)
         _require_requester_decision(doc)
         run = review.latest_run(db, doc.id)
+        job = review.latest_job(db, doc.id)
+        fields = review.run_fields(db, run) if run is not None else []
+        if (job is None or job.status != review.jobs.JobStatus.SUCCEEDED or run is None
+                or run.status != "succeeded"
+                or not any(field.field_name != "page_text" for field in fields)):
+            raise ApiError("review_blocked", document_id=doc.id)
         summary = review.summarize_validation(db, doc, run) if run is not None else None
         if summary is None or summary.blocking or summary.warnings:
             raise ApiError("review_blocked", document_id=doc.id)
