@@ -255,6 +255,14 @@ def return_documents(batch_id: str, body: ReturnIn, db: Session = Depends(get_db
         doc = docs[doc_id]
         db.add(ApprovalRecord(client_id=doc.client_id, document_id=doc.id, decision="returned", actor=user.name,
                               reason=reason))
+        # Expose Manager's return reason in the document review history so Requester / Reviewer
+        # can see why the document was sent back without granting access to the batch approval log.
+        case = ReviewCase(client_id=doc.client_id, document_id=doc.id,
+                          status="manager_returned", assigned_to=None)
+        db.add(case)
+        db.flush()
+        db.add(ReviewChange(review_case_id=case.id, extracted_field_id=None, field_name="__manager_note__",
+                            old_value=None, new_value=None, reason=reason, actor=user.name))
         review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=queue,
                                 status=status, reason=f"manager_returned_to_{body.to}", correlation_id=cid,
                                 data={"batch_id": batch.id})
