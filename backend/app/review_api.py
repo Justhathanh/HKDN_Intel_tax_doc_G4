@@ -295,7 +295,7 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
     try:
         if DOCUMENT_TRIAGE not in perms:
             raise ApiError("forbidden", document_id=doc.id)
-        if doc.review_status in review.LOCKED_REVIEW_STATUSES:
+        if doc.triage_decision is not None or doc.review_status in review.LOCKED_REVIEW_STATUSES:
             raise ApiError("review_not_allowed", document_id=doc.id)
     except ApiError as exc:
         _deny(db, exc, doc, "document_triaged", user)
