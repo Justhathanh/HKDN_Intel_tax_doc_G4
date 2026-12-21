@@ -313,13 +313,22 @@ export default function FileApprovalModal({
     event.preventDefault();
     if (!canTriage) return;
     setBusy(true); setNotice(""); setError("");
+    let saved = 0;
+    const failures = [];
     try {
-      await saveTriage(batchId, documentId, decision, reason);
-      setNotice("Backend đã lưu quyết định tiếp nhận.");
+      for (const item of selectedRows) {
+        try {
+          await saveTriage(batchId, item.document_id, decision, reason);
+          saved += 1;
+        } catch (err) {
+          failures.push(item.file_name + ": " + (err.message || "API lỗi"));
+        }
+      }
+      if (saved) setNotice("Đã lưu quyết định cho " + saved + "/" + selectedRows.length + " chứng từ được chọn.");
+      if (failures.length) setError(failures.join(" • "));
+      setSelectedDocuments([]);
       setRevision((value) => value + 1);
       onChanged?.();
-    } catch (err) {
-      setError(err.message || "Không thể lưu quyết định.");
     } finally {
       setBusy(false);
     }
