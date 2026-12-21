@@ -218,6 +218,11 @@ def test_batch_and_engagement_status(api, world):
 
 def test_correction_keeps_original_and_revalidates(api, world):
     doc_id = world["doc_bad"]
+    triage = api.post(f"/batches/{world['batch_a1']}/documents/{doc_id}/triage",
+                      json={"decision": "INVALID", "field_issues": [
+                          {"field_name": "gross_total", "reason": "Requester đánh dấu tổng tiền sai"}]},
+                      headers=bearer("req-a"))
+    assert triage.status_code == 200, triage.text
     field_id = _field_id(api, "rev-a", doc_id, "gross_total")
     r = api.patch(f"/documents/{doc_id}/fields/{field_id}", json={"value": "49500000", "reason": "Đối chiếu bản gốc"},
                   headers=bearer("rev-a"))
@@ -259,6 +264,11 @@ def test_only_reviewer_corrects(api, world, user, status):
 
 
 def test_field_from_other_document_is_not_found(api, world):
+    triage = api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_bad']}/triage",
+                      json={"decision": "INVALID", "field_issues": [
+                          {"field_name": "gross_total", "reason": "Tổng tiền sai"}]},
+                      headers=bearer("req-a"))
+    assert triage.status_code == 200, triage.text
     other_field = _field_id(api, "rev-a", world["doc_req_a"], "gross_total")
     r = api.patch(f"/documents/{world['doc_bad']}/fields/{other_field}", json={"value": "1", "reason": "x"},
                   headers=bearer("rev-a"))
@@ -267,6 +277,11 @@ def test_field_from_other_document_is_not_found(api, world):
 
 def test_submit_blocked_until_blocking_validation_fixed(api, world):
     doc_id = world["doc_bad"]
+    triage = api.post(f"/batches/{world['batch_a1']}/documents/{doc_id}/triage",
+                      json={"decision": "INVALID", "field_issues": [
+                          {"field_name": "gross_total", "reason": "Tổng thanh toán cần chỉnh"}]},
+                      headers=bearer("req-a"))
+    assert triage.status_code == 200, triage.text
     r = api.post(f"/documents/{doc_id}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                  headers=bearer("rev-a"))
     assert r.status_code == 409 and r.json()["error_code"] == "review_blocked"
@@ -298,6 +313,14 @@ def test_submit_blocked_until_blocking_validation_fixed(api, world):
 
 
 def test_submit_without_corrections_and_other_outcomes(api, world):
+    accepted = api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage",
+                        json={"decision": "ACCEPT"}, headers=bearer("req-a"))
+    assert accepted.status_code == 200, accepted.text
+    flagged = api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a2']}/triage",
+                       json={"decision": "INVALID", "field_issues": [
+                           {"field_name": "gross_total", "reason": "Cần kiểm tra trước khi gửi lại"}]},
+                       headers=bearer("req-a2"))
+    assert flagged.status_code == 200, flagged.text
     r = api.post(f"/documents/{world['doc_req_a']}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                  headers=bearer("rev-a"))
     assert r.status_code == 200
