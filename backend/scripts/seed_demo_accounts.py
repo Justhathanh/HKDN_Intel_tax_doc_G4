@@ -41,10 +41,16 @@ from scripts.keycloak_create_user import UserExists, _admin_token, create_user
 
 ENGAGEMENT = "DEMO-2026"
 # Bên mua trong dataset G4T-42 (tests/fixtures/ground_truth.json): hóa đơn 01, 02, 05.
+# Canonical buyer profiles from HKDN_Intel_tax_doc_G4_Dataset:
+# generator/src/dataset_generator/factory.py -> BUYERS.
+# Tuple: (legal_name, tax_id, address, legacy_tax_id).
 COMPANIES = [
-    ("CÔNG TY TNHH PHẦN MỀM MẪU THỬ THĂNG LONG", "0108877665"),
-    ("CÔNG TY CỔ PHẦN XÂY DỰNG MẪU THỬ KHANG ĐIỀN", "0317665544"),
-    ("CÔNG TY CỔ PHẦN LOGISTICS MẪU THỬ HẢI PHÒNG", "0201889900"),
+    ("CÔNG TY TNHH KHÁCH HÀNG DOANH NGHIỆP MẪU A", "9911112222",
+     "Số 456 Đường Võ Văn Tần, Phường 5, Quận 3, TP. Hồ Chí Minh", "0108877665"),
+    ("CÔNG TY CỔ PHẦN ĐỐI TÁC KẾ TOÁN DEMO B", "9922223333",
+     "Số 79 Đường Điện Biên Phủ, Quận Bình Thạnh, TP. Hồ Chí Minh", "0317665544"),
+    ("DOANH NGHIỆP TƯ NHÂN THỬ NGHIỆM C", "9933334444-002",
+     "Số 12 Đường Xa Lộ Hà Nội, TP. Thủ Đức, TP. Hồ Chí Minh", "0201889900"),
 ]
 ACCOUNTS = [  # (tên đăng nhập, tên hiển thị, role, chỉ số công ty hoặc None = cả 3)
     ("demo.requester1", "Requester Cong ty 1", "requester", 0),
@@ -57,13 +63,39 @@ ACCOUNTS = [  # (tên đăng nhập, tên hiển thị, role, chỉ số công t
 GRANTED_BY = "seed_demo_accounts"
 
 
-def _client(db, name: str, tax_id: str) -> Client:
-    client = db.scalar(select(Client).where(Client.tax_id == tax_id, Client.name == name))
+def _client(db, name: str, tax_id: str, address: str, legacy_tax_id: str) -> Client:
+    # Reuse the existing Client row by current or legacy MST so existing
+    # engagement assignments and historical records retain their foreign keys.
+    current = db.scalar(select(Client).where(Client.tax_id == tax_id))
+    legacy = db.scalar(select(Client).where(Client.tax_id == legacy_tax_id))
+    if current is not None and legacy is not None and current.id != legacy.id:
+        raise RuntimeError(
+            f"Conflicting Client rows for canonical MST {tax_id}; "
+            "reconcile duplicate clients before running this seed."
+        )
+    client = current or legacy
     if client is None:
         client = Client(name=name, tax_id=tax_id)
         db.add(client)
         db.flush()
-        db.add(TaxEntity(client_id=client.id, tax_id=tax_id, legal_name=name))
+    else:
+        client.name = name
+        client.tax_id = tax_id
+
+    # Update only the default entity corresponding to the old/current Client MST.
+    entity = db.scalar(select(TaxEntity).where(
+        TaxEntity.client_id == client.id,
+        TaxEntity.tax_id.in_([legacy_tax_id, tax_id]),
+    ))
+    if entity is None:
+        entity = TaxEntity(client_id=client.id, tax_id=tax_id, legal_name=name, address=address)
+        db.add(entity)
+    else:
+        entity.tax_id = tax_id
+        entity.legal_name = name
+        entity.address = address
+        entity.is_active = True
+
     if db.get(Engagement, (client.id, ENGAGEMENT)) is None:
         db.add(Engagement(client_id=client.id, code=ENGAGEMENT))
         db.flush()
@@ -84,7 +116,7 @@ def seed_database() -> list[tuple[str, str]]:
     """Tạo 3 công ty, engagement DEMO-2026 và gán role. Trả (tên đăng nhập, mô tả phạm vi)."""
     summary = []
     with SessionLocal() as db:
-        clients = [_client(db, name, tax_id) for name, tax_id in COMPANIES]
+        clients = [_client(db, name, tax_id, address, legacy_tax_id)\n                   for name, tax_id, address, legacy_tax_id in COMPANIES]
         for username, _, role, idx in ACCOUNTS:
             if role == "administrator":
                 if db.scalar(select(UserSystemRole.id).where(UserSystemRole.user_id == username,
