@@ -76,14 +76,23 @@ def test_pdf_not_checked_waits_for_requester_then_enters_ready_queue(api, world,
     from tests.authz_world import FIXTURES, GROUND_TRUTH
     monkeypatch.setenv("OCR_ENABLED", "0")
     name = "invoice_digital_text_layer.pdf"
-    r = upload(api, "req-a", world["batch_a1"], name, (FIXTURES / GROUND_TRUTH[name]["relative_path"]).read_bytes())
+    # The PDF fixture belongs to buyer MST 0317654321; create a matching tenant
+    # instead of uploading it into Client A and correctly triggering ownership rejection.
+    client_id = api.post("/clients", json={"name": "PDF validation client", "tax_id": "0317654321"},
+                         headers=bearer("admin-1")).json()["id"]
+    api.post("/admin/engagements", json={"client_id": client_id, "code": "PDF-E1"}, headers=bearer("admin-1"))
+    api.post("/admin/engagement-roles", json={"user_id": "req-a", "client_id": client_id,
+             "engagement_id": "PDF-E1", "role": "requester"}, headers=bearer("admin-1"))
+    batch_id = api.post("/batches", json={"client_id": client_id, "engagement_id": "PDF-E1"},
+                        headers=bearer("req-a")).json()["id"]
+    r = upload(api, "req-a", batch_id, name, (FIXTURES / GROUND_TRUTH[name]["relative_path"]).read_bytes())
     doc_id = r.json()["document_id"]
     while process_one(SessionLocal, main.store, worker_id="w-review"):
         pass
     # Whole-document PDF checks are deferred in Sprint 4; this is not a failed
     # validation. Clean extraction can enter the Reviewer queue for source comparison.
     assert _doc(doc_id).review_queue is None
-    accepted = api.post(f"/batches/{world['batch_a1']}/documents/{doc_id}/triage",
+    accepted = api.post(f"/batches/{batch_id}/documents/{doc_id}/triage",
                         json={"decision": "ACCEPT"}, headers=bearer("req-a"))
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["review_queue"] == "READY_FOR_REVIEW"
