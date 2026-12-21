@@ -264,9 +264,15 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
 
             dialog = page.get_by_role("dialog")
             dialog.get_by_role("button", name=xml_file.name).click()
+            # Chờ Worker hoàn tất extraction; Requester không được quyết định trước bước này.
+            page.wait_for_function(
+                "() => { const input = document.querySelector('.g97-file-checkbox input'); return input && !input.disabled; }",
+                timeout=20000,
+            )
+            dialog.locator(".g97-file-checkbox input").first.check()
             dialog.get_by_role("combobox").select_option("ACCEPT")
-            dialog.get_by_role("button", name="Lưu quyết định").click()
-            dialog.get_by_text("Backend đã lưu quyết định tiếp nhận.").wait_for(timeout=10000)
+            dialog.get_by_role("button", name="Chuyển sang Reviewer · Sẵn sàng xem xét").click()
+            dialog.get_by_text("Đã lưu quyết định cho 1/1 chứng từ được chọn.").wait_for(timeout=10000)
             _observe(page, "Requester - upload and inspection")
             dialog.get_by_role("button", name="Đóng", exact=True).click()
             dialog.wait_for(state="hidden")
@@ -418,6 +424,7 @@ def test_playwright_e2e_manager_and_admin_roles(live_stack):
             nav_mgr = page_mgr.get_by_role("navigation")
             assert nav_mgr.get_by_role("link", name="Tiếp nhận chứng từ").count() == 1
             assert nav_mgr.get_by_role("link", name="Engagement").count() == 1
+            assert nav_mgr.get_by_role("link", name="Phê duyệt chứng từ").count() == 1
         finally:
             page_mgr.close()
 
