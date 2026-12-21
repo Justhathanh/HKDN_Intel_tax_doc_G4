@@ -49,10 +49,11 @@ def _field_id(api, user: str, document_id: str, name: str) -> str:
 # ---------------------------------------------------------------- định tuyến sau xử lý
 
 def test_worker_routes_documents_into_three_queues(world):
-    assert _doc(world["doc_req_a"]).review_queue == "READY_FOR_REVIEW"
+    # Extraction runs automatically, but Reviewer must not see it until Requester decides.
+    assert _doc(world["doc_req_a"]).review_queue is None
     assert _doc(world["doc_dlq"]).review_queue == "PROCESSING_ERROR"
     bad = _doc(world["doc_bad"])
-    assert bad.review_queue == "NEEDS_CORRECTION" and bad.review_status is None
+    assert bad.review_queue is None and bad.review_status is None
     # mỗi lần đổi queue có audit, kèm correlation_id của job
     events = _audits(world["doc_bad"], "review_queue_changed")
     assert events and events[-1].after_data["after"]["review_queue"] == "NEEDS_CORRECTION"
@@ -79,7 +80,11 @@ def test_pdf_not_checked_with_clean_extraction_is_ready_for_review(api, world, m
         pass
     # Whole-document PDF checks are deferred in Sprint 4; this is not a failed
     # validation. Clean extraction can enter the Reviewer queue for source comparison.
-    assert _doc(doc_id).review_queue == "READY_FOR_REVIEW"
+    assert _doc(doc_id).review_queue is None
+    accepted = api.post(f"/batches/{world['batch_a1']}/documents/{doc_id}/triage",
+                        json={"decision": "ACCEPT"}, headers=bearer("req-a"))
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["review_queue"] == "READY_FOR_REVIEW"
 
 
 # ---------------------------------------------------------------- triage
@@ -100,8 +105,9 @@ def test_requester_triages_own_document_once(api, world):
 
 def test_requester_invalid_extraction_routes_to_reviewer_correction(api, world):
     url = f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage"
-    response = api.post(url, json={"decision": "INVALID", "reason": "Trường MST cần kiểm tra lại"},
-                        headers=bearer("req-a"))
+    response = api.post(url, json={"decision": "INVALID", "field_issues": [
+        {"field_name": "gross_total", "reason": "Tổng thanh toán trích xuất sai"}]},
+        headers=bearer("req-a"))
     assert response.status_code == 200, response.text
     assert response.json()["review_queue"] == "NEEDS_CORRECTION"
     queue = api.get("/review-queues/NEEDS_CORRECTION", headers=bearer("rev-a")).json()
@@ -156,10 +162,15 @@ def test_manager_can_triage(api, world):
 # ---------------------------------------------------------------- queue và tổng hợp
 
 def test_queue_lists_are_scoped(api, world):
+    api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage",
+             json={"decision": "ACCEPT"}, headers=bearer("req-a"))
+    api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a2']}/triage",
+             json={"decision": "INVALID", "field_issues": [
+                 {"field_name": "gross_total", "reason": "Requester đánh dấu cần đối chiếu"}]},
+             headers=bearer("req-a2"))
     ready = api.get("/review-queues/READY_FOR_REVIEW", headers=bearer("rev-a")).json()
     ids = {i["document_id"] for i in ready["items"]}
     assert world["doc_req_a"] in ids and world["doc_b"] not in ids
-    # INVOICE_3 (thuế suất 0%, bán cho nước ngoài) có cảnh báo G4T-30 nên vào NEEDS_CORRECTION
     fix = api.get("/review-queues/NEEDS_CORRECTION", headers=bearer("rev-a")).json()
     assert world["doc_req_a2"] in {i["document_id"] for i in fix["items"]}
     own = api.get("/review-queues/READY_FOR_REVIEW", headers=bearer("req-a")).json()
@@ -177,6 +188,16 @@ def test_queue_lists_are_scoped(api, world):
 
 
 def test_batch_and_engagement_status(api, world):
+    api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage",
+             json={"decision": "ACCEPT"}, headers=bearer("req-a"))
+    api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a2']}/triage",
+             json={"decision": "INVALID", "field_issues": [
+                 {"field_name": "gross_total", "reason": "Cần Reviewer kiểm tra"}]},
+             headers=bearer("req-a2"))
+    api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_bad']}/triage",
+             json={"decision": "INVALID", "field_issues": [
+                 {"field_name": "gross_total", "reason": "Tổng tiền sai"}]},
+             headers=bearer("req-a"))
     body = api.get(f"/batches/{world['batch_a1']}/review-status", headers=bearer("rev-a")).json()
     assert body["total"] == 4
     assert body["by_queue"] == {"READY_FOR_REVIEW": 1, "NEEDS_CORRECTION": 2, "PROCESSING_ERROR": 1}
