@@ -89,21 +89,19 @@ class LegacyHeaderClient(TestClient):
                     db.delete(grant)
             db.flush()
             for client_id, engagement_id in pairs:
-                _ensure_manager(db, user, client_id, engagement_id)
-                # Legacy tests historically modeled X-Client-Ids as full client access.
-                # Keep compatibility isolated to this adapter; real Bearer-token RBAC tests
-                # do not pass through this branch.
-                if method == "POST" and path == "/batches" and isinstance(body, dict) \
-                        and body.get("client_id") == client_id and body.get("engagement_id") == engagement_id:
+                # Legacy X-Client-Ids tests predate engagement RBAC and model a full-access
+                # principal within the explicitly supplied client scope. Grant all business
+                # roles only in this adapter; Bearer-token RBAC tests bypass this branch.
+                for role in ("requester", "reviewer", "engagement_manager"):
                     exists = db.scalar(select(UserEngagementRole.id).where(
                         UserEngagementRole.user_id == user,
                         UserEngagementRole.client_id == client_id,
                         UserEngagementRole.engagement_id == engagement_id,
-                        UserEngagementRole.role == "requester",
+                        UserEngagementRole.role == role,
                         UserEngagementRole.revoked_at.is_(None)))
                     if exists is None:
                         db.add(UserEngagementRole(user_id=user, client_id=client_id, engagement_id=engagement_id,
-                                                  role="requester", granted_by="test-legacy-adapter"))
+                                                  role=role, granted_by="test-legacy-adapter"))
             db.commit()
         return user
 
