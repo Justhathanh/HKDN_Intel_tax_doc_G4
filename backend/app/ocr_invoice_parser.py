@@ -129,13 +129,13 @@ _TAX_ID_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _SELLER_NAME_RE = re.compile(
-    r"(?:đơn\\s+vị\\s+bán(?:\\s+hàng)?|người\\s+bán(?!\\s+hàng)|tên\\s+đơn\\s+vị\\s+bán)\\s*[:\\-]?\\s*(.+)",
+    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?!\s+hàng)|tên\s+đơn\s+vị\s+bán)\s*[:\-]?\s*(.+)",
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
-    r"(?:tên\\s+đơn\\s+vị\\s+mua\\s+hàng|tên\\s+đơn\\s+vị\\s+mua|"
-    r"đơn\\s+vị\\s+mua(?:\\s+hàng)?|họ\\s+tên\\s+người\\s+mua(?:\\s+hàng)?|khách\\s+hàng)"
-    r"\\s*[:\\-]?\\s*(.+)",
+    r"(?:tên\s+đơn\s+vị\s+mua\s+hàng|tên\s+đơn\s+vị\s+mua|"
+    r"đơn\s+vị\s+mua(?:\s+hàng)?|họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)"
+    r"\s*[:\-]?\s*(.+)",
     re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
@@ -556,7 +556,7 @@ def _parse_line_stream(
         parsed_items.extend(vertical_items)
         if vertical_items:
             candidates["line_items"].append((
-                "\\n".join(x[0] for x in vertical_items),
+                "\n".join(x[0] for x in vertical_items),
                 json.dumps([x[1] for x in vertical_items], ensure_ascii=False),
                 "present", None,
                 {"page_number": page_number, "line_numbers": [x[4] for x in vertical_items],
@@ -622,7 +622,7 @@ def _parse_line_stream(
                 raw_vr = next((g for g in m_vat.groups() if g is not None), "").strip()
                 norm_vr, status_vr = _normalize_vat_rate(raw_vr)
                 candidates["vat_rate"].append((raw_vr, norm_vr, status_vr, line_conf, {**anchor_base, "label": "vat_rate"}))
-            elif re.fullmatch(r"\\d{1,2}(?:[.,]\\d+)?\\s*%", line):
+            elif re.fullmatch(r"\d{1,2}(?:[.,]\d+)?\s*%", line):
                 norm_vr, status_vr = _normalize_vat_rate(line)
                 candidates["vat_rate"].append((line, norm_vr, status_vr, line_conf,
                                                {**anchor_base, "label": "vat_rate", "layout": "vertical_table_cell"}))
