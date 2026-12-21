@@ -129,12 +129,16 @@ _TAX_ID_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _SELLER_NAME_RE = re.compile(
-    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:\-]\s*(.+)",
+    r"(?:đơn\s+vị\s+phát\s+hành(?:\s*/\s*người\s+bán)?|"
+    r"đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|"
+    r"tên\s+đơn\s+vị\s+bán)\s*[:\-]\s*(.+)",
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
-    # Longest labels first to avoid capturing the suffix "hàng:" as the value.
-    r"(?:tên\s+đơn\s+vị\s+mua\s+hàng|tên\s+đơn\s+vị\s+mua|"
+    # Longest labels first; accept common issuer/recipient labels in the dataset.
+    r"(?:đơn\s+vị\s+nhận\s*/\s*người\s+nộp\s*/\s*người\s+mua|"
+    r"đơn\s+vị\s+nhận|người\s+nộp|"
+    r"tên\s+đơn\s+vị\s+mua\s+hàng|tên\s+đơn\s+vị\s+mua|"
     r"đơn\s+vị\s+mua\s+hàng|đơn\s+vị\s+mua|"
     r"họ\s+tên\s+người\s+mua\s+hàng|họ\s+tên\s+người\s+mua|khách\s+hàng)"
     r"\s*[:\-]\s*(.+)",
@@ -428,6 +432,74 @@ def _parse_vertical_invoice_table(
         row_totals.append((an, tn, gn))
         consumed.update(range(i, unit_idx + 7))
         i = unit_idx + 7
+
+    # Fallback for common sales-invoice tables with six cells per row:
+    # STT, description (possibly wrapped), unit, quantity, unit price, amount.
+    # Keep the existing eight-cell VAT-aware parser above as the preferred path.
+    six_cell_amounts: list[Decimal] = []
+    for i, token in enumerate(values):
+        if i in consumed or not re.fullmatch(r"\\d{1,3}", token):
+            continue
+        row_no = int(token)
+        if row_no < 1:
+            continue
+        for unit_idx in range(i + 2, min(i + 10, len(values) - 3)):
+            cell_range = set(range(i, unit_idx + 4))
+            if cell_range & consumed:
+                continue
+            unit = values[unit_idx]
+            if not unit or _QTY_TOKEN_RE.fullmatch(unit):
+                continue
+            qty, price, amount = values[unit_idx + 1:unit_idx + 4]
+            if not (
+                _QTY_TOKEN_RE.fullmatch(qty)
+                and _MONEY_TOKEN_RE.fullmatch(price)
+                and _MONEY_TOKEN_RE.fullmatch(amount)
+            ):
+                continue
+            description = " ".join(x for x in values[i + 1:unit_idx] if x)
+            if not description or re.search(
+                r"(?:stt|đơn giá|thành tiền|thuế suất|tiền thuế)", description, re.I
+            ):
+                continue
+            qn, qs = _normalize_vn_decimal(qty, scale=4)
+            pn, ps = _normalize_vn_decimal(price, scale=2)
+            an, ass = _normalize_vn_decimal(amount, scale=2)
+            if "needs_review" in {qs, ps, ass} or None in {qn, pn, an}:
+                continue
+            item = {
+                "line_no": str(row_no), "name": _clean_text_value(description),
+                "unit": _clean_text_value(unit), "quantity": qn or "",
+                "unit_price": pn or "", "amount": an or "",
+            }
+            parsed.append(("\\n".join(values[i:unit_idx + 4]), item, None, page_number, i + 1))
+            six_cell_amounts.append(Decimal(an))
+            consumed.update(cell_range)
+            break
+
+    # In a six-cell sales invoice with no explicit VAT/tax breakdown, accept a
+    # trailing total only when it exactly equals the sum of parsed line amounts.
+    if parsed and six_cell_amounts:
+        has_tax_breakdown = bool(re.search(
+            r"(?:thuế\\s+suất|tiền\\s+thuế|thuế\\s+gtgt|cộng\\s+tiền\\s+hàng|"
+            r"tổng\\s+tiền\\s+thanh\\s+toán)", "\\n".join(values), re.I
+        ))
+        if not has_tax_breakdown:
+            last = max(consumed)
+            trailing = [
+                (idx, value) for idx, value in enumerate(values[last + 1:], start=last + 1)
+                if _MONEY_TOKEN_RE.fullmatch(value)
+            ]
+            if trailing:
+                idx, raw_total = trailing[-1]
+                normalized_total, total_status = _normalize_vn_decimal(raw_total)
+                expected_total = sum(six_cell_amounts, Decimal(0))
+                if total_status == "present" and normalized_total is not None:
+                    if Decimal(normalized_total) == expected_total:
+                        row_totals.append((normalized_total, "0", normalized_total))
+                        row_totals_summary = [("gross_total", normalized_total, idx + 1)]
+                        # Return line items and verified gross total; do not invent net/tax.
+                        return parsed, row_totals_summary
 
     # A trailing three-value summary is accepted only when it exactly reconciles
     # to the parsed line-item amounts/taxes/gross values.
