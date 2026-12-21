@@ -134,10 +134,10 @@ _SELLER_NAME_RE = re.compile(
 )
 _BUYER_NAME_RE = re.compile(
     # Longest labels first to avoid capturing the suffix "hàng:" as the value.
-    r"(?:tên\\s+đơn\\s+vị\\s+mua\\s+hàng|tên\\s+đơn\\s+vị\\s+mua|"
-    r"đơn\\s+vị\\s+mua\\s+hàng|đơn\\s+vị\\s+mua|"
-    r"họ\\s+tên\\s+người\\s+mua\\s+hàng|họ\\s+tên\\s+người\\s+mua|khách\\s+hàng)"
-    r"\\s*[:\\-]\\s*(.+)",
+    r"(?:tên\s+đơn\s+vị\s+mua\s+hàng|tên\s+đơn\s+vị\s+mua|"
+    r"đơn\s+vị\s+mua\s+hàng|đơn\s+vị\s+mua|"
+    r"họ\s+tên\s+người\s+mua\s+hàng|họ\s+tên\s+người\s+mua|khách\s+hàng)"
+    r"\s*[:\-]\s*(.+)",
     re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
