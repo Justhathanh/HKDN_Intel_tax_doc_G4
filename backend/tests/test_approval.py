@@ -160,6 +160,9 @@ def test_return_to_reviewer_requires_reason_and_reopens_review(api, world):
     with SessionLocal() as db:
         rec = db.scalar(select(ApprovalRecord).where(ApprovalRecord.decision == "returned"))
         assert (rec.document_id, rec.reason) == (world["doc_req_a"], "Sai ngày lập")
+    detail = api.get(f"/documents/{world['doc_req_a']}/review", headers=bearer("rev-a")).json()
+    assert any(change["field_name"] == "__manager_note__" and change["reason"] == "Sai ngày lập"
+               for change in detail["changes"])
     # Reviewer sửa tiếp, xác nhận lại và mới được gửi Manager.
     ready = api.post(f"/documents/{world['doc_req_a']}/ready-for-review",
                      json={"reason": "Đã xử lý nội dung Manager trả về"}, headers=bearer("rev-a"))
@@ -175,6 +178,9 @@ def test_return_to_requester(api, world):
     assert r.status_code == 200
     items = api.get("/review-queues/NEEDS_RESUBMISSION", headers=bearer("req-a")).json()["items"]
     assert [i["document_id"] for i in items] == [world["doc_req_a"]]
+    detail = api.get(f"/documents/{world['doc_req_a']}/review", headers=bearer("req-a")).json()
+    assert any(change["field_name"] == "__manager_note__" and change["reason"] == "Gửi bản có chữ ký"
+               for change in detail["changes"])
 
 
 def test_return_only_documents_waiting_for_approval(api, world):
