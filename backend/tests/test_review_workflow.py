@@ -224,10 +224,11 @@ def test_triage_scope_and_role(api, world, user, status):
     assert _doc(world["doc_req_a"]).triage_decision is None
 
 
-def test_manager_can_triage(api, world):
+def test_manager_cannot_triage(api, world):
     r = api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a2']}/triage",
                  json={"decision": "IRRELEVANT", "reason": "Không phải chứng từ thuế"}, headers=bearer("mgr-a"))
-    assert r.status_code == 200 and r.json()["review_queue"] is None
+    assert r.status_code == 403
+    assert _doc(world["doc_req_a2"]).triage_decision is None
 
 
 # ---------------------------------------------------------------- queue và tổng hợp
