@@ -84,6 +84,9 @@ def test_manager_cannot_create_batch_or_upload_documents(api, world):
     assert _status(batch) == (403, "forbidden")
     upload_response = upload(api, "mgr-a", w["batch_a1"], "manager-upload.xml", b"<manager-upload/>")
     assert _status(upload_response) == (403, "forbidden")
+    triage = api.post(f"/batches/{w['batch_a1']}/documents/{w['doc_req_a']}/triage",
+                      json={"decision": "ACCEPT"}, headers=bearer("mgr-a"))
+    assert _status(triage) == (403, "forbidden")
 
 
 def test_manager_retries_only_inside_own_engagement(api, world):
