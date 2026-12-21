@@ -77,6 +77,15 @@ def test_reviewer_of_other_engagement_in_same_client_sees_nothing(api, world):
 
 # ---------- Engagement manager ----------
 
+def test_manager_cannot_create_batch_or_upload_documents(api, world):
+    w = world
+    batch = api.post("/batches", json={"client_id": w["client"]["A"], "engagement_id": "E1"},
+                     headers=bearer("mgr-a"))
+    assert _status(batch) == (403, "forbidden")
+    upload_response = upload(api, "mgr-a", w["batch_a1"], "manager-upload.xml", b"<manager-upload/>")
+    assert _status(upload_response) == (403, "forbidden")
+
+
 def test_manager_retries_only_inside_own_engagement(api, world):
     w = world
     assert api.post(f"/jobs/{w['job_dlq']}/retry", headers=bearer("mgr-a-e2")).status_code == 404
