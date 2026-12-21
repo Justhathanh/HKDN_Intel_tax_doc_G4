@@ -263,10 +263,15 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
 
                 sha = hashlib.sha256(raw_bytes).hexdigest()
                 with SessionLocal() as db:
-                    client = db.scalar(select(Client).where(Client.tax_id == "0401882233"))
+                    # Bind the benchmark tenant to a tax ID evidenced by this invoice.
+                    # Prefer buyer, then seller; use a deterministic fallback for fixtures
+                    # that intentionally omit both parties.
+                    benchmark_tax_id = (
+                        str(gt_fields.get("buyer_tax_id") or gt_fields.get("seller_tax_id") or "0401882233")
+                    )
+                    client = db.scalar(select(Client).where(Client.tax_id == benchmark_tax_id))
                     if client is None:
-                        # The invoice OCR fixtures use 0401882233 as seller MST.
-                        client = Client(name="Benchmark Tenant", tax_id="0401882233")
+                        client = Client(name=f"Benchmark Tenant {idx}", tax_id=benchmark_tax_id)
                         db.add(client)
                         db.flush()
 
