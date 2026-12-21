@@ -54,10 +54,12 @@ def test_worker_routes_documents_into_three_queues(world):
     assert _doc(world["doc_dlq"]).review_queue == "PROCESSING_ERROR"
     bad = _doc(world["doc_bad"])
     assert bad.review_queue is None and bad.review_status is None
-    # mỗi lần đổi queue có audit, kèm correlation_id của job
-    events = _audits(world["doc_bad"], "review_queue_changed")
-    assert events and events[-1].after_data["after"]["review_queue"] == "NEEDS_CORRECTION"
-    assert events[-1].after_data["reason"] == "validation_blocking"
+    # Chưa có quyết định Requester thì không đưa vào hàng Reviewer, dù Validation có lỗi.
+    assert _audits(world["doc_bad"], "review_queue_changed") == []
+    # Lỗi kỹ thuật cuối cùng vẫn vào PROCESSING_ERROR và có audit.
+    events = _audits(world["doc_dlq"], "review_queue_changed")
+    assert events and events[-1].after_data["after"]["review_queue"] == "PROCESSING_ERROR"
+    assert events[-1].after_data["reason"] == "job_dead_letter"
     assert events[-1].correlation_id
 
 
