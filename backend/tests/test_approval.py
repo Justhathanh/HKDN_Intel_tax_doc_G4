@@ -147,7 +147,6 @@ def test_manager_cannot_approve_own_submission(api, world):
         doc = db.get(Document, doc_id)
         submission = db.scalar(select(Submission).where(
             Submission.batch_id == world["batch_a1"], Submission.document_id == doc_id))
-        doc.uploaded_by = "mgr-a"
         submission.actor = "mgr-a"
         db.commit()
     submitted = api.post(f"/documents/{doc_id}/submit-review",
