@@ -88,14 +88,21 @@ def test_dataset_document_taxonomy_classifies_all_eight_types():
 
 
 def test_non_invoice_document_types_do_not_receive_invoice_required_checks():
+    invoice_only_required_fields = {"seller_tax_id", "invoice_number", "invoice_series"}
     for document_type in (
         "state_budget_payment", "tax_notice", "fee_receipt", "pit_withholding"
     ):
         checks = validate_fields([], document_type=document_type)
-        assert not any(
-            check.rule_code == "required_present" and check.status == "failed"
-            for check in checks
-        ), document_type
+        missing = {
+            check.field_name for check in checks
+            if check.rule_code == "required_present" and check.status == "failed"
+        }
+        assert not (missing & invoice_only_required_fields), (document_type, missing)
+
+        if document_type == "fee_receipt":
+            assert missing == {"receipt_number", "issue_date", "seller_name", "gross_total"}
+        else:
+            assert not missing, (document_type, missing)
 
 
 def test_adjustment_and_replacement_invoice_keep_invoice_validation_schema():
