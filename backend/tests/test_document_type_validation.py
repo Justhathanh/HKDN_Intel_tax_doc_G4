@@ -47,7 +47,7 @@ def test_invoice_schema_still_requires_invoice_number_and_series():
         "Mã số thuế: 9900000003",
         "Tổng cộng tiền thanh toán: 500.000",
     ])
-    assert result.document_type == "invoice"
+    assert result.document_type == "tax_invoice"
     checks = validate_fields(result.fields, document_type=result.document_type)
     missing = {check.field_name for check in checks
                if check.rule_code == "required_present" and check.status == "failed"}
