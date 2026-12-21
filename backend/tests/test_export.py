@@ -137,6 +137,13 @@ def test_whole_batch_csv_export_and_download(api, world):
     assert api.get(f"/exports/{other.json()['id']}/download", headers=bearer("req-a")).status_code == 404
     assert api.get(f"/exports/{other.json()['id']}/download", headers=bearer("req-a2")).status_code == 200
 
+    history_a = api.get(f"/exports?batch_id={world['batch_a1']}", headers=bearer("req-a"))
+    history_a2 = api.get(f"/exports?batch_id={world['batch_a1']}", headers=bearer("req-a2"))
+    history_manager = api.get(f"/exports?batch_id={world['batch_a1']}", headers=bearer("mgr-a"))
+    assert {item["id"] for item in history_a.json()} == {body["id"]}
+    assert {item["id"] for item in history_a2.json()} == {other.json()["id"]}
+    assert {item["id"] for item in history_manager.json()} == {body["id"], other.json()["id"]}
+
 
 def test_partial_batch_export_only_approved_documents(api, world):
     _approve(api, world["batch_a1"], [world["doc_req_a"]])
