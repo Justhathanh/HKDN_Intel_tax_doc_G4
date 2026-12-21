@@ -186,7 +186,7 @@ def test_worker_records_pdf_as_not_checked(api, monkeypatch):
     monkeypatch.setenv("OCR_ENABLED", "0")
     name = "invoice_digital_text_layer.pdf"
     pdf = (FIXTURES / GROUND_TRUTH[name]["relative_path"]).read_bytes()
-    doc_id, head = _upload(api, name, pdf, "KH-PDF")
+    doc_id, head = _upload(api, name, pdf, "0317654321")
     job_id = process_one(SessionLocal, main.store, worker_id="w-doc-validation")
     with SessionLocal() as db:
         job = db.get(ProcessingJob, job_id)
