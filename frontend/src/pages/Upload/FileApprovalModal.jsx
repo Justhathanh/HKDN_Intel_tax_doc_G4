@@ -329,9 +329,9 @@ export default function FileApprovalModal({
     normalizedFieldIssues.length > 0 &&
     normalizedFieldIssues.length === Object.keys(fieldIssues).length
   );
-  const canTriage = Boolean(scope && selectedDocuments.length > 0 &&
-    selectedRows.length === selectedDocuments.length && invalidSelectionValid &&
-    !loading && !detailLoading && !busy);
+  const canOpenTriage = Boolean(scope && selectedDocuments.length > 0 &&
+    selectedRows.length === selectedDocuments.length && !loading && !detailLoading && !busy);
+  const canTriage = canOpenTriage && invalidSelectionValid;
   const returnNote = detail?.review_status === "NEEDS_RESUBMISSION"
     ? [...(detail.changes || [])].reverse().find((change) => change.field_name === "__review_note__")?.reason
     : null;
@@ -516,7 +516,7 @@ export default function FileApprovalModal({
                 onClick={() => deleteRejected(row)}>Xóa upload bị từ chối kỹ thuật</button>
             )}
             {locked.has(detail?.review_status) && <p>Chứng từ đã chuyển Manager; không được triage lại.</p>}
-            {canTriage && (
+            {canOpenTriage && (
               <form onSubmit={submit} className="g97-form">
                 <p>Đã chọn {selectedDocuments.length} chứng từ hợp lệ. Chọn checkbox ở danh sách bên trái để áp dụng hàng loạt.</p>
                 <label>Quyết định tiếp nhận
