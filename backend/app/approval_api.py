@@ -112,7 +112,8 @@ def _people(db: Session, document_id: str) -> tuple[set[str], set[str]]:
     """(người gửi hồ sơ, người review hồ sơ) để chặn tự duyệt."""
     submitters = set(db.scalars(select(Submission.actor).where(Submission.document_id == document_id)))
     reviewers = set(db.scalars(select(ReviewChange.actor).join(ReviewCase, ReviewCase.id == ReviewChange.review_case_id)
-                               .where(ReviewCase.document_id == document_id)))
+                               .where(ReviewCase.document_id == document_id,
+                                      ReviewChange.extracted_field_id.is_not(None))))
     reviewers |= set(db.scalars(select(ReviewCase.assigned_to).where(ReviewCase.document_id == document_id,
                                                                     ReviewCase.assigned_to.is_not(None))))
     return submitters, reviewers
