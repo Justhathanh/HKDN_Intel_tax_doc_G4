@@ -428,6 +428,8 @@ export default function FileApprovalModal({
                       : state?.review_queue ? label(state.review_queue)
                         : item.reason || label(state?.triage_decision)}</small>
                   {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
+                  {!state?.unavailable && state?.extraction_status !== "succeeded" &&
+                    <small>Đang chờ trích xuất hoàn tất — chưa thể quyết định</small>}
                 </button>
               </div>
             );
