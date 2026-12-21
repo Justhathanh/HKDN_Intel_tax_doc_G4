@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app import main
 from app.db import SessionLocal
 from app.domain_models import ApprovalRecord, AuditLog, BatchApproval
-from app.models import Document
+from app.models import Document, Submission
 from app.worker import process_one
 from tests.authz_world import INVOICE_1, bearer, build_world, clean_copy, invoice, upload
 
@@ -133,12 +133,26 @@ def test_blocking_validation_is_never_approved(api, world):
 
 
 def test_manager_cannot_approve_own_submission(api, world):
-    data = invoice(INVOICE_1) + b"\n<!-- ban sao manager gui -->\n"
-    r = upload(api, "mgr-a", world["batch_a1"], "ban_sao.xml", data)
+    # Manager không có quyền upload/triage. Seed một legacy submission do Manager tạo
+    # để giữ kiểm thử phòng vệ self-approval ở tầng approval.
+    data = invoice(INVOICE_1) + b"\n<!-- legacy manager submission -->\n"
+    r = upload(api, "req-a", world["batch_a1"], "legacy_manager_submission.xml", data)
     assert r.status_code == 201, r.text
     doc_id = r.json()["document_id"]
     _drain()
-    _submit(api, doc_id)
+    triage = api.post(f"/batches/{world['batch_a1']}/documents/{doc_id}/triage",
+                      json={"decision": "ACCEPT"}, headers=bearer("req-a"))
+    assert triage.status_code == 200, triage.text
+    with SessionLocal() as db:
+        doc = db.get(Document, doc_id)
+        submission = db.scalar(select(Submission).where(
+            Submission.batch_id == world["batch_a1"], Submission.document_id == doc_id))
+        doc.uploaded_by = "mgr-a"
+        submission.actor = "mgr-a"
+        db.commit()
+    submitted = api.post(f"/documents/{doc_id}/submit-review",
+                         json={"outcome": "WAITING_MANAGER_APPROVAL"}, headers=bearer("rev-a"))
+    assert submitted.status_code == 200, submitted.text
     summary = api.get(f"/batches/{world['batch_a1']}/approval-summary", headers=bearer("mgr-a")).json()
     mine = next(p for p in summary["pending"] if p["document_id"] == doc_id)
     assert (mine["eligible"], mine["ineligible_reason"]) == (False, "self_submitted")
