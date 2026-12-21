@@ -20,6 +20,33 @@ def _tax_id(value: str | None) -> str | None:
     return cleaned or None
 
 
+def _fields(value):
+    if value is None:
+        return []
+    return list(value) if isinstance(value, (list, tuple)) else [value]
+
+
+def _trusted_values(fields, minimum_confidence):
+    values = set()
+    conflicted = False
+    for field in _fields(fields):
+        if field is None:
+            continue
+        status = getattr(field, "field_status", None)
+        if status == "conflict":
+            conflicted = True
+            continue
+        if status != "present":
+            continue
+        confidence = getattr(field, "confidence", None)
+        if confidence is not None and confidence < minimum_confidence:
+            continue
+        value = _tax_id(getattr(field, "normalized_value", None))
+        if value:
+            values.add(value)
+    return values, conflicted
+
+
 def assert_invoice_ownership(
     db: Session,
     document: Document,
@@ -33,21 +60,14 @@ def assert_invoice_ownership(
         raise JobError("ownership_mismatch")
 
     expected = _tax_id(entity.tax_id)
-    observed: list[str] = []
-    for field in (seller_field, buyer_field):
-        if field is None or getattr(field, "field_status", None) != "present":
-            continue
-        confidence = getattr(field, "confidence", None)
-        if confidence is not None and confidence < ocr_min_confidence:
-            continue
-        value = _tax_id(getattr(field, "normalized_value", None))
-        if value:
-            observed.append(value)
+    seller_values, seller_conflict = _trusted_values(seller_field, ocr_min_confidence)
+    buyer_values, buyer_conflict = _trusted_values(buyer_field, ocr_min_confidence)
 
-    # One exact seller OR buyer MST is sufficient. Names and recipient text are ignored.
-    if expected in observed:
+    # Conflicting IDs for the same party across pages/sources are ambiguous: fail closed.
+    if seller_conflict or buyer_conflict or len(seller_values) > 1 or len(buyer_values) > 1:
+        raise JobError("ownership_mismatch")
+    if expected in seller_values or expected in buyer_values:
         return
-    # Reject only when both invoice parties are identified and neither belongs to this entity.
-    # A single foreign party can be a legitimate supplier; the other party may be unreadable.
-    if len(observed) >= 2:
+    # Reject only when both seller and buyer IDs are available and neither belongs to this entity.
+    if seller_values and buyer_values:
         raise JobError("ownership_mismatch")
