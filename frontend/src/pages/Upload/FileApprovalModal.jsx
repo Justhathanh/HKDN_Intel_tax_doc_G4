@@ -250,15 +250,7 @@ export default function FileApprovalModal({
         const rows = result.manifest?.items || [];
         setManifest(result.manifest);
         setBatch(result.batch);
-        // Keep selection on refresh. Prefer the requested document and accepted receipts.
-        setSelected((current) => rows.some((row) => row.submission_id === current)
-          ? current
-          : (rows.find((row) => row.submission_id === initialSubmissionId)
-            || rows.find((row) => row.document_id === initialDocumentId && row.outcome === "accepted")
-            || rows.find((row) => row.document_id === initialDocumentId)
-            || rows.find((row) => row.outcome === "accepted")
-            || rows[0])?.submission_id || "");
-        // Limit simultaneous requests; the manifest has no per-document review metadata.
+        // Load persisted triage decisions before choosing which submissions remain actionable.
         const ids = [...new Set(rows.filter((row) => row.document_id).map((row) => row.document_id))];
         const next = {};
         for (let i = 0; i < ids.length && active; i += 6) {
@@ -267,7 +259,17 @@ export default function FileApprovalModal({
             catch (err) { next[id] = { unavailable: err.message }; }
           }));
         }
-        if (active) setStates(next);
+        if (active) {
+          setStates(next);
+          const pendingRows = rows.filter((item) =>
+            !item.document_id || !next[item.document_id]?.triage_decision
+          );
+          setSelected((current) => pendingRows.some((item) => item.submission_id === current)
+            ? current
+            : (pendingRows.find((item) => item.submission_id === initialSubmissionId)
+              || pendingRows.find((item) => item.document_id === initialDocumentId)
+              || pendingRows[0])?.submission_id || "");
+        }
       } catch (err) {
         if (active) {
           setManifest(null); setBatch(null); setStates({});
@@ -281,7 +283,10 @@ export default function FileApprovalModal({
     return () => { active = false; };
   }, [batchId, initialDocumentId, initialSubmissionId, revision]);
 
-  const row = manifest?.items?.find((item) => item.submission_id === selected);
+  const pendingRows = (manifest?.items || []).filter((item) =>
+    !item.document_id || !states[item.document_id]?.triage_decision
+  );
+  const row = pendingRows.find((item) => item.submission_id === selected);
   const documentId = row?.document_id;
   useEffect(() => {
     let active = true;
@@ -402,8 +407,8 @@ export default function FileApprovalModal({
       {loading && <p role="status">Đang tải trạng thái từ Backend...</p>}
       <div className="g97-body">
         <section className="g97-list" aria-label="Danh sách chứng từ">
-          <h3>Danh sách file ({manifest?.items?.length || 0})</h3>
-          {manifest?.items?.map((item) => {
+          <h3>Chứng từ chưa xử lý ({pendingRows.length})</h3>
+          {pendingRows.map((item) => {
             const state = states[item.document_id];
             const selectable = selectableIds.has(item.document_id);
             return (
@@ -438,7 +443,9 @@ export default function FileApprovalModal({
               </div>
             );
           })}
-          {!loading && !manifest?.items?.length && <p>Batch chưa có file tiếp nhận.</p>}
+          {!loading && pendingRows.length === 0 && (
+            <p>Tất cả chứng từ trong batch đã được Requester xử lý.</p>
+          )}
         </section>
         <section className="g97-preview" aria-label="Bản gốc">
           <h3>File gốc</h3>
