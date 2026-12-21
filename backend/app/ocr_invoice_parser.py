@@ -785,7 +785,7 @@ def parse_invoice_ocr_results(pages: list[OcrPageResult]) -> OcrInvoiceParseResu
 
 def _split_pdf_text_layer(text: str) -> list[str]:
     """Split flattened PDF text on explicit cell delimiters without inventing data."""
-    if "\\n" in text:
+    if "\n" in text:
         return [line.strip() for line in text.splitlines() if line.strip()]
     if "|" in text:
         return [part.strip() for part in text.split("|") if part.strip()]
