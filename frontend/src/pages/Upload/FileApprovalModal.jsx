@@ -363,20 +363,32 @@ export default function FileApprovalModal({
           <h3>Danh sách file ({manifest?.items?.length || 0})</h3>
           {manifest?.items?.map((item) => {
             const state = states[item.document_id];
+            const selectable = selectableIds.has(item.document_id);
             return (
-              <button key={item.submission_id} type="button" className="g97-file"
-                aria-pressed={selected === item.submission_id} disabled={busy}
-                onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
-                <strong>{item.file_name}</strong>
-                <small>Upload: {label(item.outcome)}</small>
-                <small>Xử lý: {label(state?.status || item.status)}</small>
-                <small>Extraction: {label(state?.extraction_status)}</small>
-                <small>Validation: {label(state?.document_verdict)}</small>
-                <small>{state?.unavailable ? "Không tải được trạng thái review"
-                  : state?.review_status ? label(state.review_status)
-                    : state?.review_queue ? label(state.review_queue)
-                      : item.reason || label(state?.triage_decision)}</small>
-              </button>
+              <div key={item.submission_id} className="g97-file-row">
+                <label className="g97-file-checkbox" title="Chọn chứng từ để áp dụng quyết định">
+                  <input type="checkbox" checked={selectedDocuments.includes(item.document_id)}
+                    disabled={!selectable || busy}
+                    onChange={(event) => setSelectedDocuments((current) => event.target.checked
+                      ? [...new Set([...current, item.document_id])]
+                      : current.filter((id) => id !== item.document_id))} />
+                  <span>Chọn</span>
+                </label>
+                <button type="button" className="g97-file"
+                  aria-pressed={selected === item.submission_id} disabled={busy}
+                  onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
+                  <strong>{item.file_name}</strong>
+                  <small>Upload: {label(item.outcome)}</small>
+                  <small>Xử lý: {label(state?.status || item.status)}</small>
+                  <small>Extraction: {label(state?.extraction_status)}</small>
+                  <small>Validation: {label(state?.document_verdict)}</small>
+                  <small>{state?.unavailable ? "Không tải được trạng thái review"
+                    : state?.review_status ? label(state.review_status)
+                      : state?.review_queue ? label(state.review_queue)
+                        : item.reason || label(state?.triage_decision)}</small>
+                  {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
+                </button>
+              </div>
             );
           })}
           {!loading && !manifest?.items?.length && <p>Batch chưa có file tiếp nhận.</p>}
