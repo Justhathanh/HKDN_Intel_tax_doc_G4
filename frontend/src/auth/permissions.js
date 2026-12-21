@@ -9,7 +9,7 @@ export const roleMenus = {
   administrator: ["clients", "engagements", "permissions"],
   requester: ["clients", "upload", "documents", "jobs", "exports"],
   reviewer: ["clients", "documents", "review", "jobs"],
-  engagement_manager: ["clients", "upload", "documents", "jobs", "engagements", "approval", "exports"],
+  engagement_manager: ["clients", "documents", "jobs", "engagements", "approval", "exports"],
 };
 
 export const pages = {
