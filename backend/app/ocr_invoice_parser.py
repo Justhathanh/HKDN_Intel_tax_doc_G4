@@ -796,7 +796,8 @@ def _parse_line_stream(
                 candidates["vat_rate"].append((line, norm_vr, status_vr, line_conf,
                                                {**anchor_base, "label": "vat_rate", "layout": "vertical_table_cell"}))
 
-            m_seller = _SELLER_NAME_RE.search(line)
+            # "Mã của cơ quan thuế" contains the substring "cơ quan thuế"; it is an authority code, not a seller name.
+            m_seller = None if m_mccqt else _SELLER_NAME_RE.search(line)
             if m_seller:
                 raw_s = m_seller.group(1).strip()
                 cleaned_seller = _clean_text_value(raw_s)
