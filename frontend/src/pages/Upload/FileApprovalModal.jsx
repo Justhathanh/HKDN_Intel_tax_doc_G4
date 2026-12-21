@@ -307,7 +307,8 @@ export default function FileApprovalModal({
       if (review.status === "fulfilled" && review.value.document_id === documentId) {
         setDetail(review.value);
         const old = review.value.triage_decision;
-        setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : "ACCEPT");
+        const fallback = review.value.extraction_status === "needs_review" ? "INVALID" : "ACCEPT";
+        setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : fallback);
         setReason(review.value.triage_reason || "");
       }
       if (history.status === "fulfilled") setJobs(history.value?.items || []);
@@ -322,7 +323,9 @@ export default function FileApprovalModal({
   const owned = row?.outcome === "accepted" && row?.uploaded_by === me?.user_id;
   const selectableRows = (manifest?.items || []).filter((item) => {
     const state = states[item.document_id];
-    const extracted = state?.extraction_status === "succeeded" &&
+    const extractionReady = ["succeeded", "needs_review"].includes(state?.extraction_status);
+    const classified = Boolean(state?.document_type && state.document_type !== "unknown");
+    const extracted = extractionReady && classified &&
       state?.fields?.some((field) => field.field_name !== "page_text");
     return Boolean(item.document_id && item.outcome === "accepted" && item.uploaded_by === me?.user_id &&
       state && !state.unavailable && extracted && !state.triage_decision && !locked.has(state.review_status) &&
@@ -439,11 +442,16 @@ export default function FileApprovalModal({
                       : state?.review_queue ? label(state.review_queue)
                         : item.reason || label(state?.triage_decision)}</small>
                   {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
-                  {!state?.unavailable && state?.extraction_status !== "succeeded" &&
+                  {!state?.unavailable && state?.document_type === "unknown" &&
+                    <small>Chưa xác định loại chứng từ — cần Engagement Manager chạy phân loại lại.</small>}
+                  {!state?.unavailable && !["succeeded", "needs_review"].includes(state?.extraction_status) &&
                     <small>Đang chờ trích xuất hoàn tất — chưa thể quyết định</small>}
-                  {state?.extraction_status === "succeeded" &&
+                  {state?.extraction_status === "needs_review" && state?.document_type !== "unknown" &&
+                    <small>Đã có dữ liệu nhưng cần kiểm tra; chỉ được chọn quyết định ngoại lệ, chưa thể Sẵn sàng tiếp nhận.</small>}
+                  {["succeeded", "needs_review"].includes(state?.extraction_status) &&
+                    state?.document_type !== "unknown" &&
                     !state?.fields?.some((field) => field.field_name !== "page_text") &&
-                    <small>Không có trường hóa đơn có cấu trúc — cần xử lý lỗi trích xuất</small>}
+                    <small>Không có trường có cấu trúc — cần xử lý lỗi trích xuất</small>}
                 </button>
               </div>
             );
@@ -538,7 +546,12 @@ export default function FileApprovalModal({
                 <p>Đã chọn {selectedDocuments.length} chứng từ hợp lệ. Chọn checkbox ở danh sách bên trái để áp dụng hàng loạt.</p>
                 <label>Quyết định tiếp nhận
                   <select value={decision} onChange={(e) => { setDecision(e.target.value); setFieldIssues({}); setReason(""); }}>
-                    {TRIAGE_OPTIONS.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+                    {TRIAGE_OPTIONS.map(([key, name]) => (
+                      <option key={key} value={key}
+                        disabled={key === "ACCEPT" && detail?.extraction_status !== "succeeded"}>
+                        {name}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 {decision === "INVALID" ? (
