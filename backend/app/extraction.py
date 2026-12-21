@@ -46,6 +46,7 @@ from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_
 from .pdf_text import PdfTextError, PdfTextResult, extract_pdf_text
 from .xml_parser import PARSER_NAME, PARSER_VERSION, XmlParseError, XmlParseResult, parse_invoice_xml
 from .document_validation import document_findings, not_checked_finding  # G4T-30; giữ tên cũ cho test/script
+from .field_validation import save_field_validations  # G4T-29: áp dụng cho cả PDF/OCR
 
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
@@ -237,6 +238,9 @@ def save_pdf_text_result(
                 "fields_needing_review": structured_parse.has_fields_needing_review,
                 "validation_failed_rules": failed_rules,
             }
+        # G4T-29 must validate structured PDF text/OCR fields too, not XML only.
+        db.flush()
+        save_field_validations(db, run)
 
     db.flush()
 
@@ -409,6 +413,8 @@ def _process_image(
                 details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id},
             )
         )
+    db.flush()
+    save_field_validations(db, run)  # G4T-29: kiểm tra OCR fields như XML/PDF
     db.flush()
     return f"{OCR_ENGINE_NAME} {OCR_ENGINE_VERSION}"
 
