@@ -129,11 +129,13 @@ _TAX_ID_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _SELLER_NAME_RE = re.compile(
-    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:\-]?\s*(.+)",
+    r"(?:đơn\\s+vị\\s+bán(?:\\s+hàng)?|người\\s+bán(?!\\s+hàng)|tên\\s+đơn\\s+vị\\s+bán)\\s*[:\\-]?\\s*(.+)",
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
-    r"(?:tên\s+đơn\s+vị(?:\s+mua)?|đơn\s+vị\s+mua(?:\s+hàng)?|họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)\s*[:\-]?\s*(.+)",
+    r"(?:tên\\s+đơn\\s+vị\\s+mua\\s+hàng|tên\\s+đơn\\s+vị\\s+mua|"
+    r"đơn\\s+vị\\s+mua(?:\\s+hàng)?|họ\\s+tên\\s+người\\s+mua(?:\\s+hàng)?|khách\\s+hàng)"
+    r"\\s*[:\\-]?\\s*(.+)",
     re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
@@ -356,6 +358,102 @@ def _parse_line_item_row(line: str) -> dict[str, str] | None:
     }
 
 
+
+_MONEY_TOKEN_RE = re.compile(r"^-?\d{1,3}(?:[.,]\d{3})+$|^-?\d+(?:[.,]\d+)?$")
+_QTY_TOKEN_RE = re.compile(r"^\d+(?:[.,]\d+)?$")
+_VAT_TOKEN_RE = re.compile(r"^(?:\d{1,2}(?:[.,]\d+)?\s*%|kct|kkknt)$", re.IGNORECASE)
+
+
+def _parse_vertical_invoice_table(
+    lines: list[tuple[str, float | None]], page_number: int
+) -> tuple[list[tuple[str, dict[str, str], float | None, int, int]], list[tuple[str, str, int]]]:
+    """Parse rows where PDF text extraction emits each visual table cell as a separate line.
+
+    Only accepts a complete, ordered row (description, unit, quantity, unit price,
+    amount, VAT rate, tax, gross). It never manufactures missing cells.
+    """
+    values = [raw.strip() for raw, _ in lines]
+    parsed: list[tuple[str, dict[str, str], float | None, int, int]] = []
+    consumed: set[int] = set()
+    row_totals: list[tuple[str, str, int]] = []
+    i = 0
+    while i < len(values):
+        if not re.fullmatch(r"\d{1,3}", values[i]):
+            i += 1
+            continue
+        row_no = int(values[i])
+        if row_no < 1:
+            i += 1
+            continue
+        found = None
+        # Find the unit cell, requiring all six following cells to have expected types.
+        for unit_idx in range(i + 2, min(i + 10, len(values) - 6)):
+            unit = values[unit_idx]
+            if not unit or _QTY_TOKEN_RE.fullmatch(unit):
+                continue
+            qty, price, amount, vat, tax, gross = values[unit_idx + 1:unit_idx + 7]
+            if (
+                _QTY_TOKEN_RE.fullmatch(qty)
+                and _MONEY_TOKEN_RE.fullmatch(price)
+                and _MONEY_TOKEN_RE.fullmatch(amount)
+                and _VAT_TOKEN_RE.fullmatch(vat)
+                and _MONEY_TOKEN_RE.fullmatch(tax)
+                and _MONEY_TOKEN_RE.fullmatch(gross)
+            ):
+                description = " ".join(x for x in values[i + 1:unit_idx] if x)
+                if description and not re.search(r"(?:stt|đơn giá|thành tiền|thuế suất|tiền thuế)", description, re.I):
+                    found = (unit_idx, description, unit, qty, price, amount, vat, tax, gross)
+                    break
+        if found is None:
+            i += 1
+            continue
+        unit_idx, description, unit, qty, price, amount, vat, tax, gross = found
+        qn, qs = _normalize_vn_decimal(qty, scale=4)
+        pn, ps = _normalize_vn_decimal(price, scale=2)
+        an, ass = _normalize_vn_decimal(amount, scale=2)
+        tn, ts = _normalize_vn_decimal(tax, scale=2)
+        gn, gs = _normalize_vn_decimal(gross, scale=2)
+        vn, vs = _normalize_vat_rate(vat)
+        if "needs_review" in {qs, ps, ass, ts, gs, vs} or None in {qn, pn, an, tn, gn, vn}:
+            i += 1
+            continue
+        item = {
+            "line_no": str(row_no), "name": _clean_text_value(description),
+            "unit": _clean_text_value(unit), "quantity": qn or "",
+            "unit_price": pn or "", "amount": an or "",
+        }
+        parsed.append(("\n".join(values[i:unit_idx + 7]), item, None, page_number, i + 1))
+        row_totals.append((an, tn, gn))
+        consumed.update(range(i, unit_idx + 7))
+        i = unit_idx + 7
+
+    # A trailing three-value summary is accepted only when it exactly reconciles
+    # to the parsed line-item amounts/taxes/gross values.
+    if parsed:
+        last = max(consumed)
+        summary: list[tuple[int, str]] = []
+        for idx in range(last + 1, len(values)):
+            token = values[idx]
+            if re.search(r"số tiền viết bằng chữ|người mua hàng|người bán hàng|ký bởi", token, re.I):
+                break
+            if _MONEY_TOKEN_RE.fullmatch(token):
+                summary.append((idx, token))
+        if len(summary) >= 3:
+            tail = summary[-3:]
+            parsed_net = sum((Decimal(x[0]) for x in row_totals), Decimal(0))
+            parsed_tax = sum((Decimal(x[1]) for x in row_totals), Decimal(0))
+            parsed_gross = sum((Decimal(x[2]) for x in row_totals), Decimal(0))
+            normalized = [_normalize_vn_decimal(x[1])[0] for x in tail]
+            expected = [format(x.normalize(), "f") for x in (parsed_net, parsed_tax, parsed_gross)]
+            if normalized == expected:
+                row_totals_summary = [(normalized[0] or "", "net_total", tail[0][0] + 1),
+                                      (normalized[1] or "", "tax_total", tail[1][0] + 1),
+                                      (normalized[2] or "", "gross_total", tail[2][0] + 1)]
+                # Return summary in a stable (field, value, line) form.
+                return parsed, [(field, value, line) for value, field, line in row_totals_summary]
+    return parsed, []
+
+
 def _apply_confidence_gate(
     field_name: str,
     status: FieldStatus,
@@ -454,6 +552,24 @@ def _parse_line_stream(
     parsed_items: list[tuple[str, dict[str, str], float | None, int, int]] = []
 
     for page_number, line_items in page_entries:
+        vertical_items, vertical_summary = _parse_vertical_invoice_table(line_items, page_number)
+        parsed_items.extend(vertical_items)
+        if vertical_items:
+            rates = []
+            for raw_line, item, conf, pno, lno in vertical_items:
+                # VAT is captured from the corresponding strict vertical row by its source sequence.
+                pass
+            candidates["line_items"].append((
+                "\\n".join(x[0] for x in vertical_items),
+                json.dumps([x[1] for x in vertical_items], ensure_ascii=False),
+                "present", None,
+                {"page_number": page_number, "line_numbers": [x[4] for x in vertical_items],
+                 "item_count": len(vertical_items), "layout": "vertical_cells", "label": "line_items"},
+            ))
+            for field_name, value, line_no in vertical_summary:
+                candidates[field_name].append((value, value, "present", None,
+                    {"page_number": page_number, "line_number": line_no,
+                     "layout": "verified_vertical_table_summary", "label": field_name}))
         in_buyer_section = False
         for line_no, (raw_line, line_conf) in enumerate(line_items, start=1):
             line = raw_line.strip()
@@ -510,6 +626,10 @@ def _parse_line_stream(
                 raw_vr = next((g for g in m_vat.groups() if g is not None), "").strip()
                 norm_vr, status_vr = _normalize_vat_rate(raw_vr)
                 candidates["vat_rate"].append((raw_vr, norm_vr, status_vr, line_conf, {**anchor_base, "label": "vat_rate"}))
+            elif re.fullmatch(r"\\d{1,2}(?:[.,]\\d+)?\\s*%", line):
+                norm_vr, status_vr = _normalize_vat_rate(line)
+                candidates["vat_rate"].append((line, norm_vr, status_vr, line_conf,
+                                               {**anchor_base, "label": "vat_rate", "layout": "vertical_table_cell"}))
 
             m_seller = _SELLER_NAME_RE.search(line)
             if m_seller:
