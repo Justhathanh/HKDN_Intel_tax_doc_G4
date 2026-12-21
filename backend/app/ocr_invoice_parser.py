@@ -46,8 +46,10 @@ REQUIRED_OCR_FIELDS: tuple[str, ...] = (
     "seller_name",
     "gross_total",
 )
+REQUIRED_RECEIPT_FIELDS: tuple[str, ...] = ("receipt_number", "issue_date", "seller_name", "gross_total")
 
 ALL_OCR_FIELDS: tuple[str, ...] = (
+    "receipt_number",
     "invoice_form",
     "invoice_series",
     "invoice_number",
@@ -65,6 +67,11 @@ ALL_OCR_FIELDS: tuple[str, ...] = (
     "gross_total",
     "tax_authority_code",
     "line_items",
+)
+
+_RECEIPT_NUMBER_RE = re.compile(
+    r"(?:số\\s*(?:tham\\s+chiếu|biên\\s+lai|chứng\\s+từ))\\s*[:\\-]?\\s*([A-Z0-9][A-Z0-9./\\-]*(?:\\s*[-/]\\s*[A-Z0-9]+)?)",
+    re.IGNORECASE,
 )
 
 _INVOICE_FORM_RE = re.compile(
@@ -219,6 +226,7 @@ class OcrExtractedField(BaseModel):
 class OcrInvoiceParseResult(BaseModel):
     parser_name: str = OCR_PARSER_NAME
     parser_version: str = OCR_PARSER_VERSION
+    document_type: Literal["invoice", "fee_receipt"] = "invoice"
     fields: list[OcrExtractedField]
     findings: list[dict[str, Any]]
 
@@ -557,10 +565,12 @@ def _apply_confidence_gate(
 def ocr_document_findings(
     fields: list[OcrExtractedField],
     extraction_method: Literal["ocr", "pdf_text"] = "ocr",
+    document_type: Literal["invoice", "fee_receipt"] = "invoice",
 ) -> list[dict[str, Any]]:
-    """Tạo danh sách kiểm tra chéo tương thích với `document_findings` của XML."""
+    """Tạo danh sách kiểm tra chéo theo đúng loại chứng từ."""
     by_name = {f.field_name: f for f in fields}
-    missing = [name for name in REQUIRED_OCR_FIELDS if by_name[name].field_status == "missing"]
+    required_fields = REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt" else REQUIRED_OCR_FIELDS
+    missing = [name for name in required_fields if by_name[name].field_status == "missing"]
     low_conf = [f.field_name for f in fields if f.field_status == "needs_review"]
     conflicts = [f.field_name for f in fields if f.field_status == "conflict"]
 
@@ -620,6 +630,12 @@ def _parse_line_stream(
     page_entries: list[tuple[int, list[tuple[str, float | None]]]],
     extraction_method: Literal["ocr", "pdf_text"],
 ) -> OcrInvoiceParseResult:
+    all_text = "\\n".join(raw for _, rows in page_entries for raw, _ in rows)
+    document_type: Literal["invoice", "fee_receipt"] = (
+        "fee_receipt"
+        if re.search(r"biên\\s+lai\\s+(?:thu\\s+tiền|thu\\s+phí|thu\\s+lệ\\s+phí)", all_text, re.IGNORECASE)
+        else "invoice"
+    )
     candidates: dict[str, list[tuple[str, str | None, FieldStatus, float | None, dict[str, Any]]]] = {
         name: [] for name in ALL_OCR_FIELDS
     }
@@ -656,6 +672,15 @@ def _parse_line_stream(
             if item_obj is not None:
                 parsed_items.append((raw_line.strip(), item_obj, line_conf, page_number, line_no))
                 continue
+
+            if document_type == "fee_receipt":
+                m_receipt = _RECEIPT_NUMBER_RE.search(line)
+                if m_receipt:
+                    raw_receipt = m_receipt.group(1).strip(" -/")
+                    candidates["receipt_number"].append(
+                        (raw_receipt, raw_receipt, "present", line_conf,
+                         {**anchor_base, "label": "receipt_number"})
+                    )
 
             m_form = _INVOICE_FORM_RE.search(line)
             if m_form:
@@ -836,8 +861,10 @@ def _parse_line_stream(
             )
         )
 
-    findings = ocr_document_findings(resolved_fields, extraction_method=extraction_method)
-    return OcrInvoiceParseResult(fields=resolved_fields, findings=findings)
+    findings = ocr_document_findings(
+        resolved_fields, extraction_method=extraction_method, document_type=document_type
+    )
+    return OcrInvoiceParseResult(document_type=document_type, fields=resolved_fields, findings=findings)
 
 
 def parse_invoice_ocr_results(pages: list[OcrPageResult]) -> OcrInvoiceParseResult:
