@@ -104,3 +104,22 @@ def test_adjustment_and_replacement_invoice_keep_invoice_validation_schema():
         missing = {check.field_name for check in checks
                    if check.rule_code == "required_present" and check.status == "failed"}
         assert {"seller_tax_id", "invoice_number", "invoice_series", "issue_date", "gross_total"} == missing
+
+
+def test_tax_notice_extracts_reference_issuer_recipient_and_total():
+    result = _parse([
+        "THÔNG BÁO THUẾ",
+        "Mã thông báo: TB-542/CCT-QLN",
+        "Ngày 11 tháng 08 năm 2026",
+        "Cơ quan thuế: CHI CỤC THUẾ KHU VỰC MẪU",
+        "Mã số thuế: 9900000002",
+        "Người nộp thuế: CÔNG TY TNHH KHÁCH HÀNG DOANH NGHIỆP MẪU A",
+        "Tổng số tiền: 9.000.000",
+    ])
+    fields = {field.field_name: field for field in result.fields}
+    assert result.document_type == "tax_notice"
+    assert fields["reference_code"].normalized_value == "TB-542/CCT-QLN"
+    assert fields["seller_name"].normalized_value == "CHI CỤC THUẾ KHU VỰC MẪU"
+    assert fields["seller_tax_id"].normalized_value == "9900000002"
+    assert fields["buyer_name"].normalized_value == "CÔNG TY TNHH KHÁCH HÀNG DOANH NGHIỆP MẪU A"
+    assert fields["gross_total"].normalized_value == "9000000"
