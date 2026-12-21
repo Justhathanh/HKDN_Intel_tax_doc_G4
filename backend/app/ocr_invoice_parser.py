@@ -555,10 +555,6 @@ def _parse_line_stream(
         vertical_items, vertical_summary = _parse_vertical_invoice_table(line_items, page_number)
         parsed_items.extend(vertical_items)
         if vertical_items:
-            rates = []
-            for raw_line, item, conf, pno, lno in vertical_items:
-                # VAT is captured from the corresponding strict vertical row by its source sequence.
-                pass
             candidates["line_items"].append((
                 "\\n".join(x[0] for x in vertical_items),
                 json.dumps([x[1] for x in vertical_items], ensure_ascii=False),
