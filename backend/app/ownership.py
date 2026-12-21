@@ -50,4 +50,4 @@ def assert_invoice_ownership(
     # Reject only when both invoice parties are identified and neither belongs to this entity.
     # A single foreign party can be a legitimate supplier; the other party may be unreadable.
     if len(observed) >= 2:
-        raise OwnershipMismatch()
+        raise JobError("ownership_mismatch")
