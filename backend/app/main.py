@@ -541,6 +541,36 @@ def list_submissions(
     )
 
 
+@app.delete("/submissions/{submission_id}", status_code=204, responses=_errors(401, 403, 404, 409))
+def delete_rejected_submission(submission_id: str, db: Session = Depends(get_db),
+                               user: User = Depends(current_user)):
+    """Xóa an toàn upload bị từ chối kỹ thuật; không xóa Document đã được tạo/tiếp nhận."""
+    sub = db.get(Submission, submission_id)
+    if sub is None:
+        raise ApiError("not_found")
+    try:
+        batch, _ = batch_for(db, user, sub.batch_id, DOCUMENT_UPLOAD)
+    except ApiError:
+        raise ApiError("not_found") from None
+    if batch.client_id != sub.client_id or sub.actor != user.name:
+        raise ApiError("not_found")
+    if sub.outcome != "rejected" or sub.document_id is not None:
+        reject_with_audit(
+            db, ApiError("submission_not_deletable"), client_id=sub.client_id,
+            entity_type="submission", entity_id=sub.id, action="submission_deleted", actor=user.name,
+        )
+    cid = add_audit(
+        db, client_id=sub.client_id, entity_type="submission", entity_id=sub.id,
+        action="submission_deleted", actor=user.name,
+        data={"batch_id": sub.batch_id, "reason_code": sub.reason or "technical_rejection"},
+    )
+    db.delete(sub)
+    db.commit()
+    log_audit(action="submission_deleted", outcome="success", entity_type="submission",
+              entity_id=submission_id, correlation_id=cid)
+    return Response(status_code=204)
+
+
 def _access_document(db, user, document_id, cid, action):
     try:
         return document_for(db, user, document_id)
