@@ -418,6 +418,22 @@ export default function FileApprovalModal({
               <dt>Người ghi nhận</dt><dd>{detail?.triage_by || "—"}</dd>
               <dt>Thời điểm</dt><dd>{date(detail?.triage_at)}</dd>
             </dl>
+            {!!detail?.fields?.length && (
+              <div className="g97-extracted-fields">
+                <h4>Dữ liệu trích xuất (giữ nguyên field_name)</h4>
+                <table>
+                  <thead><tr><th>field_name</th><th>Giá trị trích xuất</th><th>Trạng thái</th><th>Confidence</th></tr></thead>
+                  <tbody>{detail.fields.map((field) => (
+                    <tr key={field.id}>
+                      <td><code>{field.field_name}</code></td>
+                      <td className="g97-wrap">{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</td>
+                      <td>{label(field.field_status)}</td>
+                      <td>{field.confidence == null ? "—" : (field.confidence * 100).toFixed(1) + "%"}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
             {detailError && <p role="alert" className="g97-error">{detailError}</p>}
             {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
             {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
@@ -433,6 +449,7 @@ export default function FileApprovalModal({
             {locked.has(detail?.review_status) && <p>Chứng từ đã chuyển Manager; không được triage lại.</p>}
             {canTriage && (
               <form onSubmit={submit} className="g97-form">
+                <p>Đã chọn {selectedDocuments.length} chứng từ hợp lệ. Chọn checkbox ở danh sách bên trái để áp dụng hàng loạt.</p>
                 <label>Quyết định tiếp nhận
                   <select value={decision} onChange={(e) => setDecision(e.target.value)}>
                     {TRIAGE_OPTIONS.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
@@ -442,8 +459,8 @@ export default function FileApprovalModal({
                   <textarea rows={3} maxLength={1000} required={decision !== "ACCEPT"}
                     value={reason} onChange={(e) => setReason(e.target.value)} />
                 </label>
-                <button type="submit" disabled={busy || (decision !== "ACCEPT" && !reason.trim())}>
-                  Lưu quyết định
+                <button type="submit" disabled={!canTriage || (decision !== "ACCEPT" && !reason.trim())}>
+                  Lưu quyết định cho {selectedDocuments.length} chứng từ
                 </button>
                 <p>Hệ thống tự định tuyến reviewer queue; Requester không quyết định kết quả chuyên môn.</p>
               </form>
