@@ -10,10 +10,7 @@ from sqlalchemy.orm import Session
 
 from .domain_models import TaxEntity
 from .models import Document
-
-
-class OwnershipMismatch(Exception):
-    """Safe, non-content-bearing signal for a cross-tenant invoice."""
+from .jobs import JobError
 
 
 def _tax_id(value: str | None) -> str | None:
@@ -33,7 +30,7 @@ def assert_invoice_ownership(
 ) -> None:
     entity = db.get(TaxEntity, document.entity_id) if document.entity_id else None
     if entity is None or not entity.is_active:
-        raise OwnershipMismatch()
+        raise JobError("ownership_mismatch")
 
     expected = _tax_id(entity.tax_id)
     observed: list[str] = []
@@ -52,5 +49,5 @@ def assert_invoice_ownership(
         return
     # Reject only when both invoice parties are identified and neither belongs to this entity.
     # A single foreign party can be a legitimate supplier; the other party may be unreadable.
-    if len(set(observed)) >= 2:
+    if len(observed) >= 2:
         raise OwnershipMismatch()
