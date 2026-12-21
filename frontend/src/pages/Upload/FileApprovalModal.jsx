@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   TRIAGE_OPTIONS, getBatchInspection, getInspectionState,
   getInspectionDocument, getInspectionJobs, saveTriage, fetchOriginal,
-  requesterScope,
+  requesterScope, deleteRejectedSubmission,
 } from "../../services/triageService";
 import "../../styles/fileApprovalModal.css";
 
@@ -309,6 +309,18 @@ export default function FileApprovalModal({
     ? [...(detail.changes || [])].reverse().find((change) => change.field_name === "__review_note__")?.reason
     : null;
 
+  async function deleteRejected(item) {
+    if (!scope || item.outcome !== "rejected" || item.document_id || item.uploaded_by !== me?.user_id || busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await deleteRejectedSubmission(item.submission_id);
+      setNotice("Đã xóa upload bị từ chối kỹ thuật.");
+      setSelected("");
+      setRevision((value) => value + 1);
+      onChanged?.();
+    } catch (err) { setError(err.message || "Không thể xóa upload."); }
+    finally { setBusy(false); }
+  }
   async function submit(event) {
     event.preventDefault();
     if (!canTriage) return;
@@ -446,6 +458,10 @@ export default function FileApprovalModal({
                 onClick={() => onSupplement(batch)}>Gửi chứng từ bổ sung vào batch này</button>
             )}
             {row.outcome !== "accepted" && <p>Biên nhận này chỉ xem, không thay đổi quyết định của tài liệu gốc.</p>}
+            {scope && row.outcome === "rejected" && !row.document_id && row.uploaded_by === me?.user_id && (
+              <button type="button" className="secondary" disabled={busy}
+                onClick={() => deleteRejected(row)}>Xóa upload bị từ chối kỹ thuật</button>
+            )}
             {locked.has(detail?.review_status) && <p>Chứng từ đã chuyển Manager; không được triage lại.</p>}
             {canTriage && (
               <form onSubmit={submit} className="g97-form">
