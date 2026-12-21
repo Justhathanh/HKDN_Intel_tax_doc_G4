@@ -56,16 +56,16 @@ def test_duplicate_scope_and_idempotency_conflict(api, world):
     assert {"document_uploaded", "original_preserved", "job_queued", "document_state_changed"} <= {
         x.action for x in events(cid)}
     replay = api.post(f"/batches/{w['batch_a2']}/documents", files={"file": ("same.xml", data)},
-                     headers={**bearer("mgr-a-e2"), "Idempotency-Key": key})
+                     headers={**bearer("req-a-e2"), "Idempotency-Key": key})
     assert replay.status_code == 409 and replay.json()["document_id"] is None
-    dup = upload(api, "mgr-a-e2", w["batch_a2"], "public-b.xml", data)
+    dup = upload(api, "req-a-e2", w["batch_a2"], "public-b.xml", data)
     assert dup.status_code == 200
     assert dup.json()["document_id"] == first.json()["document_id"]
     found = api.get("/documents", headers=bearer("rev-a-e2"), params={"q": "public-b"}).json()
     assert len(found) == 1 and found[0]["batch_id"] == w["batch_a2"]
     assert found[0]["file_name"] == "public-b.xml"
     assert api.get("/documents", headers=bearer("rev-a-e2"), params={"q": "private-a"}).json() == []
-    other = upload(api, "mgr-b", w["batch_b1"], "b.xml", data)
+    other = upload(api, "req-b", w["batch_b1"], "b.xml", data)
     assert other.status_code == 201 and other.json()["document_id"] != dup.json()["document_id"]
     assert not any(e.action == "original_preserved" for e in events(dup.headers["x-correlation-id"]))
 
