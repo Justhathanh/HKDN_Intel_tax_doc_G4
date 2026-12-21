@@ -10,6 +10,7 @@ from sqlalchemy import select
 from app import export_api, main
 from app.db import SessionLocal
 from app.domain_models import AuditLog, ExportJob
+from app.models import Document
 from app.worker import process_one
 from tests.authz_world import bearer, build_world, clean_copy, upload
 
@@ -18,7 +19,7 @@ INJECTION = "=HYPERLINK(\"http://x\",\"bam\")"
 
 def _accept_for_review(api, document_id: str):
     with SessionLocal() as db:
-        doc = db.get(main.models.Document, document_id)
+        doc = db.get(Document, document_id)
         batch_id, requester, decision = doc.batch_id, doc.uploaded_by, doc.triage_decision
     if decision is None:
         triage = api.post(f"/batches/{batch_id}/documents/{document_id}/triage",
