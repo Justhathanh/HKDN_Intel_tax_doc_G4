@@ -181,7 +181,7 @@ def test_user_without_any_role_sees_nothing(api, world, route):
 
 
 @pytest.mark.parametrize("route", sorted(set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES
-                                         | {("GET", "/jobs/dead-letter"), ("GET", "/me"), ("GET", "/clients"), ("GET", "/submissions"), ("GET", "/documents")}))
+                                         | {("GET", "/jobs/dead-letter"), ("GET", "/me"), ("GET", "/clients"), ("GET", "/submissions"), ("GET", "/documents"), ("GET", "/exports")}))
 def test_requires_login(api, world, route):
     _, a = world
     method, path = route
