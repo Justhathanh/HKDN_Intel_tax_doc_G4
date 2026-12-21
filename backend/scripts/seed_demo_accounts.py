@@ -116,7 +116,8 @@ def seed_database() -> list[tuple[str, str]]:
     """Tạo 3 công ty, engagement DEMO-2026 và gán role. Trả (tên đăng nhập, mô tả phạm vi)."""
     summary = []
     with SessionLocal() as db:
-        clients = [_client(db, name, tax_id, address, legacy_tax_id)\n                   for name, tax_id, address, legacy_tax_id in COMPANIES]
+        clients = [_client(db, name, tax_id, address, legacy_tax_id)
+                   for name, tax_id, address, legacy_tax_id in COMPANIES]
         for username, _, role, idx in ACCOUNTS:
             if role == "administrator":
                 if db.scalar(select(UserSystemRole.id).where(UserSystemRole.user_id == username,
