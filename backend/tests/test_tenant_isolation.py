@@ -110,6 +110,8 @@ def world(api):
     ok2 = r.json()["document_id"]
     while process_one(SessionLocal, main.store, worker_id="w-isolation"):
         pass
+    assert api.post(f"/batches/{w['batch_a1']}/documents/{ok2}/triage", json={"decision": "ACCEPT"},
+                    headers=bearer("req-a2")).status_code == 200
     assert api.post(f"/documents/{ok2}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                     headers=bearer("rev-a")).status_code == 200
     assert api.post(f"/batches/{w['batch_a1']}/approve", json={"document_ids": [ok2]},
