@@ -405,3 +405,36 @@ def test_pdf_text_layer_vertical_table_extracts_names_items_vat_and_verified_tot
     assert values["gross_total"].normalized_value == "111996000"
     assert values["seller_name"].field_status != "conflict"
     assert next(x for x in result.findings if x["rule_code"] == "totals_consistent")["status"] == "passed"
+
+
+def test_pdf_text_layer_flattened_pipe_cells_extract_complete_invoice():
+    """PDF text-layer có thể trả cả trang thành một dòng với pipe phân tách các cell."""
+    text = " | ".join([
+        "Số hóa đơn: 50200042",
+        "Ngày lập: 22/09/2026",
+        "Đơn vị bán hàng: CÔNG TY TNHH PHẦN MỀM MẪU THTAX",
+        "Mã số thuế: 9903456789",
+        "Địa chỉ: Đà Nẵng",
+        "Tên đơn vị mua hàng: CÔNG TY TNHH THƯƠNG MẠI MẪU A (DỮ LIỆU GIẢ LẬP)",
+        "Mã số thuế: 9901111222",
+        "Địa chỉ: TP. Hồ Chí Minh",
+        "1", "Tư vấn chuyển đổi số", "Gói", "3", "7.200.000",
+        "21.600.000", "10%", "2.160.000", "23.760.000",
+        "2", "Bảo trì hạ tầng mạng", "Lần", "1", "3.500.000",
+        "3.500.000", "10%", "350.000", "3.850.000",
+        "25.100.000", "2.510.000", "27.610.000",
+    ])
+    page = SimpleNamespace(page_number=1, has_text_layer=True, text=text)
+    result = parse_invoice_pdf_text_results([page])
+    values = {field.field_name: field for field in result.fields}
+
+    assert values["seller_name"].normalized_value == "CÔNG TY TNHH PHẦN MỀM MẪU THTAX"
+    assert values["buyer_name"].normalized_value == "CÔNG TY TNHH THƯƠNG MẠI MẪU A (DỮ LIỆU GIẢ LẬP)"
+    assert values["invoice_number"].normalized_value == "50200042"
+    assert values["issue_date"].normalized_value == "2026-09-22"
+    assert values["vat_rate"].normalized_value == "10%"
+    assert len(json.loads(values["line_items"].normalized_value)) == 2
+    assert values["net_total"].normalized_value == "25100000"
+    assert values["tax_total"].normalized_value == "2510000"
+    assert values["gross_total"].normalized_value == "27610000"
+    assert next(x for x in result.findings if x["rule_code"] == "totals_consistent")["status"] == "passed"
