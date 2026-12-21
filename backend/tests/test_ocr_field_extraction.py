@@ -1,6 +1,7 @@
 """Kiểm thử bóc tách trường hóa đơn OCR & ngưỡng tin cậy field-level 0.98 / 0.95 (G4T-96)."""
 import json
 import uuid
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from app.db import SessionLocal
 from app.domain_models import DocumentValidation, ExtractedField, ExtractionRun
 from app.extraction import extract_processor
 from app.ocr_handler import OcrPageResult
-from app.ocr_invoice_parser import parse_invoice_ocr_results
+from app.ocr_invoice_parser import parse_invoice_ocr_results, parse_invoice_pdf_text_results
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GROUND_TRUTH = json.loads((FIXTURES / "ground_truth.json").read_text(encoding="utf-8"))["files"]
@@ -362,3 +363,45 @@ def test_pr38_edge_cases_address_tax_and_signature_date():
     )
     issue_d = r_date.field("issue_date")
     assert issue_d is not None and issue_d.normalized_value == "2026-12-10" and issue_d.field_status == "present"
+
+
+def test_pdf_text_layer_vertical_table_extracts_names_items_vat_and_verified_totals():
+    lines = [
+        "Đơn vị bán hàng: CÔNG TY TNHH GIẢI PHÁP CÔNG NGHỆ MINH HỌA (DỮ LIỆU GIẢ LẬP)",
+        "Mã số thuế: 9901234567",
+        "Địa chỉ: Số 123 Đường Nguyễn Huệ",
+        "Tên đơn vị mua hàng: CÔNG TY TNHH THƯƠNG MẠI MẪU A (DỮ LIỆU GIẢ LẬP)",
+        "Mã số thuế: 9901111222",
+        "Địa chỉ: Địa chỉ giả lập, TP. Hồ Chí Minh",
+        "STT", "Tên hàng hóa, dịch vụ", "ĐVT", "SL", "Đơn giá",
+        "Thành tiền", "chưa thuế", "Thuế", "suất", "Tiền thuế", "GTGT",
+        "Tổng tiền", "thanh toán",
+        "1", "Thiết bị máy chủ lưu trữ chuyên dụng", "NAS", "Bộ",
+        "5", "14.900.000", "74.500.000", "8%", "5.960.000", "80.460.000",
+        "2", "Dịch vụ tư vấn giải pháp chuyển đổi số", "doanh nghiệp", "Gói",
+        "3", "8.900.000", "26.700.000", "8%", "2.136.000", "28.836.000",
+        "3", "Dịch vụ lưu trữ và sao lưu dữ liệu đám", "mây", "Tháng",
+        "1", "2.500.000", "2.500.000", "8%", "200.000", "2.700.000",
+        "103.700.000", "8.296.000", "111.996.000",
+        "Số tiền viết bằng chữ: Một trăm mười một triệu chín trăm chín mươi sáu nghìn đồng.",
+    ]
+    page = SimpleNamespace(page_number=1, has_text_layer=True, text="\\n".join(lines))
+    result = parse_invoice_pdf_text_results([page])
+    values = {field.field_name: field for field in result.fields}
+
+    assert values["seller_name"].field_status == "present"
+    assert values["seller_name"].normalized_value == "CÔNG TY TNHH GIẢI PHÁP CÔNG NGHỆ MINH HỌA (DỮ LIỆU GIẢ LẬP)"
+    assert values["buyer_name"].field_status == "present"
+    assert values["buyer_name"].normalized_value == "CÔNG TY TNHH THƯƠNG MẠI MẪU A (DỮ LIỆU GIẢ LẬP)"
+    assert values["vat_rate"].normalized_value == "8%"
+    items = json.loads(values["line_items"].normalized_value)
+    assert len(items) == 3
+    assert items[0] == {
+        "line_no": "1", "name": "Thiết bị máy chủ lưu trữ chuyên dụng NAS",
+        "unit": "Bộ", "quantity": "5", "unit_price": "14900000", "amount": "74500000",
+    }
+    assert values["net_total"].normalized_value == "103700000"
+    assert values["tax_total"].normalized_value == "8296000"
+    assert values["gross_total"].normalized_value == "111996000"
+    assert values["seller_name"].field_status != "conflict"
+    assert next(x for x in result.findings if x["rule_code"] == "totals_consistent")["status"] == "passed"
