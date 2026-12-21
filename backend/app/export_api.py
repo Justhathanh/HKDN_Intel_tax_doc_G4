@@ -23,7 +23,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from . import review
@@ -192,6 +192,34 @@ def _select_documents(db: Session, batch: Batch, user: User, body: ExportIn) -> 
         included, excluded = [docs[i] for i in ids], []
     included.sort(key=lambda d: (d.received_at, d.id))
     return included, excluded
+
+
+@router.get("/exports", response_model=list[ExportOut])
+def list_exports(batch_id: str | None = None, limit: int = 50, offset: int = 0,
+                 db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job do mình tạo."""
+    if limit < 1 or limit > 200 or offset < 0:
+        raise ApiError("invalid_request")
+    clauses = []
+    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+        perms = engagement_permissions(user, client_id, engagement_id)
+        if EXPORT_CREATE not in perms:
+            continue
+        scope = [ExportJob.client_id == client_id, ExportJob.engagement_id == engagement_id]
+        if DOCUMENT_READ not in perms:
+            scope.append(ExportJob.requested_by == user.name)
+        clauses.append(and_(*scope))
+    if not clauses:
+        return []
+    stmt = select(ExportJob).where(or_(*clauses))
+    if batch_id:
+        batch, perms = batch_for(db, user, batch_id)
+        if EXPORT_CREATE not in perms:
+            raise ApiError("forbidden")
+        stmt = stmt.where(ExportJob.batch_id == batch.id)
+    rows = db.scalars(stmt.order_by(ExportJob.created_at.desc(), ExportJob.id.desc())
+                      .offset(offset).limit(limit)).all()
+    return [_out(job) for job in rows]
 
 
 @router.post("/exports", response_model=ExportOut, status_code=201)
