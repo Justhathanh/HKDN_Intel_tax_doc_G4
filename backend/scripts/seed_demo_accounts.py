@@ -40,7 +40,6 @@ from app.passwords import hash_password
 from scripts.keycloak_create_user import UserExists, _admin_token, create_user
 
 ENGAGEMENT = "DEMO-2026"
-# Bên mua trong dataset G4T-42 (tests/fixtures/ground_truth.json): hóa đơn 01, 02, 05.
 # Canonical buyer profiles from HKDN_Intel_tax_doc_G4_Dataset:
 # generator/src/dataset_generator/factory.py -> BUYERS.
 # Tuple: (legal_name, tax_id, address, legacy_tax_id).
