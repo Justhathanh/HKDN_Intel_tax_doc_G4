@@ -53,7 +53,7 @@ def test_critical_and_other_fields_pass_at_exact_thresholds():
         ]
     )
     res = parse_invoice_ocr_results([page])
-    assert res.has_fields_needing_review is False
+    assert res.has_fields_needing_review is False, [(f.field_name, f.field_status, f.confidence, f.source_anchor) for f in res.fields if f.field_status in {"needs_review", "conflict"}]
 
     assert res.field("seller_tax_id").normalized_value == "0101234567"
     assert res.field("seller_tax_id").field_status == "present"
