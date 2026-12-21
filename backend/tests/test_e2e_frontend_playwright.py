@@ -424,7 +424,10 @@ def test_playwright_e2e_manager_and_admin_roles(live_stack):
             nav_mgr = page_mgr.get_by_role("navigation")
             assert nav_mgr.get_by_role("link", name="Tiếp nhận chứng từ").count() == 1
             assert nav_mgr.get_by_role("link", name="Engagement").count() == 1
-            assert nav_mgr.get_by_role("link", name="Phê duyệt chứng từ").count() == 1
+            approval_link = nav_mgr.get_by_role("link", name="Phê duyệt chứng từ")
+            assert approval_link.count() == 1
+            approval_link.click()
+            page_mgr.get_by_role("heading", name="Phê duyệt chứng từ").wait_for(timeout=10000)
         finally:
             page_mgr.close()
 
