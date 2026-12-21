@@ -83,9 +83,12 @@ def _client(db, name: str, tax_id: str, address: str, legacy_tax_id: str) -> Cli
 
     # Update only the default entity corresponding to the old/current Client MST.
     entity = db.scalar(select(TaxEntity).where(
-        TaxEntity.client_id == client.id,
-        TaxEntity.tax_id.in_([legacy_tax_id, tax_id]),
+        TaxEntity.client_id == client.id, TaxEntity.tax_id == tax_id,
     ))
+    if entity is None:
+        entity = db.scalar(select(TaxEntity).where(
+            TaxEntity.client_id == client.id, TaxEntity.tax_id == legacy_tax_id,
+        ))
     if entity is None:
         entity = TaxEntity(client_id=client.id, tax_id=tax_id, legal_name=name, address=address)
         db.add(entity)
