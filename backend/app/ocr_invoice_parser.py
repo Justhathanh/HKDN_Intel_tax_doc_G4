@@ -227,7 +227,7 @@ class OcrExtractedField(BaseModel):
 class OcrInvoiceParseResult(BaseModel):
     parser_name: str = OCR_PARSER_NAME
     parser_version: str = OCR_PARSER_VERSION
-    document_type: Literal["invoice", "fee_receipt"] = "invoice"
+    document_type: Literal["invoice", "fee_receipt", "unknown"] = "invoice"
     fields: list[OcrExtractedField]
     findings: list[dict[str, Any]]
 
@@ -566,16 +566,30 @@ def _apply_confidence_gate(
 def ocr_document_findings(
     fields: list[OcrExtractedField],
     extraction_method: Literal["ocr", "pdf_text"] = "ocr",
-    document_type: Literal["invoice", "fee_receipt"] = "invoice",
+    document_type: Literal["invoice", "fee_receipt", "unknown"] = "invoice",
 ) -> list[dict[str, Any]]:
     """Tạo danh sách kiểm tra chéo theo đúng loại chứng từ."""
     by_name = {f.field_name: f for f in fields}
-    required_fields = REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt" else REQUIRED_OCR_FIELDS
+    required_fields = (
+        REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt"
+        else REQUIRED_OCR_FIELDS if document_type == "invoice"
+        else ()
+    )
     missing = [name for name in required_fields if by_name[name].field_status == "missing"]
     low_conf = [f.field_name for f in fields if f.field_status == "needs_review"]
     conflicts = [f.field_name for f in fields if f.field_status == "conflict"]
 
     findings: list[dict[str, Any]] = [
+        {
+            "rule_code": "document_type_identified",
+            "status": "failed" if document_type == "unknown" else "passed",
+            "details": {
+                "document_type": document_type,
+                "blocking": document_type == "unknown",
+                "reason": "Không đủ dấu hiệu nhận diện; Requester cần xác nhận loại chứng từ."
+                if document_type == "unknown" else None,
+            },
+        },
         {
             "rule_code": "required_fields_present",
             "status": "passed" if not missing else "failed",
@@ -632,11 +646,12 @@ def _parse_line_stream(
     extraction_method: Literal["ocr", "pdf_text"],
 ) -> OcrInvoiceParseResult:
     all_text = "\n".join(raw for _, rows in page_entries for raw, _ in rows)
-    document_type: Literal["invoice", "fee_receipt"] = (
-        "fee_receipt"
-        if re.search(r"biên\s+lai\s+(?:thu\s+tiền|thu\s+phí|thu\s+lệ\s+phí)", all_text, re.IGNORECASE)
-        else "invoice"
-    )
+    if re.search(r"biên\s+lai\s+(?:thu\s+tiền|thu\s+phí|thu\s+lệ\s+phí)", all_text, re.IGNORECASE):
+        document_type: Literal["invoice", "fee_receipt", "unknown"] = "fee_receipt"
+    elif re.search(r"(?:hóa\s+đơn|hoá\s+đơn|hđ\s*(?:gtgt|bán\s+hàng)?|số\s+hóa\s+đơn|ký\s+hiệu\s+hóa\s+đơn)", all_text, re.IGNORECASE):
+        document_type = "invoice"
+    else:
+        document_type = "unknown"
     candidates: dict[str, list[tuple[str, str | None, FieldStatus, float | None, dict[str, Any]]]] = {
         name: [] for name in ALL_OCR_FIELDS
     }
