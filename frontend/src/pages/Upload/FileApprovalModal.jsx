@@ -9,6 +9,11 @@ import {
 import "../../styles/fileApprovalModal.css";
 
 const labels = {
+  tax_invoice: "Hóa đơn GTGT", sales_invoice: "Hóa đơn bán hàng",
+  adjustment_invoice: "Hóa đơn điều chỉnh", replacement_invoice: "Hóa đơn thay thế",
+  state_budget_payment: "Chứng từ nộp NSNN", tax_notice: "Thông báo thuế",
+  fee_receipt: "Biên lai phí, lệ phí", pit_withholding: "Chứng từ khấu trừ thuế TNCN",
+  unknown: "Chưa xác định",
   ACCEPT: "Sẵn sàng tiếp nhận", DUPLICATE: "Trùng chứng từ",
   INVALID: "Sai dữ liệu / cần phân loại lại", IRRELEVANT: "Không liên quan",
   NEEDS_RESUBMISSION: "Cần bổ sung / gửi lại",
