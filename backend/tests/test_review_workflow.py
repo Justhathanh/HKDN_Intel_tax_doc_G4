@@ -106,7 +106,7 @@ def test_requester_triages_own_document_once(api, world):
 
 
 def test_requester_cannot_decide_before_extraction_finishes(api, world):
-    data = invoice(INVOICE_1) + b"\\n<!-- pending requester decision -->\\n"
+    data = invoice(INVOICE_1) + b"\n<!-- pending requester decision -->\n"
     uploaded = upload(api, "req-a", world["batch_a1"], "pending_triage.xml", data)
     assert uploaded.status_code == 201, uploaded.text
     document_id = uploaded.json()["document_id"]
