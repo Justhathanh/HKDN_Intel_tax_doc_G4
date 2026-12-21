@@ -669,8 +669,8 @@ def _parse_line_stream(
     elif re.search(r"(?:giấy\s+nộp\s+tiền\s+vào\s+ngân\s+sách\s+nhà\s+nước|chứng\s+từ\s+nộp\s+ngân\s+sách\s+nhà\s+nước|nộp\s+tiền\s+vào\s+nsnn)", normalized_text):
         document_type = "state_budget_payment"
     elif re.search(
-        r"(?:thông\s+báo.{0,120}(?:thuế|nghĩa\s+vụ\s+thuế|mã\s+số\s+thuế)|"
-        r"(?:thuế|nghĩa\s+vụ\s+thuế).{0,120}thông\s+báo|thông\s+tin\s+nghĩa\s+vụ\s+thuế)",
+        r"(?:thông\s+báo[\s\S]{0,160}(?:nộp\s+tiền\s+thuế|tiền\s+chậm\s+nộp|thuế|nghĩa\s+vụ\s+thuế|mã\s+số\s+thuế)|"
+        r"(?:thuế|nghĩa\s+vụ\s+thuế)[\s\S]{0,160}thông\s+báo|thông\s+tin\s+nghĩa\s+vụ\s+thuế)",
         normalized_text,
     ):
         document_type = "tax_notice"
