@@ -501,7 +501,7 @@ def list_submissions(
     ) or 0
 
     rows = db.execute(
-        select(Submission, Document.status)
+        select(Submission, Document.status, Document.review_status)
         .join(Batch, Batch.id == Submission.batch_id)
         .outerjoin(Document, Submission.document_id == Document.id)
         .where(scope)
@@ -521,13 +521,14 @@ def list_submissions(
             "reason": submission.reason,
             "document_id": submission.document_id,
             "status": status,
+            "review_status": review_status,
             "uploaded_by": submission.actor,
             "received_at": _iso(submission.received_at),
         }
-        for submission, status in rows
+        for submission, status, review_status in rows
     ]
 
-    for sub, _ in rows:
+    for sub, _, _ in rows:
         audit.record(db, client_id=sub.client_id, actor=user.name, cid=cid,
                      action="submission_accessed", entity_type="submission", entity_id=sub.id,
                      document_id=sub.document_id, batch_id=sub.batch_id)
