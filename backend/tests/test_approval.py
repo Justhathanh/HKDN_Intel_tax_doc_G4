@@ -18,6 +18,14 @@ def _drain():
 
 
 def _submit(api, document_id: str, user: str = "rev-a"):
+    with SessionLocal() as db:
+        doc = db.get(Document, document_id)
+        batch_id = doc.batch_id
+        requester = doc.uploaded_by
+    # Requester must inspect extraction and explicitly accept before Reviewer receives it.
+    triage = api.post(f"/batches/{batch_id}/documents/{document_id}/triage",
+                      json={"decision": "ACCEPT"}, headers=bearer(requester))
+    assert triage.status_code == 200, triage.text
     r = api.post(f"/documents/{document_id}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                  headers=bearer(user))
     assert r.status_code == 200, r.text
@@ -152,7 +160,10 @@ def test_return_to_reviewer_requires_reason_and_reopens_review(api, world):
     with SessionLocal() as db:
         rec = db.scalar(select(ApprovalRecord).where(ApprovalRecord.decision == "returned"))
         assert (rec.document_id, rec.reason) == (world["doc_req_a"], "Sai ngày lập")
-    # Reviewer sửa tiếp được và gửi lại
+    # Reviewer sửa tiếp, xác nhận lại và mới được gửi Manager.
+    ready = api.post(f"/documents/{world['doc_req_a']}/ready-for-review",
+                     json={"reason": "Đã xử lý nội dung Manager trả về"}, headers=bearer("rev-a"))
+    assert ready.status_code == 200, ready.text
     assert api.post(f"/documents/{world['doc_req_a']}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                     headers=bearer("rev-a")).status_code == 200
 
