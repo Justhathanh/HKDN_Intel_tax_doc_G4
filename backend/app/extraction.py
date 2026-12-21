@@ -282,16 +282,17 @@ def _process_pdf(
             raise JobError(err.code) from err
 
     # Ownership must be decided before save_pdf_text_result writes page_text or fields.
+    seller_evidence, buyer_evidence = [], []
+    if any(page.has_text_layer for page in result.pages):
+        text_parse = parse_invoice_pdf_text_results(result.pages)
+        seller_evidence.append(text_parse.field("seller_tax_id"))
+        buyer_evidence.append(text_parse.field("buyer_tax_id"))
     if ocr_results:
-        ownership_parse = parse_invoice_ocr_results([ocr_results[p] for p in sorted(ocr_results)])
-    elif any(page.has_text_layer for page in result.pages):
-        ownership_parse = parse_invoice_pdf_text_results(result.pages)
-    else:
-        ownership_parse = None
-    if ownership_parse is not None:
-        assert_invoice_ownership(
-            db, document, ownership_parse.field("seller_tax_id"), ownership_parse.field("buyer_tax_id")
-        )
+        ocr_parse = parse_invoice_ocr_results([ocr_results[p] for p in sorted(ocr_results)])
+        seller_evidence.append(ocr_parse.field("seller_tax_id"))
+        buyer_evidence.append(ocr_parse.field("buyer_tax_id"))
+    if seller_evidence or buyer_evidence:
+        assert_invoice_ownership(db, document, seller_evidence, buyer_evidence)
 
     save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ocr_results:
