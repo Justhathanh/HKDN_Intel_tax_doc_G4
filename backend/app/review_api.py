@@ -253,6 +253,8 @@ def _open_case(db: Session, doc: Document, user: User) -> ReviewCase:
         case = ReviewCase(client_id=doc.client_id, document_id=doc.id, status="in_review", assigned_to=user.name)
         db.add(case)
         db.flush()
+    elif case.assigned_to is None:
+        case.assigned_to = user.name
     return case
 
 
