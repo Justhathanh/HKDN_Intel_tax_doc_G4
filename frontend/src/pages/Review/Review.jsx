@@ -5,6 +5,7 @@ import {
   REVIEW_QUEUES,
   getReviewQueue,
   getEngagementReviewStatus,
+  markReadyForReview,
 } from "../../services/reviewService";
 
 
@@ -29,6 +30,11 @@ const [batchError, setBatchError] = useState("");
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [selectedDocument, setSelectedDocument] = useState(null);
+  const [selectedForReady, setSelectedForReady] = useState([]);
+  const [readyReason, setReadyReason] = useState("Đã đối chiếu chứng từ gốc và xác nhận dữ liệu sau chỉnh sửa.");
+  const [readyBusy, setReadyBusy] = useState(false);
+  const [readyNotice, setReadyNotice] = useState("");
+  const [readyError, setReadyError] = useState("");
 
   const engagements = (me?.engagements || []).filter(
     (item) => item.roles?.includes("reviewer")
@@ -143,6 +149,22 @@ useEffect(() => {
     };
   }, [queue, clientId, engagementId, batchId, offset, refresh]);
 
+  async function moveSelectedToReady() {
+    if (!selectedForReady.length || !readyReason.trim() || readyBusy) return;
+    setReadyBusy(true); setReadyNotice(""); setReadyError("");
+    let moved = 0;
+    const failures = [];
+    try {
+      for (const documentId of selectedForReady) {
+        try { await markReadyForReview(documentId, readyReason.trim()); moved += 1; }
+        catch (err) { failures.push(documentId + ": " + (err.message || "Không thể chuyển queue")); }
+      }
+      if (moved) setReadyNotice("Đã chuyển " + moved + "/" + selectedForReady.length + " hồ sơ sang Ready for review.");
+      if (failures.length) setReadyError(failures.join(" • "));
+      setSelectedForReady([]);
+      setRefresh((value) => value + 1);
+    } finally { setReadyBusy(false); }
+  }
   return (
     <section className="review-workspace">
       <div className="review-heading">
@@ -286,6 +308,7 @@ useEffect(() => {
             <table className="review-table">
               <thead>
                 <tr>
+                  {queue === "NEEDS_CORRECTION" && <th>Chọn</th>}
                   <th>Tên chứng từ</th>
                   <th>Trạng thái xử lý</th>
                   <th>Trạng thái kiểm duyệt</th>
@@ -298,6 +321,13 @@ useEffect(() => {
               <tbody>
                 {items.map((item) => (
                   <tr key={item.document_id}>
+                    {queue === "NEEDS_CORRECTION" && (
+                      <td><input type="checkbox" checked={selectedForReady.includes(item.document_id)}
+                        disabled={readyBusy}
+                        onChange={(event) => setSelectedForReady((current) => event.target.checked
+                          ? [...new Set([...current, item.document_id])]
+                          : current.filter((id) => id !== item.document_id))} /></td>
+                    )}
                     <td>{item.file_name}</td>
                     <td>{item.status}</td>
                     <td>{item.review_status || "—"}</td>
@@ -328,6 +358,19 @@ useEffect(() => {
           </div>
         )}
 
+        {queue === "NEEDS_CORRECTION" && (
+          <div className="review-ready-action">
+            <label>Lý do xác nhận đã đối chiếu
+              <input value={readyReason} maxLength={1000} onChange={(event) => setReadyReason(event.target.value)} />
+            </label>
+            <button className="primary" disabled={readyBusy || !selectedForReady.length || !readyReason.trim()}
+              onClick={moveSelectedToReady}>
+              Đưa {selectedForReady.length} hồ sơ đã chọn vào Ready for review
+            </button>
+            {readyNotice && <p role="status">{readyNotice}</p>}
+            {readyError && <p className="review-error" role="alert">{readyError}</p>}
+          </div>
+        )}
         <div className="review-pagination">
           <button
             className="secondary"
