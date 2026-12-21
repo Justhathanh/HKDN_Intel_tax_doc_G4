@@ -19,12 +19,12 @@ export function approveDocuments(batchId, documentIds, note = "") {
   });
 }
 
-export function returnDocumentsToRequester(batchId, documentIds, reason) {
+export function returnDocumentsToRequester(batchId, documentIds, reason, to = "requester") {
   return apiRequest(`/batches/${id(batchId)}/return`, {
     method: "POST",
     body: JSON.stringify({
       document_ids: documentIds,
-      to: "requester",
+      to,
       reason: reason.trim(),
     }),
   });
