@@ -21,7 +21,7 @@ import logging
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
@@ -195,11 +195,10 @@ def _select_documents(db: Session, batch: Batch, user: User, body: ExportIn) -> 
 
 
 @router.get("/exports", response_model=list[ExportOut])
-def list_exports(batch_id: str | None = None, limit: int = 50, offset: int = 0,
-                 db: Session = Depends(get_db), user: User = Depends(current_user)):
+def list_exports(batch_id: str | None = None, limit: int = Query(50, ge=1, le=200),
+                 offset: int = Query(0, ge=0), db: Session = Depends(get_db),
+                 user: User = Depends(current_user)):
     """Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job do mình tạo."""
-    if limit < 1 or limit > 200 or offset < 0:
-        raise ApiError("invalid_request")
     clauses = []
     for (client_id, engagement_id), _roles in user.engagement_roles.items():
         perms = engagement_permissions(user, client_id, engagement_id)
