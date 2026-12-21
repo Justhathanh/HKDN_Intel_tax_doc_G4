@@ -374,7 +374,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         const first = (data || []).find((item) =>
           item.engagements?.some((eng) =>
             eng.my_roles?.some((role) =>
-              ["requester", "engagement_manager"].includes(role)
+              ["requester"].includes(role)
             )
           )
         );
@@ -384,7 +384,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
           const engagement = first.engagements.find((item) =>
             item.my_roles?.some((role) =>
-              ["requester", "engagement_manager"].includes(role)
+              ["requester"].includes(role)
             )
           );
 
@@ -429,7 +429,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
   const availableClients = clients.filter((client) =>
     client.engagements?.some((eng) =>
       eng.my_roles?.some((role) =>
-        ["requester", "engagement_manager"].includes(role)
+        ["requester"].includes(role)
       )
     )
   );
@@ -440,7 +440,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
   const engagements = (selectedClient?.engagements || []).filter((eng) =>
     eng.my_roles?.some((role) =>
-      ["requester", "engagement_manager"].includes(role)
+      ["requester"].includes(role)
     )
   );
 
@@ -453,7 +453,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
     const nextEngagementId = nextClient?.engagements?.find((eng) =>
       eng.my_roles?.some((role) =>
-        ["requester", "engagement_manager"].includes(role)
+        ["requester"].includes(role)
       )
     )?.engagement_id || "";
 
