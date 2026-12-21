@@ -630,7 +630,7 @@ def _parse_line_stream(
     page_entries: list[tuple[int, list[tuple[str, float | None]]]],
     extraction_method: Literal["ocr", "pdf_text"],
 ) -> OcrInvoiceParseResult:
-    all_text = "\\n".join(raw for _, rows in page_entries for raw, _ in rows)
+    all_text = "\n".join(raw for _, rows in page_entries for raw, _ in rows)
     document_type: Literal["invoice", "fee_receipt"] = (
         "fee_receipt"
         if re.search(r"biên\s+lai\s+(?:thu\s+tiền|thu\s+phí|thu\s+lệ\s+phí)", all_text, re.IGNORECASE)
