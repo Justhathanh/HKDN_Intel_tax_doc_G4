@@ -51,6 +51,7 @@ REQUIRED_RECEIPT_FIELDS: tuple[str, ...] = ("receipt_number", "issue_date", "sel
 
 ALL_OCR_FIELDS: tuple[str, ...] = (
     "receipt_number",
+    "reference_code",
     "invoice_form",
     "invoice_series",
     "invoice_number",
@@ -72,6 +73,12 @@ ALL_OCR_FIELDS: tuple[str, ...] = (
 
 _RECEIPT_NUMBER_RE = re.compile(
     r"(?:số\s*(?:tham\s+chiếu|biên\s+lai|chứng\s+từ))\s*[:\-]?\s*([A-Z0-9][A-Z0-9./\-]*(?:\s*[-/]\s*[A-Z0-9]+)?)",
+    re.IGNORECASE,
+)
+_REFERENCE_CODE_RE = re.compile(
+    r"(?:mã\s+(?:thông\s+báo|tham\s+chiếu|chứng\s+từ)|"
+    r"số\s+(?:thông\s+báo|chứng\s+từ|giấy\s+nộp\s+tiền))"
+    r"\s*[:\-]?\s*([A-Z0-9][A-Z0-9./\-]*(?:\s*[-/]\s*[A-Z0-9]+)?)",
     re.IGNORECASE,
 )
 
@@ -138,6 +145,7 @@ _TAX_ID_LABEL_RE = re.compile(
 )
 _SELLER_NAME_RE = re.compile(
     r"(?:đơn\s+vị\s+phát\s+hành(?:\s*/\s*người\s+bán)?|"
+    r"cơ\s+quan\s+thuế|kho\s+bạc\s+nhà\s+nước|đơn\s+vị\s+chi\s+trả|tổ\s+chức\s+chi\s+trả|"
     r"đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|"
     r"tên\s+đơn\s+vị\s+bán)\s*[:\-]\s*(.+)",
     re.IGNORECASE,
@@ -145,7 +153,7 @@ _SELLER_NAME_RE = re.compile(
 _BUYER_NAME_RE = re.compile(
     # Longest labels first; accept common issuer/recipient labels in the dataset.
     r"(?:đơn\s+vị\s+nhận\s*/\s*người\s+nộp\s*/\s*người\s+mua|"
-    r"đơn\s+vị\s+nhận|người\s+nộp|"
+    r"đơn\s+vị\s+nhận|người\s+nộp\s+thuế|người\s+nộp|người\s+nhận\s+thu\s+nhập|"
     r"tên\s+đơn\s+vị\s+mua\s+hàng|tên\s+đơn\s+vị\s+mua|"
     r"đơn\s+vị\s+mua\s+hàng|đơn\s+vị\s+mua|"
     r"họ\s+tên\s+người\s+mua\s+hàng|họ\s+tên\s+người\s+mua|khách\s+hàng)"
@@ -157,7 +165,7 @@ _ADDRESS_RE = re.compile(
     re.IGNORECASE,
 )
 _BUYER_SECTION_RE = re.compile(
-    r"(?:người\s+mua|đơn\s+vị\s+mua|khách\s+hàng|họ\s+tên\s+người\s+mua)",
+    r"(?:người\s+mua|đơn\s+vị\s+mua|khách\s+hàng|người\s+nộp\s+thuế|người\s+nhận\s+thu\s+nhập|họ\s+tên\s+người\s+mua)",
     re.IGNORECASE,
 )
 _CURRENCY_RE = re.compile(
@@ -188,7 +196,9 @@ _TAX_TOTAL_RE = re.compile(
     re.IGNORECASE,
 )
 _GROSS_TOTAL_RE = re.compile(
-    r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán|tổng\s+thanh\s+toán|tổng\s+cộng)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
+    r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán|tổng\s+thanh\s+toán|"
+    r"tổng\s+số\s+tiền|tổng\s+tiền\s+phải\s+nộp|số\s+tiền\s+phải\s+nộp|"
+    r"tổng\s+tiền\s+nộp|tổng\s+cộng)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
     re.IGNORECASE,
 )
 # Dòng hàng hóa dịch vụ: "1 | Dịch vụ tư vấn thuế | Gói | 1 | 10.000.000 | 10.000.000" hoặc tách bằng tab / >=2 khoảng trắng
@@ -659,8 +669,8 @@ def _parse_line_stream(
     elif re.search(r"(?:giấy\s+nộp\s+tiền\s+vào\s+ngân\s+sách\s+nhà\s+nước|chứng\s+từ\s+nộp\s+ngân\s+sách\s+nhà\s+nước|nộp\s+tiền\s+vào\s+nsnn)", normalized_text):
         document_type = "state_budget_payment"
     elif re.search(
-        r"(?:thông\\s+báo.{0,120}(?:thuế|nghĩa\\s+vụ\\s+thuế|mã\\s+số\\s+thuế)|"
-        r"(?:thuế|nghĩa\\s+vụ\\s+thuế).{0,120}thông\\s+báo|thông\\s+tin\\s+nghĩa\\s+vụ\\s+thuế)",
+        r"(?:thông\s+báo.{0,120}(?:thuế|nghĩa\s+vụ\s+thuế|mã\s+số\s+thuế)|"
+        r"(?:thuế|nghĩa\s+vụ\s+thuế).{0,120}thông\s+báo|thông\s+tin\s+nghĩa\s+vụ\s+thuế)",
         normalized_text,
     ):
         document_type = "tax_notice"
@@ -706,6 +716,15 @@ def _parse_line_stream(
             if item_obj is not None:
                 parsed_items.append((raw_line.strip(), item_obj, line_conf, page_number, line_no))
                 continue
+
+            if document_type in {"tax_notice", "state_budget_payment", "pit_withholding"}:
+                m_reference = _REFERENCE_CODE_RE.search(line)
+                if m_reference:
+                    raw_reference = m_reference.group(1).strip(" -/")
+                    candidates["reference_code"].append(
+                        (raw_reference, raw_reference, "present", line_conf,
+                         {**anchor_base, "label": "reference_code"})
+                    )
 
             if document_type == "fee_receipt":
                 m_receipt = _RECEIPT_NUMBER_RE.search(line)
