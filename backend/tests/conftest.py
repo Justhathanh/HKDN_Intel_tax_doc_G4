@@ -80,7 +80,14 @@ class LegacyHeaderClient(TestClient):
                                     .where(Engagement.client_id.in_(existing))).all()) if existing else set()
             if method == "POST" and path == "/batches" and isinstance(body, dict) \
                     and body.get("client_id") in existing and body.get("engagement_id"):
-                pairs.add((body["client_id"], body["engagement_id"]))
+                requested_pair = (body["client_id"], body["engagement_id"])
+                pairs.add(requested_pair)
+                # Older tests create batches against an engagement code without
+                # explicitly creating the Engagement row first. Keep that legacy
+                # setup inside this test-only adapter so production RBAC stays strict.
+                if db.get(Engagement, requested_pair) is None:
+                    db.add(Engagement(client_id=requested_pair[0], code=requested_pair[1]))
+                    db.flush()
             # Quyền khớp đúng X-Client-Ids của request này (cùng user có thể gửi bộ khách hàng khác nhau)
             for grant in db.scalars(select(UserEngagementRole).where(
                     UserEngagementRole.user_id == user,
