@@ -520,6 +520,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/reprocess:
+    post:
+      tags:
+      - review
+      summary: Reprocess Document
+      description: Chạy lại extraction/classification cho tài liệu needs_review chưa triage;
+        chỉ Engagement Manager.
+      operationId: reprocess_document_documents__document_id__reprocess_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /documents/{document_id}/ready-for-review:
     post:
       tags:
