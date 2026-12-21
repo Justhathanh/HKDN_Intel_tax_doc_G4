@@ -191,8 +191,13 @@ def test_correction_keeps_original_and_revalidates(api, world):
     gross = next(f for f in body["fields"] if f["id"] == field_id)
     assert (gross["raw_value"], gross["corrected_value"], gross["effective_value"]) == ("49600000", "49500000",
                                                                                         "49500000")
-    assert body["blocking"] == [] and body["review_queue"] == "READY_FOR_REVIEW"
-    assert body["review_status"] == "IN_REVIEW" and body["can_submit_to_manager"] is True
+    assert body["blocking"] == [] and body["review_queue"] == "NEEDS_CORRECTION"
+    assert body["review_status"] == "IN_REVIEW" and body["can_submit_to_manager"] is False
+    ready = api.post(f"/documents/{doc_id}/ready-for-review", json={"reason": "Đã đối chiếu bản gốc"},
+                     headers=bearer("rev-a"))
+    assert ready.status_code == 200, ready.text
+    assert ready.json()["review_queue"] == "READY_FOR_REVIEW"
+    assert ready.json()["can_submit_to_manager"] is True
     assert {v["revision"] for v in body["validations"]} == {1}
     change = body["changes"][-1]
     assert (change["old_value"], change["new_value"], change["actor"]) == ("49600000", "49500000", "rev-a")
@@ -236,6 +241,11 @@ def test_submit_blocked_until_blocking_validation_fixed(api, world):
     field_id = _field_id(api, "rev-a", doc_id, "gross_total")
     api.patch(f"/documents/{doc_id}/fields/{field_id}", json={"value": "49500000", "reason": "Theo bản gốc"},
               headers=bearer("rev-a"))
+    assert api.post(f"/documents/{doc_id}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
+                    headers=bearer("rev-a")).status_code == 409
+    ready = api.post(f"/documents/{doc_id}/ready-for-review", json={"reason": "Đã đối chiếu bản gốc"},
+                     headers=bearer("rev-a"))
+    assert ready.status_code == 200, ready.text
     r = api.post(f"/documents/{doc_id}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                  headers=bearer("rev-a"))
     assert r.status_code == 200, r.text
