@@ -194,7 +194,9 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
     skipped_files: list[str] = []
     for name, meta in files_map.items():
         gt_fields = meta.get("fields", {})
-        if not gt_fields:
+        if not gt_fields or meta.get("expected_document_type") != "INVOICE":
+            # G4T-96 measures invoice-field OCR. Non-invoice tax notices/receipts
+            # belong to a different parser and must not be benchmarked as invoices.
             skipped_files.append(name)
             continue
         rel = meta.get("relative_path", name)
@@ -261,9 +263,10 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
 
                 sha = hashlib.sha256(raw_bytes).hexdigest()
                 with SessionLocal() as db:
-                    client = db.scalar(select(Client).where(Client.tax_id == "0312345678"))
+                    client = db.scalar(select(Client).where(Client.tax_id == "0401882233"))
                     if client is None:
-                        client = Client(name="Benchmark Tenant", tax_id="0312345678")
+                        # The invoice OCR fixtures use 0401882233 as seller MST.
+                        client = Client(name="Benchmark Tenant", tax_id="0401882233")
                         db.add(client)
                         db.flush()
 
