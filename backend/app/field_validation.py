@@ -183,7 +183,11 @@ def validate_fields(
             f.field_name == "receipt_number" and f.field_status not in ("missing", "not_present")
             for f in fields
         ) else "invoice"
-    required_fields = REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt" else REQUIRED_FIELDS
+    required_fields = (
+        REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt"
+        else REQUIRED_FIELDS if document_type == "invoice"
+        else frozenset()
+    )
     issue = by_name.get("issue_date")
     issue_date = _parse_date(issue) if issue is not None else None
 
