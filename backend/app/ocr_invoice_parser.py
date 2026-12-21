@@ -227,7 +227,7 @@ class OcrExtractedField(BaseModel):
 class OcrInvoiceParseResult(BaseModel):
     parser_name: str = OCR_PARSER_NAME
     parser_version: str = OCR_PARSER_VERSION
-    document_type: Literal["tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice", "state_budget_payment", "tax_notice", "fee_receipt", "pit_withholding", "unknown"] = "invoice"
+    document_type: Literal["tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice", "state_budget_payment", "tax_notice", "fee_receipt", "pit_withholding", "unknown"] = "unknown"
     fields: list[OcrExtractedField]
     findings: list[dict[str, Any]]
 
