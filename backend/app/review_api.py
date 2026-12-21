@@ -192,6 +192,7 @@ class ReviewChangeOut(BaseModel):
 class ReviewDetailOut(ReviewStateOut):
     extraction_run_id: str | None
     extraction_status: str | None
+    document_type: str | None
     blocking: list[str]
     warnings: list[str]
     document_verdict: str | None
@@ -293,6 +294,7 @@ def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
     return ReviewDetailOut(
         **_state(doc),
         extraction_run_id=run.id if run else None, extraction_status=run.status if run else None,
+        document_type=(run.metadata_json or {}).get("document_type") if run else None,
         blocking=summary.blocking if summary else [], warnings=summary.warnings if summary else [],
         document_verdict=summary.document_verdict if summary else None,
         can_submit_to_manager=not blocked and doc.review_status not in review.LOCKED_REVIEW_STATUSES,
@@ -329,9 +331,14 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
         job = review.latest_job(db, doc.id)
         run = review.latest_run(db, doc.id)
         fields = review.run_fields(db, run) if run is not None else []
-        if (job is None or job.status != review.jobs.JobStatus.SUCCEEDED or run is None or run.status != "succeeded"
+        if (job is None or job.status != review.jobs.JobStatus.SUCCEEDED or run is None
+                or run.status not in ({"succeeded"} if body.decision == review.ACCEPT else {"succeeded", "needs_review"})
                 or not any(field.field_name != "page_text" for field in fields)):
             raise ApiError("review_blocked", document_id=doc.id)
+        if body.decision == review.ACCEPT:
+            summary = review.summarize_validation(db, doc, run)
+            if summary.blocking or summary.warnings:
+                raise ApiError("review_blocked", document_id=doc.id)
         available_names = {field.field_name for field in fields if field.field_name != "page_text"}
         unknown_names = sorted({item.field_name.strip() for item in body.field_issues} - available_names)
         if unknown_names:
