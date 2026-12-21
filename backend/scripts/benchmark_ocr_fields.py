@@ -194,7 +194,7 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
     skipped_files: list[str] = []
     for name, meta in files_map.items():
         gt_fields = meta.get("fields", {})
-        if not gt_fields or meta.get("expected_document_type") != "INVOICE":
+        if not gt_fields or meta.get("expected_document_type", "INVOICE") != "INVOICE":
             # G4T-96 measures invoice-field OCR. Non-invoice tax notices/receipts
             # belong to a different parser and must not be benchmarked as invoices.
             skipped_files.append(name)
