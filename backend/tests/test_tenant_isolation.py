@@ -170,7 +170,10 @@ def test_other_tenant_looks_like_missing(api, world, route):
                          + sorted(set(BODY_CLIENT_ROUTES) - {("POST", "/batches")}))
 def test_own_ids_are_allowed(api, world, route):
     _, a = world
-    r = _call(api, bearer("mgr-a"), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
+    # Upload and triage belong to Requester; Manager is intentionally read/approve/export only.
+    user = "req-a" if route in {("POST", "/batches/{batch_id}/documents"),
+                                ("POST", "/batches/{batch_id}/documents/{document_id}/triage")} else "mgr-a"
+    r = _call(api, bearer(user), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
     assert r.status_code in (200, 201), (route, r.status_code, r.text)
 
 
