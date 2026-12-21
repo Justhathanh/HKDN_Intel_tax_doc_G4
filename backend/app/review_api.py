@@ -321,7 +321,7 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
         job = review.latest_job(db, doc.id)
         run = review.latest_run(db, doc.id)
         fields = review.run_fields(db, run) if run is not None else []
-        if (job is None or job.status != "succeeded" or run is None or run.status != "succeeded"
+        if (job is None or job.status != review.jobs.JobStatus.SUCCEEDED or run is None or run.status != "succeeded"
                 or not any(field.field_name != "page_text" for field in fields)):
             raise ApiError("review_blocked", document_id=doc.id)
         available_names = {field.field_name for field in fields if field.field_name != "page_text"}
