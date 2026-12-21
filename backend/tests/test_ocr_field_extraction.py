@@ -438,3 +438,46 @@ def test_pdf_text_layer_flattened_pipe_cells_extract_complete_invoice():
     assert values["tax_total"].normalized_value == "2510000"
     assert values["gross_total"].normalized_value == "27610000"
     assert next(x for x in result.findings if x["rule_code"] == "totals_consistent")["status"] == "passed"
+
+
+
+def test_pdf_text_layer_six_cell_sales_invoice_extracts_party_names_items_and_verified_gross():
+    """Dataset sales invoice: issuer/recipient labels and six-cell vertical table."""
+    lines = [
+        "HÓA ĐƠN BÁN HÀNG",
+        "Ngày 08 tháng 11 năm 2026 | Số tham chiếu: 2C26TAA - 00100042",
+        "Đơn vị phát hành / Người bán: CÔNG TY TNHH GIẢI PHÁP CÔNG NGHỆ MINH HỌA",
+        "Mã số thuế: 9901234567",
+        "Địa chỉ: Số 123 Đường Nguyễn Huệ",
+        "Đơn vị nhận / Người nộp / Người mua: CÔNG TY TNHH THƯƠNG MẠI MẪU A",
+        "Mã số thuế: 9901111222",
+        "Địa chỉ: TP. Hồ Chí Minh",
+        "STT", "Nội dung hàng hóa, dịch vụ", "ĐVT", "SL",
+        "Đơn giá / Mức thu", "Thành tiền",
+        "1", "Bản quyền phần mềm quản lý hóa đơn điện tử", "(12 tháng)",
+        "Năm", "2", "3.400.000", "6.800.000",
+        "2", "Dịch vụ bảo trì hệ thống hạ tầng mạng nội bộ",
+        "Lần", "4", "4.000.000", "16.000.000",
+        "22.800.000",
+        "Số tiền viết bằng chữ: Hai mươi hai triệu tám trăm nghìn đồng.",
+    ]
+    page = SimpleNamespace(page_number=1, has_text_layer=True, text="\n".join(lines))
+    result = parse_invoice_pdf_text_results([page])
+    values = {field.field_name: field for field in result.fields}
+
+    assert values["seller_name"].normalized_value == "CÔNG TY TNHH GIẢI PHÁP CÔNG NGHỆ MINH HỌA"
+    assert values["buyer_name"].normalized_value == "CÔNG TY TNHH THƯƠNG MẠI MẪU A"
+    assert values["seller_tax_id"].normalized_value == "9901234567"
+    assert values["buyer_tax_id"].normalized_value == "9901111222"
+    items = json.loads(values["line_items"].normalized_value)
+    assert len(items) == 2
+    assert items[0]["name"] == "Bản quyền phần mềm quản lý hóa đơn điện tử (12 tháng)"
+    assert items[0]["quantity"] == "2"
+    assert items[0]["amount"] == "6800000"
+    assert items[1]["amount"] == "16000000"
+    assert values["gross_total"].normalized_value == "22800000"
+    assert values["gross_total"].field_status == "present"
+    # The source only says "Số tham chiếu"; never silently treat it as invoice_number.
+    assert values["invoice_number"].field_status == "missing"
+    assert values["net_total"].field_status == "missing"
+    assert values["tax_total"].field_status == "missing"
