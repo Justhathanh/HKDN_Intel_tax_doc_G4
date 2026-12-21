@@ -99,7 +99,7 @@ def test_manager_retries_only_inside_own_engagement(api, world):
 def test_duplicate_file_is_shared_but_each_engagement_keeps_its_own_view(api, world):
     """File trùng hash trong cùng khách hàng dùng chung bản lưu; quyền vẫn tách theo engagement."""
     w = world
-    r = upload(api, "mgr-a-e2", w["batch_a2"], INVOICE_1, invoice(INVOICE_1))
+    r = upload(api, "req-a-e2", w["batch_a2"], INVOICE_1, invoice(INVOICE_1))
     assert r.status_code == 200 and r.json()["document_id"] == w["doc_req_a"]
     assert api.get(f"/documents/{w['doc_req_a']}", headers=bearer("rev-a-e2")).status_code == 200
     # Engagement E2 vẫn không xem được lô và các hồ sơ khác của E1
