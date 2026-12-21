@@ -159,7 +159,7 @@ useEffect(() => {
         try { await markReadyForReview(documentId, readyReason.trim()); moved += 1; }
         catch (err) { failures.push(documentId + ": " + (err.message || "Không thể chuyển queue")); }
       }
-      if (moved) setReadyNotice("Đã chuyển " + moved + "/" + selectedForReady.length + " hồ sơ sang Ready for review.");
+      if (moved) setReadyNotice("Đã chuyển " + moved + "/" + selectedForReady.length + " hồ sơ sang Sẵn sàng xem xét.");
       if (failures.length) setReadyError(failures.join(" • "));
       setSelectedForReady([]);
       setRefresh((value) => value + 1);
