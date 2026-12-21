@@ -431,6 +431,9 @@ export default function FileApprovalModal({
                   {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
                   {!state?.unavailable && state?.extraction_status !== "succeeded" &&
                     <small>Đang chờ trích xuất hoàn tất — chưa thể quyết định</small>}
+                  {state?.extraction_status === "succeeded" &&
+                    !state?.fields?.some((field) => field.field_name !== "page_text") &&
+                    <small>Không có trường hóa đơn có cấu trúc — cần xử lý lỗi trích xuất</small>}
                 </button>
               </div>
             );
