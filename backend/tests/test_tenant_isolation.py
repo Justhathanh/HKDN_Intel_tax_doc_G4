@@ -60,6 +60,7 @@ ID_ROUTES = {
     # G4T-60: xem và tải export
     ("GET", "/exports/{export_id}"): lambda t: ("get", f"/exports/{t['export']}", {}),
     ("GET", "/exports/{export_id}/download"): lambda t: ("get", f"/exports/{t['export']}/download", {}),
+    ("POST", "/documents/{document_id}/reprocess"): lambda t: ("post", f"/documents/{t['document']}/reprocess", {}),
 }
 # API mà engagement_manager không phải role thực hiện (Reviewer sửa / gửi), hoặc cần dữ liệu chuẩn bị trước:
 # vẫn test cách ly khách hàng ở trên, còn đường thành công nằm ở file test riêng.
@@ -68,6 +69,7 @@ OWN_PATH_TESTED_ELSEWHERE = {
     ("PATCH", "/documents/{document_id}/fields/{field_id}"): "role reviewer; test ở test_review_workflow.py",
     ("POST", "/documents/{document_id}/submit-review"): "role reviewer; test ở test_review_workflow.py",
     ("POST", "/documents/{document_id}/ready-for-review"): "role reviewer; test ở test_review_workflow.py",
+    ("POST", "/documents/{document_id}/reprocess"): "chỉ Manager; kiểm thử nghiệp vụ riêng",
     ("DELETE", "/submissions/{submission_id}"): "chỉ xóa upload technical reject của chính người gửi; test riêng",
     ("POST", "/batches/{batch_id}/approve"): "cần hồ sơ đã review; test ở test_approval.py",
     ("POST", "/batches/{batch_id}/return"): "cần hồ sơ đã review; test ở test_approval.py",
@@ -93,6 +95,7 @@ NO_TENANT_ROUTES = {
     ("GET", "/documents"): "tự lọc theo quyền trước phân trang; test ở test_security_sprint4.py",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
     ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
+    ("GET", "/exports"): "tự giới hạn theo engagement và người tạo Export Job",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
 }
 NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
