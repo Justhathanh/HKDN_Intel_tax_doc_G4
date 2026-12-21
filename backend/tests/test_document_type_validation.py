@@ -52,3 +52,20 @@ def test_invoice_schema_still_requires_invoice_number_and_series():
     missing = {check.field_name for check in checks
                if check.rule_code == "required_present" and check.status == "failed"}
     assert {"invoice_number", "invoice_series"}.issubset(missing)
+
+
+def test_unclassified_document_does_not_receive_invoice_required_fields():
+    result = _parse([
+        "PHIẾU GIAO NHẬN HỒ SƠ",
+        "Người gửi: CÔNG TY MẪU A",
+        "Ngày tiếp nhận: 14/08/2026",
+    ])
+    assert result.document_type == "unknown"
+    finding = next(x for x in result.findings if x["rule_code"] == "document_type_identified")
+    assert finding["status"] == "failed"
+    assert finding["details"]["blocking"] is True
+    checks = validate_fields(result.fields, document_type=result.document_type)
+    assert not any(
+        check.rule_code == "required_present" and check.status == "failed"
+        for check in checks
+    )
