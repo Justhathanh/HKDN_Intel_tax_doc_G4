@@ -520,6 +520,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/ready-for-review:
+    post:
+      tags:
+      - review
+      summary: Mark Ready For Review
+      description: Reviewer xác nhận tường minh hồ sơ đã đối chiếu và đưa vào Ready
+        for review.
+      operationId: mark_ready_for_review_documents__document_id__ready_for_review_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadyForReviewIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /documents/{document_id}/submit-review:
     post:
       tags:
@@ -2492,6 +2528,23 @@ components:
       - value
       - reason
       title: FieldCorrectionIn
+    FieldIssueIn:
+      properties:
+        field_name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Field Name
+        reason:
+          type: string
+          maxLength: 500
+          minLength: 1
+          title: Reason
+      type: object
+      required:
+      - field_name
+      - reason
+      title: FieldIssueIn
     FieldValidationOut:
       properties:
         id:
@@ -3036,6 +3089,17 @@ components:
       - total
       - items
       title: QueueListOut
+    ReadyForReviewIn:
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Reason
+      type: object
+      required:
+      - reason
+      title: ReadyForReviewIn
     RetryPolicyOut:
       properties:
         default_max_attempts:
@@ -3622,6 +3686,12 @@ components:
             maxLength: 1000
           - type: 'null'
           title: Reason
+        field_issues:
+          items:
+            $ref: '#/components/schemas/FieldIssueIn'
+          type: array
+          maxItems: 100
+          title: Field Issues
       type: object
       required:
       - decision
