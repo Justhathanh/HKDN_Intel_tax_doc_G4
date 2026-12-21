@@ -83,7 +83,8 @@ class LegacyHeaderClient(TestClient):
                 pairs.add((body["client_id"], body["engagement_id"]))
             # Quyền khớp đúng X-Client-Ids của request này (cùng user có thể gửi bộ khách hàng khác nhau)
             for grant in db.scalars(select(UserEngagementRole).where(
-                    UserEngagementRole.user_id == user, UserEngagementRole.granted_by == "test-setup",
+                    UserEngagementRole.user_id == user,
+                    UserEngagementRole.granted_by.in_({"test-setup", "test-legacy-adapter"}),
                     UserEngagementRole.revoked_at.is_(None))):
                 if (grant.client_id, grant.engagement_id) not in pairs:
                     db.delete(grant)
