@@ -161,14 +161,27 @@ function OriginalPreview({ document }) {
       try {
         const blob = await fetchOriginal(document.document_id, controller.signal);
         if (controller.signal.aborted) return;
-        if (blob.type.split(";")[0].toLowerCase() !== mime) {
-          throw new Error("Kiểu dữ liệu file gốc không khớp. Không hiển thị bản xem trước.");
+        let previewBlob = blob;
+        const responseMime = blob.type.split(";")[0].toLowerCase();
+        if (responseMime !== mime) {
+          // Original endpoint intentionally serves application/octet-stream as an attachment.
+          // Re-type only after verifying the PDF signature; never trust the filename alone.
+          if (mime === "application/pdf" && responseMime === "application/octet-stream") {
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            const header = new TextDecoder("ascii").decode(bytes.subarray(0, Math.min(bytes.length, 1024)));
+            if (!header.includes("%PDF-")) {
+              throw new Error("Nội dung file không có chữ ký PDF hợp lệ. Không hiển thị bản xem trước.");
+            }
+            previewBlob = new Blob([bytes], { type: "application/pdf" });
+          } else {
+            throw new Error("Kiểu dữ liệu file gốc không khớp. Không hiển thị bản xem trước.");
+          }
         }
         if (mime.endsWith("/xml")) {
-          const content = await blob.text();
+          const content = await previewBlob.text();
           if (!controller.signal.aborted) setPreview({ mime, content });
         } else {
-          url = URL.createObjectURL(blob);
+          url = URL.createObjectURL(previewBlob);
           setPreview({ mime, url });
         }
       } catch (err) {
