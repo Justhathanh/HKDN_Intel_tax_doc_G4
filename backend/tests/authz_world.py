@@ -94,7 +94,7 @@ def build_world(api) -> dict:
 
     w["doc_req_a"] = doc("req-a", w["batch_a1"], INVOICE_1, invoice(INVOICE_1))
     w["doc_req_a2"] = doc("req-a2", w["batch_a1"], INVOICE_3, invoice(INVOICE_3))
-    w["doc_b"] = doc("mgr-b", w["batch_b1"], INVOICE_2, invoice(INVOICE_2))
+    w["doc_b"] = doc("req-b", w["batch_b1"], INVOICE_2, invoice(INVOICE_2))
     w["doc_dlq"] = doc("req-a", w["batch_a1"], "kiem_tra.xml", NEUTRAL_XML)
     while process_one(SessionLocal, main.store, worker_id="w-authz"):
         pass
