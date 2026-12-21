@@ -92,6 +92,7 @@ class SubmissionHistoryItem(BaseModel):
     reason: str | None
     document_id: str | None
     status: str | None
+    review_status: str | None = None
     uploaded_by: str
     received_at: str
 
