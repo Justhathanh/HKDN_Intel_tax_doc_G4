@@ -463,6 +463,7 @@ export default function FileApprovalModal({
               <dt>Upload</dt><dd>{label(row.outcome)}</dd>
               <dt>Lý do upload</dt><dd>{row.reason || "—"}</dd>
               <dt>Pipeline</dt><dd>{label(detail?.status || row.status)}</dd>
+              <dt>Loại chứng từ</dt><dd>{detail?.document_type || "Chưa xác định"}</dd>
               <dt>Extraction</dt><dd>{label(detail?.extraction_status)}</dd>
               <dt>Validation</dt><dd>{label(detail?.document_verdict)}</dd>
               <dt>Queue hệ thống</dt><dd>{label(detail?.review_queue)}</dd>
