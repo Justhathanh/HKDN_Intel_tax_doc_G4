@@ -82,16 +82,28 @@ def test_pdf_not_checked_never_ready_for_review(api, world, monkeypatch):
 
 # ---------------------------------------------------------------- triage
 
-def test_requester_triages_own_document_and_routing_follows(api, world):
+def test_requester_triages_own_document_once(api, world):
     url = f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage"
-    r = api.post(url, json={"decision": "DUPLICATE", "reason": "Trùng với file gửi hôm qua"}, headers=bearer("req-a"))
+    r = api.post(url, json={"decision": "ACCEPT"}, headers=bearer("req-a"))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert (body["triage_decision"], body["triage_by"], body["review_queue"]) == ("DUPLICATE", "req-a", None)
-    assert _audits(world["doc_req_a"], "document_triaged")[-1].after_data["after"] == "DUPLICATE"
+    assert (body["triage_decision"], body["triage_by"], body["review_queue"]) == ("ACCEPT", "req-a", "READY_FOR_REVIEW")
+    assert body["triage_reason"] is None
+    assert _audits(world["doc_req_a"], "document_triaged")[-1].after_data["after"] == "ACCEPT"
 
-    r = api.post(url, json={"decision": "ACCEPT"}, headers=bearer("req-a"))
-    assert r.json()["review_queue"] == "READY_FOR_REVIEW" and r.json()["triage_reason"] is None
+    repeated = api.post(url, json={"decision": "DUPLICATE", "reason": "Không được quyết định lần hai"},
+                        headers=bearer("req-a"))
+    assert repeated.status_code == 409
+
+
+def test_requester_invalid_extraction_routes_to_reviewer_correction(api, world):
+    url = f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage"
+    response = api.post(url, json={"decision": "INVALID", "reason": "Trường MST cần kiểm tra lại"},
+                        headers=bearer("req-a"))
+    assert response.status_code == 200, response.text
+    assert response.json()["review_queue"] == "NEEDS_CORRECTION"
+    queue = api.get("/review-queues/NEEDS_CORRECTION", headers=bearer("rev-a")).json()
+    assert world["doc_req_a"] in {item["document_id"] for item in queue["items"]}
 
 
 def test_triage_requires_reason_when_not_accepted(api, world):
