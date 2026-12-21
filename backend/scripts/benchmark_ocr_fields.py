@@ -256,6 +256,7 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
                 if fixture_backend is not None:
                     fixture_backend.set_current(meta)
 
+                gt_fields = meta.get("fields", {})
                 file_path = Path(meta["_resolved_path"])
                 raw_bytes = file_path.read_bytes()
                 suffix = file_path.suffix.lower()
