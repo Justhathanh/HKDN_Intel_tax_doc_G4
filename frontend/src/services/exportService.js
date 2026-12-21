@@ -33,3 +33,8 @@ export async function downloadExport(exportId, fileName) {
   anchor.remove();
   URL.revokeObjectURL(url);
 }
+
+export function listExports(batchId) {
+  const query = batchId ? `?batch_id=${encodeURIComponent(batchId)}` : "";
+  return apiRequest(`/exports${query}`);
+}
