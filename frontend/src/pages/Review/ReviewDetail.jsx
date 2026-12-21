@@ -641,7 +641,7 @@ export default function ReviewDetail({
                         )
                       }
                     >
-                      Submit Review
+                      Xác nhận và gửi Manager
                     </button>
 
                     <button
