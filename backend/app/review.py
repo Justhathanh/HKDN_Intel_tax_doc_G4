@@ -6,13 +6,13 @@ Nguyên tắc (chốt trong "Kế hoạch Sprint 4 THTAX", 15/12):
   `triage_decision`, `review_queue`, `review_status`.
 - G4T-98 KHÔNG cài lại quy tắc validation: chỉ đọc kết quả của G4T-29 (`field_validations`) và G4T-30
   (`document_validations`). Sau khi Reviewer sửa trường thì gọi lại đúng các hàm của G4T-29/G4T-30.
-- Queue là truy vấn trên DB (không dùng RabbitMQ/Kafka). Định tuyến:
-    1. Job trích xuất cuối cùng vào dead_letter, hoặc lần trích xuất thất bại -> PROCESSING_ERROR.
-    2. Có kiểm tra chặn (failed), cảnh báo (warning), trường needs_review/conflict, chứng từ chưa được kiểm tra
-       mức tài liệu (PDF/ảnh ở Sprint 4) hoặc không có trường nào để kiểm tra -> NEEDS_CORRECTION.
-    3. Không còn gì ở trên -> READY_FOR_REVIEW.
-    4. Triage DUPLICATE / IRRELEVANT: không vào Reviewer queue. INVALID: NEEDS_CORRECTION. NEEDS_RESUBMISSION: trả về Requester.
-- Chưa có quyết định triage được coi như ACCEPT (file đã qua kiểm tra an toàn lúc upload).
+- Queue là truy vấn trên DB (không dùng RabbitMQ/Kafka). Worker chỉ chạy extraction và ghi kết quả; không tự đưa hồ sơ vào hàng Reviewer.
+- Sau khi extraction hoàn tất, Requester phải chọn một quyết định:
+    1. ACCEPT (UI: Sẵn sàng tiếp nhận) -> READY_FOR_REVIEW.
+    2. INVALID (UI: Sai dữ liệu, kèm field_name + lý do) -> NEEDS_CORRECTION.
+    3. DUPLICATE / IRRELEVANT: không vào Reviewer queue. NEEDS_RESUBMISSION: trả về Requester.
+- PROCESSING_ERROR dành cho lỗi kỹ thuật / extraction thất bại; không thể triage như một hóa đơn đã trích xuất thành công.
+- Validation vẫn được Reviewer sử dụng làm điều kiện chặn trước khi gửi Manager; Requester decision không thể bỏ qua validation.
 - Mọi lần đổi queue / trạng thái review đều ghi audit (G4T-95).
 """
 from dataclasses import dataclass
