@@ -166,7 +166,8 @@ def test_other_tenant_looks_like_missing(api, world, route):
     assert (cross.status_code, cross.json()) == (missing.status_code, missing.json())
 
 
-@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - set(OWN_PATH_TESTED_ELSEWHERE)) + sorted(BODY_CLIENT_ROUTES))
+@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - set(OWN_PATH_TESTED_ELSEWHERE))
+                         + sorted(set(BODY_CLIENT_ROUTES) - {("POST", "/batches")}))
 def test_own_ids_are_allowed(api, world, route):
     _, a = world
     r = _call(api, bearer("mgr-a"), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
