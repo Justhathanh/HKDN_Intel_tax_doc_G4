@@ -260,6 +260,10 @@ def _require_reviewable(doc: Document) -> None:
     if doc.review_status in review.LOCKED_REVIEW_STATUSES or doc.triage_decision in review.NO_QUEUE_TRIAGE:
         raise ApiError("review_not_allowed", document_id=doc.id)
 
+def _require_requester_decision(doc: Document) -> None:
+    if doc.triage_decision not in (review.ACCEPT, review.INVALID):
+        raise ApiError("review_not_allowed", document_id=doc.id)
+
 
 def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
     run = review.latest_run(db, doc.id)
@@ -436,6 +440,7 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
         _require_reviewable(doc)
+        _require_requester_decision(doc)
     except ApiError as exc:
         _deny(db, exc, doc, "field_corrected", user)
     value = body.value.strip() if body.value is not None else None
@@ -471,6 +476,7 @@ def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session 
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
         _require_reviewable(doc)
+        _require_requester_decision(doc)
         run = review.latest_run(db, doc.id)
         summary = review.summarize_validation(db, doc, run) if run is not None else None
         if summary is None or summary.blocking or summary.warnings:
@@ -500,6 +506,8 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
         _require_reviewable(doc)
+        if body.outcome in (review.WAITING_MANAGER_APPROVAL, review.NEEDS_RESUBMISSION):
+            _require_requester_decision(doc)
         if body.outcome == review.WAITING_MANAGER_APPROVAL:
             summary = review.summarize_validation(db, doc, run) if run is not None else None
             if summary is None or summary.blocking or summary.warnings or doc.review_queue != review.READY_FOR_REVIEW:
