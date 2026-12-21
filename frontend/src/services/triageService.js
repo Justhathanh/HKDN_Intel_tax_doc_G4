@@ -71,3 +71,7 @@ export function requesterScope(me, batch) {
     scope.permissions?.includes("document.triage")
   );
 }
+
+export function deleteRejectedSubmission(submissionId) {
+  return apiRequest("/submissions/" + id(submissionId), { method: "DELETE" });
+}
