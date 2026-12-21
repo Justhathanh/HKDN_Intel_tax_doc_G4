@@ -184,6 +184,21 @@ def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
         return NEEDS_CORRECTION, "validation_blocking"
     if summary.warnings:
         return NEEDS_CORRECTION, "validation_warning"
+    if summary.document_verdict == "not_checked":
+        # Sprint 4 G4T-30 intentionally defers whole-document checks for PDF/images.
+        # "not_checked" is informational, not a failed validation: when extraction and
+        # all available field/conflict checks are clean, the invoice is ready for Reviewer
+        # to compare with the original. Never apply this exception to XML or failed rules.
+        deferred_check = any(
+            row.rule_code == "whole_document_checks" and row.status == "not_checked"
+            for row in current_document_validations(db, document.id, run)
+        )
+        supported_unchecked_mime = (
+            document.mime_type == "application/pdf" or document.mime_type.startswith("image/")
+        )
+        if deferred_check and supported_unchecked_mime:
+            return READY_FOR_REVIEW, "field_validation_passed_document_checks_deferred"
+        return NEEDS_CORRECTION, "document_validation_not_checked"
     if summary.document_verdict != "passed":
         return NEEDS_CORRECTION, f"document_validation_{summary.document_verdict}"
     return READY_FOR_REVIEW, "validation_passed"
