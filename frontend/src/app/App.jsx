@@ -4,7 +4,7 @@ import {
 } from "react-router-dom";
 import {
   Activity, ArrowUpRight, Building2, ChevronRight, Database,
-  FileCheck, Files, History, LayoutDashboard, LogOut, ShieldCheck,
+  FileCheck, FileDown, Files, History, LayoutDashboard, LogOut, ShieldCheck,
   UploadCloud, UserRound, Users,
 } from "lucide-react";
 import { roleLabels, roleMenus, pages } from "../auth/permissions";
@@ -23,6 +23,8 @@ import { ACCEPT, messageFor, uploadDocument, validateFile } from "../uploadDocum
 import Clients from "../pages/Clients/Clients";
 import Review from "../pages/Review/Review";
 import ManagerApproval from "../pages/Approval/ManagerApproval";
+import Exports from "../pages/Exports/Exports";
+import Engagements from "../pages/Engagements/Engagements";
 import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
 import ClassificationPanel from "../pages/DocumentDetail/ClassificationPanel";
@@ -36,6 +38,7 @@ const icons = {
   jobs: History,
   review: FileCheck,
   approval: ShieldCheck,
+  exports: FileDown,
   engagements: Users,
   permissions: ShieldCheck,
 };
@@ -1755,6 +1758,10 @@ function Portal() {
                     <Review me={auth.me} />
                   ) : id === "approval" ? (
                     <ManagerApproval me={auth.me} />
+                  ) : id === "exports" ? (
+                    <Exports me={auth.me} />
+                  ) : id === "engagements" ? (
+                    <Engagements me={auth.me} />
                   ) : (
                     <Placeholder title={pages[id]} />
                   )
