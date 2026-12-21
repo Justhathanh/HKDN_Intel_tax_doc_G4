@@ -58,14 +58,26 @@ def _iso(value: datetime | None) -> str | None:
 
 # ---------------------------------------------------------------- schemas
 
+class FieldIssueIn(BaseModel):
+    field_name: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class TriageIn(BaseModel):
     decision: TriageDecision
     reason: str | None = Field(default=None, max_length=1000)
+    field_issues: list[FieldIssueIn] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
-    def _reason_for_rejection(self):
-        if self.decision != review.ACCEPT and not (self.reason or "").strip():
-            raise ValueError("Cần ghi lý do khi không tiếp nhận hồ sơ (reason).")
+    def _reason_for_decision(self):
+        if self.decision == review.INVALID:
+            if not self.field_issues:
+                raise ValueError("Chọn ít nhất một trường sai và ghi lý do cho từng trường.")
+            names = [item.field_name.strip() for item in self.field_issues]
+            if len(names) != len(set(names)):
+                raise ValueError("Không được chọn trùng field_name.")
+        elif self.decision != review.ACCEPT and not (self.reason or "").strip():
+            raise ValueError("Cần ghi lý do cho quyết định này.")
         return self
 
 
@@ -305,12 +317,30 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
     except ApiError as exc:
         _deny(db, exc, doc, "document_triaged", user)
     before = doc.triage_decision
+    if body.decision in (review.ACCEPT, review.INVALID):
+        job = review.latest_job(db, doc.id)
+        run = review.latest_run(db, doc.id)
+        fields = review.run_fields(db, run) if run is not None else []
+        if (job is None or job.status != "succeeded" or run is None or run.status != "succeeded"
+                or not any(field.field_name != "page_text" for field in fields)):
+            raise ApiError("review_blocked", document_id=doc.id)
+        available_names = {field.field_name for field in fields if field.field_name != "page_text"}
+        unknown_names = sorted({item.field_name.strip() for item in body.field_issues} - available_names)
+        if unknown_names:
+            raise ApiError("review_blocked", document_id=doc.id, invalid_field_names=unknown_names)
+
     doc.triage_decision, doc.triage_by, doc.triage_at = body.decision, user.name, _now()
-    doc.triage_reason = (body.reason or "").strip() or None
+    if body.decision == review.INVALID:
+        doc.triage_reason = "Sai dữ liệu:\\n" + "\\n".join(
+            f"- {item.field_name.strip()}: {item.reason.strip()}" for item in body.field_issues
+        )
+    else:
+        doc.triage_reason = (body.reason or "").strip() or None
     cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id,
                     action="document_triaged", actor=user.name,
                     data={"batch_id": batch.id, "engagement_id": batch.engagement_id,
-                          "before": before, "after": body.decision})
+                          "before": before, "after": body.decision,
+                          "flagged_fields": [item.field_name.strip() for item in body.field_issues]})
     review.apply_routing(db, doc, actor=user.name, correlation_id=cid)
     db.commit()
     log_audit(action="document_triaged", outcome="success", entity_type="document", entity_id=doc.id,
