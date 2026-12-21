@@ -169,7 +169,7 @@ export function getEngagementReviewStatus(
 }
 
 export function markReadyForReview(documentId, reason) {
-  return apiRequest("/documents/" + id(documentId) + "/ready-for-review", {
+  return apiRequest("/documents/" + encodeURIComponent(documentId) + "/ready-for-review", {
     method: "POST",
     body: JSON.stringify({ reason }),
   });
