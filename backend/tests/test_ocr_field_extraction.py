@@ -385,7 +385,7 @@ def test_pdf_text_layer_vertical_table_extracts_names_items_vat_and_verified_tot
         "103.700.000", "8.296.000", "111.996.000",
         "Số tiền viết bằng chữ: Một trăm mười một triệu chín trăm chín mươi sáu nghìn đồng.",
     ]
-    page = SimpleNamespace(page_number=1, has_text_layer=True, text="\\n".join(lines))
+    page = SimpleNamespace(page_number=1, has_text_layer=True, text="\n".join(lines))
     result = parse_invoice_pdf_text_results([page])
     values = {field.field_name: field for field in result.fields}
 
