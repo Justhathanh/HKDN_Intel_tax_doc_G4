@@ -71,6 +71,7 @@ def test_review_to_export(api, returned, scan, monkeypatch):
     final = field["raw_value"] + " (đã đối chiếu)"
     draft = field["raw_value"] + " (cần kiểm tra)"
     edit(draft if returned else final)
+    ready()
     submit()
     blocked()
     if returned:
