@@ -106,6 +106,14 @@ def test_requester_invalid_extraction_routes_to_reviewer_correction(api, world):
     assert world["doc_req_a"] in {item["document_id"] for item in queue["items"]}
 
 
+@pytest.mark.parametrize("user, status", [
+    ("req-a", 403), ("mgr-a", 403), ("rev-a-e2", 404), ("mgr-b", 404),
+])
+def test_only_assigned_reviewer_can_mark_ready(api, world, user, status):
+    response = api.post(f"/documents/{world['doc_req_a']}/ready-for-review",
+                        json={"reason": "Đã đối chiếu bản gốc"}, headers=bearer(user))
+    assert response.status_code == status
+
 def test_triage_requires_reason_when_not_accepted(api, world):
     r = api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage",
                  json={"decision": "INVALID"}, headers=bearer("req-a"))
