@@ -442,6 +442,8 @@ export default function ReviewDetail({
 
   const processingError =
     detail?.review_queue === "PROCESSING_ERROR";
+  const managerReturnNote = [...(detail?.changes || [])].reverse()
+    .find((change) => change.field_name === "__manager_note__")?.reason;
 
   const reviewable = [
     "READY_FOR_REVIEW",
@@ -487,6 +489,11 @@ export default function ReviewDetail({
             {" | "}
             Trạng thái: {detail.review_status || "—"}
           </p>
+          {managerReturnNote && (
+            <div className="review-warning">
+              <strong>Lý do Manager trả về:</strong> {managerReturnNote}
+            </div>
+          )}
 
           <div className="review-split">
             <OriginalPreview
