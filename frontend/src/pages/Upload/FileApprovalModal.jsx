@@ -10,7 +10,7 @@ import "../../styles/fileApprovalModal.css";
 
 const labels = {
   ACCEPT: "Sẵn sàng tiếp nhận", DUPLICATE: "Trùng chứng từ",
-  INVALID: "Sai dữ liệu", IRRELEVANT: "Không liên quan",
+  INVALID: "Sai dữ liệu / cần phân loại lại", IRRELEVANT: "Không liên quan",
   NEEDS_RESUBMISSION: "Cần bổ sung / gửi lại",
   READY_FOR_REVIEW: "Sẵn sàng xem xét", NEEDS_CORRECTION: "Cần chỉnh sửa",
   PROCESSING_ERROR: "Lỗi xử lý", WAITING_MANAGER_APPROVAL: "Chờ Manager phê duyệt",
