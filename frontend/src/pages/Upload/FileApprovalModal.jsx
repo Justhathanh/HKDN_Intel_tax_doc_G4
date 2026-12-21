@@ -10,7 +10,7 @@ import "../../styles/fileApprovalModal.css";
 
 const labels = {
   ACCEPT: "Đã xác nhận tiếp nhận", DUPLICATE: "Trùng chứng từ",
-  INVALID: "Không hợp lệ", IRRELEVANT: "Không liên quan",
+  INVALID: "Lỗi trích xuất – cần Reviewer kiểm tra", IRRELEVANT: "Không liên quan",
   NEEDS_RESUBMISSION: "Cần bổ sung / gửi lại",
   READY_FOR_REVIEW: "Sẵn sàng xem xét", NEEDS_CORRECTION: "Cần chỉnh sửa",
   PROCESSING_ERROR: "Lỗi xử lý", WAITING_MANAGER_APPROVAL: "Chờ Manager phê duyệt",
@@ -204,6 +204,7 @@ export default function FileApprovalModal({
   const [manifest, setManifest] = useState(null);
   const [batch, setBatch] = useState(null);
   const [selected, setSelected] = useState("");
+  const [selectedDocuments, setSelectedDocuments] = useState([]);
   const [states, setStates] = useState({});
   const [detail, setDetail] = useState(null);
   const [document, setDocument] = useState(null);
@@ -293,10 +294,17 @@ export default function FileApprovalModal({
 
   const scope = requesterScope(me, batch);
   const owned = row?.outcome === "accepted" && row?.uploaded_by === me?.user_id;
-  const canTriage = Boolean(scope && owned && detail?.document_id === documentId &&
-    document?.document_id === documentId && document?.batch_id === batchId &&
-    !locked.has(detail.review_status) && detail.status !== "quarantined" &&
-    !loading && !detailLoading && !busy);
+  const selectableRows = (manifest?.items || []).filter((item) => {
+    const state = states[item.document_id];
+    return Boolean(item.document_id && item.outcome === "accepted" && item.uploaded_by === me?.user_id &&
+      state && !state.unavailable && !state.triage_decision && !locked.has(state.review_status) &&
+      state.status !== "quarantined");
+  });
+  const selectableIds = new Set(selectableRows.map((item) => item.document_id));
+  const selectedRows = selectedDocuments.filter((id) => selectableIds.has(id))
+    .map((id) => selectableRows.find((item) => item.document_id === id)).filter(Boolean);
+  const canTriage = Boolean(scope && selectedDocuments.length > 0 &&
+    selectedRows.length === selectedDocuments.length && !loading && !detailLoading && !busy);
   const returnNote = detail?.review_status === "NEEDS_RESUBMISSION"
     ? [...(detail.changes || [])].reverse().find((change) => change.field_name === "__review_note__")?.reason
     : null;
