@@ -707,47 +707,6 @@ def get_document_status(document_id: str, db: Session = Depends(get_db), user: U
     )
 
 
-@app.get("/documents/{document_id}/status", response_model=DocumentStatusOut, responses=_errors(401, 404))
-def get_document_status(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Trạng thái xử lý hiện tại, lỗi gần nhất (nếu có) và lịch sử chuyển trạng thái của tài liệu (G4T-5)."""
-    doc = document_for(db, user, document_id)
-    events = db.scalars(
-        select(StateEvent)
-        .where(StateEvent.document_id == doc.id)
-        .order_by(StateEvent.at.asc(), StateEvent.id.asc())
-    ).all()
-    latest_job = db.scalar(
-        select(ProcessingJob)
-        .where(ProcessingJob.document_id == doc.id)
-        .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
-        .limit(1)
-    )
-    latest_error = None
-    if latest_job is not None and latest_job.error_code:
-        latest_error = JobErrorOut(
-            code=latest_job.error_code,
-            message=latest_job.error_message or "",
-            retryable=bool(latest_job.error_retryable),
-        )
-    return DocumentStatusOut(
-        document_id=doc.id,
-        status=doc.status,
-        latest_job_status=latest_job.status if latest_job else None,
-        latest_error=latest_error,
-        events=[
-            StateEventOut(
-                id=ev.id,
-                from_state=ev.from_state,
-                to_state=ev.to_state,
-                actor=ev.actor,
-                reason=ev.reason,
-                at=_iso(ev.at),
-            )
-            for ev in events
-        ],
-    )
-
-
 @app.get("/batches/{batch_id}/manifest", response_model=Manifest, responses=_errors(401, 404))
 def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
     cid = audit.correlation()

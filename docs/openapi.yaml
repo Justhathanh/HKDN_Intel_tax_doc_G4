@@ -762,7 +762,8 @@ paths:
       tags:
       - export
       summary: List Exports
-      description: Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job do mình tạo.
+      description: Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job
+        do mình tạo.
       operationId: list_exports_exports_get
       security:
       - HTTPBearer: []
@@ -798,9 +799,9 @@ paths:
           content:
             application/json:
               schema:
+                type: array
                 items:
                   $ref: '#/components/schemas/ExportOut'
-                type: array
                 title: Response List Exports Exports Get
         '422':
           description: Validation Error
@@ -808,7 +809,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /exports:
     post:
       tags:
       - export
@@ -816,12 +816,14 @@ paths:
       description: Tạo export cho một lô (cả lô hoặc tập hồ sơ đã duyệt). File được
         tạo ngay và tải qua /exports/{id}/download.
       operationId: create_export_exports_post
+      security:
+      - HTTPBearer: []
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ExportIn'
-        required: true
       responses:
         '201':
           description: Successful Response
@@ -835,8 +837,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      security:
-      - HTTPBearer: []
   /exports/{export_id}:
     get:
       tags:
@@ -1172,6 +1172,54 @@ paths:
                 $ref: '#/components/schemas/SubmissionHistory'
         '401':
           description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /submissions/{submission_id}:
+    delete:
+      summary: Delete Rejected Submission
+      description: Xóa an toàn upload bị từ chối kỹ thuật; không xóa Document đã được
+        tạo/tiếp nhận.
+      operationId: delete_rejected_submission_submissions__submission_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: submission_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Submission Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '403':
+          description: Không có quyền thực hiện thao tác
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '404':
+          description: Không tìm thấy hoặc không có quyền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: Idempotency-Key đã dùng cho file khác
           content:
             application/json:
               schema:
@@ -2944,6 +2992,11 @@ components:
           - type: string
           - type: 'null'
           title: Status
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
         uploaded_by:
           type: string
           title: Uploaded By
@@ -3337,6 +3390,11 @@ components:
           - type: string
           - type: 'null'
           title: Extraction Status
+        document_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Document Type
         blocking:
           items:
             type: string
@@ -3382,6 +3440,7 @@ components:
       - review_status
       - extraction_run_id
       - extraction_status
+      - document_type
       - blocking
       - warnings
       - document_verdict
@@ -3634,6 +3693,11 @@ components:
           - type: string
           - type: 'null'
           title: Status
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
         uploaded_by:
           type: string
           title: Uploaded By

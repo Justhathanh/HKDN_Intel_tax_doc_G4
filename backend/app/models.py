@@ -188,8 +188,8 @@ class Document(Base):
     __tablename__ = "documents"
     __table_args__ = (
         UniqueConstraint(
-            "client_id", "sha256",
-            name="uq_documents_client_sha256",
+            "client_id", "entity_id", "sha256",
+            name="uq_documents_client_entity_sha256",
         ),
         UniqueConstraint(
             "id", "client_id",
@@ -198,7 +198,8 @@ class Document(Base):
         UniqueConstraint(
             "id", "client_id", "entity_id",
             name="uq_documents_id_client_entity",
-        ),
+       ),
+
         ForeignKeyConstraint(
             ["entity_id", "client_id"],
             ["tax_entities.id", "tax_entities.client_id"],

@@ -59,7 +59,14 @@ def test_g4t96_worker_benchmark_all_groups_and_no_auto_approve(tmp_path: Path):
     assert set(report["error_taxonomy"].keys()) == {"preprocessing", "detection", "recognition", "mapping"}
     for grp in ("seller_buyer_name", "tax_code", "address", "invoice_number", "date", "amounts"):
         assert report["field_groups"][grp]["normalized_accuracy"] == 1.0, report["field_groups"][grp]
+
+
     for field_name in ALL_OCR_FIELDS:
-        if field_name == "line_items":
+        metrics = report["fields"][field_name]
+
+        if metrics["total_expected"] == 0:
             continue
-        assert report["fields"][field_name]["normalized_accuracy"] == 1.0
+
+        assert metrics["normalized_accuracy"] == 1.0, (
+            f"{field_name}: {metrics}"
+        )
