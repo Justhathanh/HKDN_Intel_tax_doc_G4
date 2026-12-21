@@ -69,3 +69,38 @@ def test_unclassified_document_does_not_receive_invoice_required_fields():
         check.rule_code == "required_present" and check.status == "failed"
         for check in checks
     )
+
+
+def test_dataset_document_taxonomy_classifies_all_eight_types():
+    cases = [
+        ("HÓA ĐƠN GIÁ TRỊ GIA TĂNG", "tax_invoice"),
+        ("HÓA ĐƠN BÁN HÀNG", "sales_invoice"),
+        ("HÓA ĐƠN ĐIỀU CHỈNH", "adjustment_invoice"),
+        ("HÓA ĐƠN THAY THẾ", "replacement_invoice"),
+        ("GIẤY NỘP TIỀN VÀO NGÂN SÁCH NHÀ NƯỚC", "state_budget_payment"),
+        ("THÔNG BÁO THUẾ", "tax_notice"),
+        ("BIÊN LAI THU TIỀN PHÍ, LỆ PHÍ", "fee_receipt"),
+        ("CHỨNG TỪ KHẤU TRỪ THUẾ THU NHẬP CÁ NHÂN", "pit_withholding"),
+    ]
+    for heading, expected_type in cases:
+        result = _parse([heading, "Mã số thuế: 9900000003", "Ngày lập: 14/08/2026"])
+        assert result.document_type == expected_type, (heading, result.document_type)
+
+
+def test_non_invoice_document_types_do_not_receive_invoice_required_checks():
+    for document_type in (
+        "state_budget_payment", "tax_notice", "fee_receipt", "pit_withholding"
+    ):
+        checks = validate_fields([], document_type=document_type)
+        assert not any(
+            check.rule_code == "required_present" and check.status == "failed"
+            for check in checks
+        ), document_type
+
+
+def test_adjustment_and_replacement_invoice_keep_invoice_validation_schema():
+    for document_type in ("adjustment_invoice", "replacement_invoice", "tax_invoice", "sales_invoice"):
+        checks = validate_fields([], document_type=document_type)
+        missing = {check.field_name for check in checks
+                   if check.rule_code == "required_present" and check.status == "failed"}
+        assert {"seller_tax_id", "invoice_number", "invoice_series", "issue_date", "gross_total"} == missing
