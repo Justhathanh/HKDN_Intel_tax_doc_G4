@@ -123,8 +123,13 @@ def _ineligible_reason(db: Session, doc: Document, user: User) -> str | None:
     if doc.review_status != review.WAITING_MANAGER_APPROVAL:
         return "not_reviewed" if doc.review_status != review.APPROVED else "already_approved"
     run = review.latest_run(db, doc.id)
-    if run is None or review.summarize_validation(db, doc, run).blocking:
+    if run is None:
         return "validation_blocking"
+    summary = review.summarize_validation(db, doc, run)
+    if summary.blocking:
+        return "validation_blocking"
+    if summary.warnings:
+        return "validation_warning"
     submitters, reviewers = _people(db, doc.id)
     if user.name in submitters:
         return "self_submitted"
