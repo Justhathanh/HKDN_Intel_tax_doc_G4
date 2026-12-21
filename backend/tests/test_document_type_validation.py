@@ -5,7 +5,7 @@ from app.ocr_invoice_parser import parse_invoice_pdf_text_results
 
 
 def _parse(lines):
-    page = SimpleNamespace(page_number=1, has_text_layer=True, text="\\n".join(lines))
+    page = SimpleNamespace(page_number=1, has_text_layer=True, text="\n".join(lines))
     return parse_invoice_pdf_text_results([page])
 
 
