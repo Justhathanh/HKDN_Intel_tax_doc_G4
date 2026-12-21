@@ -758,6 +758,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
   /exports:
+    get:
+      tags:
+      - export
+      summary: List Exports
+      description: Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job do mình tạo.
+      operationId: list_exports_exports_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Batch Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/ExportOut'
+                type: array
+                title: Response List Exports Exports Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /exports:
     post:
       tags:
       - export
