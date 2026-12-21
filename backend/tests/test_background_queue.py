@@ -30,7 +30,7 @@ def _setup_env(tmp_path):
     store = LocalWriteOnceStore(str(tmp_path / "originals"))
 
     with SessionTesting() as db:
-        client = Client(name="Cong ty Test", tax_id="0101234567")
+        client = Client(name="Cong ty Test", tax_id="0108877665")
         db.add(client)
         db.flush()
         batch = Batch(client_id=client.id, engagement_id="ENG-2026", created_by="thuan")
