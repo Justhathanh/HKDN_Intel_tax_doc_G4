@@ -50,8 +50,7 @@ ROLE_GRANT = "role.grant"
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "requester": frozenset({BATCH_CREATE, DOCUMENT_UPLOAD, DOCUMENT_READ_OWN, DOCUMENT_TRIAGE, EXPORT_CREATE}),
     "reviewer": frozenset({DOCUMENT_READ, DOCUMENT_REVIEW}),
-    "engagement_manager": frozenset({DOCUMENT_READ, JOB_RETRY, DOCUMENT_TRIAGE,
-                                     DOCUMENT_APPROVE, EXPORT_CREATE}),
+    "engagement_manager": frozenset({DOCUMENT_READ, JOB_RETRY, DOCUMENT_APPROVE, EXPORT_CREATE}),
 }
 SYSTEM_PERMISSIONS: dict[str, frozenset[str]] = {
     "administrator": frozenset({CLIENT_CREATE, CLIENT_LIST_ALL, ENTITY_MANAGE, ENGAGEMENT_MANAGE, ROLE_GRANT}),
