@@ -58,7 +58,7 @@ SUBMIT_OUTCOMES = (WAITING_MANAGER_APPROVAL, NEEDS_RESUBMISSION, PROCESSING_RETR
 
 # Đã qua Reviewer: kết quả xử lý lại không tự đổi queue nữa, phải đi qua Manager (G4T-33) trả về.
 LOCKED_REVIEW_STATUSES = frozenset({WAITING_MANAGER_APPROVAL, APPROVED})
-NO_QUEUE_TRIAGE = frozenset({DUPLICATE, INVALID, IRRELEVANT, NEEDS_RESUBMISSION})
+NO_QUEUE_TRIAGE = frozenset({DUPLICATE, IRRELEVANT, NEEDS_RESUBMISSION})
 
 # field_status sau khi Reviewer sửa: giá trị đã được người xác nhận
 CORRECTED_STATUS = "present"
@@ -167,6 +167,8 @@ def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
     """Queue đúng theo dữ liệu hiện tại và lý do ngắn (ghi vào audit, không chứa dữ liệu chứng từ)."""
     if document.triage_decision in NO_QUEUE_TRIAGE:
         return None, f"triage_{document.triage_decision.lower()}"
+    if document.triage_decision == INVALID:
+        return NEEDS_CORRECTION, "requester_flagged_extraction"
     job = latest_job(db, document.id)
     if job is not None and job.status == jobs.JobStatus.DEAD_LETTER:
         return PROCESSING_ERROR, "job_dead_letter"
