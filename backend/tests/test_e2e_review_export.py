@@ -45,6 +45,11 @@ def test_review_to_export(api, returned, scan, monkeypatch):
         call("rev-a", "PATCH", f"/documents/{doc}/fields/{field['id']}",
              json={"value": value, "reason": "Đối chiếu với bản gốc"})
 
+    def ready():
+        state = call("rev-a", "POST", f"/documents/{doc}/ready-for-review",
+                     json={"reason": "Đã đối chiếu lại bản gốc và xác nhận dữ liệu"})
+        assert state["review_queue"] == "READY_FOR_REVIEW"
+
     def submit():
         state = call("rev-a", "POST", f"/documents/{doc}/submit-review",
                      json={"outcome": "WAITING_MANAGER_APPROVAL"})
@@ -80,6 +85,7 @@ def test_review_to_export(api, returned, scan, monkeypatch):
         assert review_field(reopened)["raw_value"] == field["raw_value"]
         blocked()
         edit(final)
+        ready()
         submit()
         blocked()
 
