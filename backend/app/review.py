@@ -251,7 +251,10 @@ def revalidate(db: Session, document: Document, run: ExtractionRun) -> int:
     revision = max(old_field_rev or 0, old_doc_rev or 0) + 1
 
     by_name = {f.field_name: f for f in fields}
-    for check in validate_fields([effective_view(f) for f in fields]):
+    for check in validate_fields(
+        [effective_view(f) for f in fields],
+        document_type=(run.metadata_json or {}).get("document_type"),
+    ):
         field = by_name.get(check.field_name)
         if field is None:
             continue
