@@ -365,7 +365,7 @@ useEffect(() => {
             </label>
             <button className="primary" disabled={readyBusy || !selectedForReady.length || !readyReason.trim()}
               onClick={moveSelectedToReady}>
-              Đưa {selectedForReady.length} hồ sơ đã chọn vào Ready for review
+              Đưa {selectedForReady.length} hồ sơ đã chọn vào Sẵn sàng xem xét
             </button>
             {readyNotice && <p role="status">{readyNotice}</p>}
             {readyError && <p className="review-error" role="alert">{readyError}</p>}
