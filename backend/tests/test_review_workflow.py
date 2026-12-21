@@ -69,7 +69,7 @@ def test_review_detail_reads_g4t29_g4t30_results(api, world):
     assert gross["raw_value"] == "49600000" and gross["corrected_value"] is None
 
 
-def test_pdf_not_checked_never_ready_for_review(api, world, monkeypatch):
+def test_pdf_not_checked_with_clean_extraction_is_ready_for_review(api, world, monkeypatch):
     from tests.authz_world import FIXTURES, GROUND_TRUTH
     monkeypatch.setenv("OCR_ENABLED", "0")
     name = "invoice_digital_text_layer.pdf"
@@ -77,7 +77,9 @@ def test_pdf_not_checked_never_ready_for_review(api, world, monkeypatch):
     doc_id = r.json()["document_id"]
     while process_one(SessionLocal, main.store, worker_id="w-review"):
         pass
-    assert _doc(doc_id).review_queue == "NEEDS_CORRECTION"
+    # Whole-document PDF checks are deferred in Sprint 4; this is not a failed
+    # validation. Clean extraction can enter the Reviewer queue for source comparison.
+    assert _doc(doc_id).review_queue == "READY_FOR_REVIEW"
 
 
 # ---------------------------------------------------------------- triage
