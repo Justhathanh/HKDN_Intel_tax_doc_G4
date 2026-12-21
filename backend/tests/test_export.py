@@ -104,9 +104,10 @@ def test_whole_batch_csv_export_and_download(api, world):
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["status"] == "completed" and body["engagement_id"] == "E1" and body["format"] == "csv"
-    assert set(body["document_ids"]) == {world["doc_req_a"], world["doc_ok2"]}
+    # Requester chỉ xuất hồ sơ do chính mình gửi, dù Batch có nhiều Requester cùng tham gia.
+    assert set(body["document_ids"]) == {world["doc_req_a"]}
     assert {(e["document_id"], e["reason"]) for e in body["excluded"]} == {
-        (world["doc_dlq"], "processing_error"), (world["doc_req_a2"], "not_reviewed")}
+        (world["doc_dlq"], "processing_error")}
 
     d = api.get(f"/exports/{body['id']}/download", headers=bearer("req-a"))
     assert d.status_code == 200
@@ -128,11 +129,20 @@ def test_whole_batch_csv_export_and_download(api, world):
         _audits(body["id"], "export_requested")[-1].correlation_id
     assert _audits(body["id"], "export_downloaded")[-1].actor == "req-a"
 
+    # Requester thứ hai trong cùng Batch chỉ xuất được chứng từ của chính họ.
+    other = _export(api, world["batch_a1"], user="req-a2")
+    assert other.status_code == 201, other.text
+    assert set(other.json()["document_ids"]) == {world["doc_ok2"]}
+    assert api.get(f"/exports/{other.json()['id']}", headers=bearer("req-a")).status_code == 404
+    assert api.get(f"/exports/{other.json()['id']}/download", headers=bearer("req-a")).status_code == 404
+    assert api.get(f"/exports/{other.json()['id']}/download", headers=bearer("req-a2")).status_code == 200
+
 
 def test_partial_batch_export_only_approved_documents(api, world):
     _approve(api, world["batch_a1"], [world["doc_req_a"]])
+    # ID chứng từ của Requester khác bị che như tài nguyên không tồn tại.
     r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"], world["doc_ok2"]])
-    assert r.status_code == 409 and r.json()["error_code"] == "export_not_allowed"
+    assert r.status_code == 404 and r.json()["error_code"] == "not_found"
     r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"]], format="json")
     assert r.status_code == 201, r.text
     data = json.loads(api.get(f"/exports/{r.json()['id']}/download", headers=bearer("req-a")).content)
