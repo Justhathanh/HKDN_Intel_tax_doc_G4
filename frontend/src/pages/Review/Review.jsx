@@ -114,6 +114,15 @@ useEffect(() => {
 
 
   useEffect(() => {
+    setSelectedForReady([]);
+    setSelectedForManager([]);
+    setReadyNotice("");
+    setReadyError("");
+    setManagerNotice("");
+    setManagerError("");
+  }, [queue, batchId, clientId, engagementId]);
+
+  useEffect(() => {
     let active = true;
 
     async function loadQueue() {
