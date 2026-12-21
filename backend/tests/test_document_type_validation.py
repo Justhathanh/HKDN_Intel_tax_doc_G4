@@ -79,6 +79,7 @@ def test_dataset_document_taxonomy_classifies_all_eight_types():
         ("HÓA ĐƠN THAY THẾ", "replacement_invoice"),
         ("GIẤY NỘP TIỀN VÀO NGÂN SÁCH NHÀ NƯỚC", "state_budget_payment"),
         ("THÔNG BÁO THUẾ", "tax_notice"),
+        ("THÔNG BÁO VỀ VIỆC NỘP TIỀN\nTHUẾ VÀ TIỀN CHẬM NỘP", "tax_notice"),
         ("BIÊN LAI THU TIỀN PHÍ, LỆ PHÍ", "fee_receipt"),
         ("CHỨNG TỪ KHẤU TRỪ THUẾ THU NHẬP CÁ NHÂN", "pit_withholding"),
     ]
