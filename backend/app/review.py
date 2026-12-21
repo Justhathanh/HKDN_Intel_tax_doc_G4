@@ -11,7 +11,7 @@ Nguyên tắc (chốt trong "Kế hoạch Sprint 4 THTAX", 15/12):
     2. Có kiểm tra chặn (failed), cảnh báo (warning), trường needs_review/conflict, chứng từ chưa được kiểm tra
        mức tài liệu (PDF/ảnh ở Sprint 4) hoặc không có trường nào để kiểm tra -> NEEDS_CORRECTION.
     3. Không còn gì ở trên -> READY_FOR_REVIEW.
-    4. Triage DUPLICATE / INVALID / IRRELEVANT: không vào queue. NEEDS_RESUBMISSION: trả về Requester.
+    4. Triage DUPLICATE / IRRELEVANT: không vào Reviewer queue. INVALID: NEEDS_CORRECTION. NEEDS_RESUBMISSION: trả về Requester.
 - Chưa có quyết định triage được coi như ACCEPT (file đã qua kiểm tra an toàn lúc upload).
 - Mọi lần đổi queue / trạng thái review đều ghi audit (G4T-95).
 """
