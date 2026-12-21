@@ -226,6 +226,7 @@ export default function FileApprovalModal({
   const [jobs, setJobs] = useState([]);
   const [decision, setDecision] = useState("ACCEPT");
   const [reason, setReason] = useState("");
+  const [fieldIssues, setFieldIssues] = useState({});
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -285,7 +286,7 @@ export default function FileApprovalModal({
   useEffect(() => {
     let active = true;
     setDocument(null); setDetail(null); setJobs([]); setDetailError("");
-    setDecision("ACCEPT"); setReason("");
+    setDecision("ACCEPT"); setReason(""); setFieldIssues({});
     if (!documentId) { setDetailLoading(false); return; }
     setDetailLoading(true);
     Promise.allSettled([
@@ -311,15 +312,26 @@ export default function FileApprovalModal({
   const owned = row?.outcome === "accepted" && row?.uploaded_by === me?.user_id;
   const selectableRows = (manifest?.items || []).filter((item) => {
     const state = states[item.document_id];
+    const extracted = state?.extraction_status === "succeeded" &&
+      state?.fields?.some((field) => field.field_name !== "page_text");
     return Boolean(item.document_id && item.outcome === "accepted" && item.uploaded_by === me?.user_id &&
-      state && !state.unavailable && !state.triage_decision && !locked.has(state.review_status) &&
+      state && !state.unavailable && extracted && !state.triage_decision && !locked.has(state.review_status) &&
       state.status !== "quarantined");
   });
   const selectableIds = new Set(selectableRows.map((item) => item.document_id));
   const selectedRows = selectedDocuments.filter((id) => selectableIds.has(id))
     .map((id) => selectableRows.find((item) => item.document_id === id)).filter(Boolean);
+  const normalizedFieldIssues = Object.entries(fieldIssues)
+    .filter(([fieldName, issueReason]) => fieldName.trim() && issueReason.trim())
+    .map(([field_name, issueReason]) => ({ field_name, reason: issueReason.trim() }));
+  const invalidSelectionValid = decision !== "INVALID" || (
+    selectedRows.length === 1 && selectedRows[0]?.document_id === documentId &&
+    normalizedFieldIssues.length > 0 &&
+    normalizedFieldIssues.length === Object.keys(fieldIssues).length
+  );
   const canTriage = Boolean(scope && selectedDocuments.length > 0 &&
-    selectedRows.length === selectedDocuments.length && !loading && !detailLoading && !busy);
+    selectedRows.length === selectedDocuments.length && invalidSelectionValid &&
+    !loading && !detailLoading && !busy);
   const returnNote = detail?.review_status === "NEEDS_RESUBMISSION"
     ? [...(detail.changes || [])].reverse().find((change) => change.field_name === "__review_note__")?.reason
     : null;
@@ -345,7 +357,8 @@ export default function FileApprovalModal({
     try {
       for (const item of selectedRows) {
         try {
-          await saveTriage(batchId, item.document_id, decision, reason);
+          await saveTriage(batchId, item.document_id, decision, reason,
+            decision === "INVALID" ? normalizedFieldIssues : []);
           saved += 1;
         } catch (err) {
           failures.push(item.file_name + ": " + (err.message || "API lỗi"));
@@ -368,6 +381,7 @@ export default function FileApprovalModal({
         <div>
           <h2 id="g97-title">Kiểm tra tiếp nhận chứng từ</h2>
           <p>Batch: {batchId}</p>
+          <p>Hệ thống tự trích xuất sau upload. Chỉ quyết định sau khi dữ liệu trích xuất đã sẵn sàng.</p>
         </div>
         <div className="g97-actions">
           <button type="button" className="secondary" disabled={loading || busy}
@@ -504,18 +518,54 @@ export default function FileApprovalModal({
               <form onSubmit={submit} className="g97-form">
                 <p>Đã chọn {selectedDocuments.length} chứng từ hợp lệ. Chọn checkbox ở danh sách bên trái để áp dụng hàng loạt.</p>
                 <label>Quyết định tiếp nhận
-                  <select value={decision} onChange={(e) => setDecision(e.target.value)}>
+                  <select value={decision} onChange={(e) => { setDecision(e.target.value); setFieldIssues({}); setReason(""); }}>
                     {TRIAGE_OPTIONS.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
                   </select>
                 </label>
-                <label>Lý do {decision !== "ACCEPT" ? "(bắt buộc)" : "(không bắt buộc)"}
-                  <textarea rows={3} maxLength={1000} required={decision !== "ACCEPT"}
-                    value={reason} onChange={(e) => setReason(e.target.value)} />
-                </label>
-                <button type="submit" disabled={!canTriage || (decision !== "ACCEPT" && !reason.trim())}>
-                  Lưu quyết định cho {selectedDocuments.length} chứng từ
+                {decision === "INVALID" ? (
+                  <>
+                    <p>Chọn đúng các trường bị trích xuất sai. Mỗi trường cần có lý do để Reviewer biết nội dung cần sửa.</p>
+                    {selectedRows.length !== 1 || selectedRows[0]?.document_id !== documentId ? (
+                      <p className="g97-warn">Để đánh dấu sai dữ liệu, chỉ chọn một hóa đơn đang mở ở khung chi tiết.</p>
+                    ) : (
+                      <div className="g97-field-issues">
+                        {(detail?.fields || []).filter((field) => field.field_name !== "page_text").map((field) => (
+                          <div className="g97-field-issue" key={field.id}>
+                            <label>
+                              <input type="checkbox" checked={Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name)}
+                                onChange={(event) => setFieldIssues((current) => {
+                                  const next = { ...current };
+                                  if (event.target.checked) next[field.field_name] = "";
+                                  else delete next[field.field_name];
+                                  return next;
+                                })} />
+                              <code>{field.field_name}</code>
+                            </label>
+                            {Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name) && (
+                              <input value={fieldIssues[field.field_name]} maxLength={500}
+                                placeholder="Lý do sai của trường này"
+                                onChange={(event) => setFieldIssues((current) => ({
+                                  ...current, [field.field_name]: event.target.value,
+                                }))} />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <label>Lý do {decision !== "ACCEPT" ? "(bắt buộc)" : "(không bắt buộc)"}
+                    <textarea rows={3} maxLength={1000} required={decision !== "ACCEPT"}
+                      value={reason} onChange={(e) => setReason(e.target.value)} />
+                  </label>
+                )}
+                <button type="submit" disabled={!canTriage ||
+                  (decision !== "ACCEPT" && decision !== "INVALID" && !reason.trim())}>
+                  {decision === "ACCEPT" ? "Chuyển sang Reviewer · Sẵn sàng xem xét"
+                    : decision === "INVALID" ? "Chuyển sang Reviewer · Cần chỉnh sửa"
+                      : "Lưu quyết định cho " + selectedDocuments.length + " chứng từ"}
                 </button>
-                <p>Hệ thống tự định tuyến reviewer queue; Requester không quyết định kết quả chuyên môn.</p>
+                <p>Requester xác nhận kết quả trích xuất; Reviewer chịu trách nhiệm đối chiếu, chỉnh sửa và xác nhận trước khi gửi Manager.</p>
               </form>
             )}
           </>}
