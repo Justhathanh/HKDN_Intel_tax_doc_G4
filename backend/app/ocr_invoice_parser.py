@@ -29,6 +29,7 @@ TAX_ID_RE = re.compile(r"^\d{10}(?:-\d{3})?$|^\d{12}$")
 
 CRITICAL_INVOICE_FIELDS: frozenset[str] = frozenset(
     {
+        "receipt_number",
         "seller_tax_id",
         "buyer_tax_id",
         "invoice_number",
