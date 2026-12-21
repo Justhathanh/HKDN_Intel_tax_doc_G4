@@ -75,6 +75,10 @@ class FieldCorrectionIn(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
+class ReadyForReviewIn(BaseModel):
+    reason: str = Field(min_length=1, max_length=1000)
+
+
 class SubmitReviewIn(BaseModel):
     outcome: SubmitOutcome
     note: str | None = Field(default=None, max_length=2000)
@@ -264,7 +268,8 @@ def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
     changes = db.execute(select(ReviewChange).join(ReviewCase, ReviewCase.id == ReviewChange.review_case_id)
                          .where(ReviewCase.document_id == doc.id)
                          .order_by(ReviewChange.created_at, ReviewChange.id)).scalars().all()
-    blocked = summary is None or bool(summary.blocking) or doc.review_queue in (None, review.PROCESSING_ERROR)
+    blocked = (summary is None or bool(summary.blocking) or bool(summary.warnings) or
+               doc.review_queue != review.READY_FOR_REVIEW)
     return ReviewDetailOut(
         **_state(doc),
         extraction_run_id=run.id if run else None, extraction_status=run.status if run else None,
@@ -418,10 +423,37 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
                                            "review_change_id": change.id, "validation_revision": revision})
     review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=doc.review_queue,
                             status=review.IN_REVIEW, reason="draft_saved", correlation_id=cid)
-    review.apply_routing(db, doc, actor=user.name, correlation_id=cid)
     db.commit()
     log_audit(action="field_corrected", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
+    return review_detail(db, doc)
+
+
+@router.post("/documents/{document_id}/ready-for-review", response_model=ReviewDetailOut)
+def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session = Depends(get_db),
+                          user: User = Depends(current_user)):
+    """Reviewer xác nhận tường minh hồ sơ đã đối chiếu và đưa vào Ready for review."""
+    doc = document_for(db, user, document_id)
+    try:
+        document_for(db, user, document_id, DOCUMENT_REVIEW)
+        _require_reviewable(doc)
+        run = review.latest_run(db, doc.id)
+        summary = review.summarize_validation(db, doc, run) if run is not None else None
+        if summary is None or summary.blocking or summary.warnings:
+            raise ApiError("review_blocked", document_id=doc.id)
+        if summary.document_verdict not in ("passed", "not_checked"):
+            raise ApiError("review_blocked", document_id=doc.id)
+    except ApiError as exc:
+        _deny(db, exc, doc, "review_marked_ready", user)
+    cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+                    action="review_marked_ready", actor=user.name,
+                    data={"reason": body.reason.strip(), "document_verdict": summary.document_verdict})
+    review.set_review_state(db, doc, actor=user.name, action="review_status_changed",
+                            queue=review.READY_FOR_REVIEW, status=review.IN_REVIEW,
+                            reason="reviewer_confirmed_ready", correlation_id=cid)
+    db.commit()
+    log_audit(action="review_marked_ready", outcome="success", entity_type="document",
+              entity_id=doc.id, correlation_id=cid)
     return review_detail(db, doc)
 
 
@@ -436,7 +468,7 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
         _require_reviewable(doc)
         if body.outcome == review.WAITING_MANAGER_APPROVAL:
             summary = review.summarize_validation(db, doc, run) if run is not None else None
-            if summary is None or summary.blocking or doc.review_queue in (None, review.PROCESSING_ERROR):
+            if summary is None or summary.blocking or summary.warnings or doc.review_queue != review.READY_FOR_REVIEW:
                 raise ApiError("review_blocked", document_id=doc.id)
     except ApiError as exc:
         _deny(db, exc, doc, "review_submitted", user)
