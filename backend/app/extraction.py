@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, TaxEntity
-from .ownership import OwnershipMismatch, assert_invoice_ownership
+from .ownership import assert_invoice_ownership
 from .field_validation import save_field_validations
 from .jobs import JobError
 from .models import Client, Document, ProcessingJob
