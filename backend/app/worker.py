@@ -13,12 +13,13 @@ import time
 import uuid
 from collections.abc import Callable
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from . import audit, jobs, safety
 from .db import SessionLocal
 from .extraction import extract_processor
-from .models import Document, ProcessingJob
+from .models import Document, ProcessingJob, Submission
 from .review import route_after_job
 from .states import State, transition_document
 from .storage import LocalWriteOnceStore, create_store
@@ -120,9 +121,24 @@ def process_one(
             doc = db.get(Document, job.document_id)
             if doc is not None and retry is None and job.status == jobs.JobStatus.DEAD_LETTER:
                 safe_code = jobs.safe_error(job.error_code)[0]
-                _sync_document_finished(
-                    db, doc, worker_id, target=State.FAILED, reason=f"processing_failed:{safe_code}"
-                )
+                if exc.code == "ownership_mismatch":
+                    # Remove tenant-visible submission links; retain internal job/audit evidence only.
+                    _sync_document_finished(
+                        db, doc, worker_id, target=State.REJECTED, reason="invoice_ownership_mismatch"
+                    )
+                    for submission in db.scalars(
+                        select(Submission).where(Submission.document_id == doc.id)
+                    ).all():
+                        db.delete(submission)
+                    audit.record(
+                        db, client_id=doc.client_id, actor="service:worker", cid=job.correlation_id,
+                        action="invoice_ownership_rejected", entity_type="document", entity_id=doc.id,
+                        outcome="failure", error_code="ownership_mismatch",
+                    )
+                else:
+                    _sync_document_finished(
+                        db, doc, worker_id, target=State.FAILED, reason=f"processing_failed:{safe_code}"
+                    )
         except Exception:
             db.rollback()
             job = db.get(ProcessingJob, job_id)
@@ -144,6 +160,11 @@ def process_one(
 def _route_review_queue(session_factory: sessionmaker[Session], job_id: str, worker_id: str) -> None:
     """G4T-98: xếp tài liệu vào queue review theo kết quả job (transaction riêng, lỗi không làm hỏng job)."""
     try:
+        with session_factory() as db:
+            job = db.get(ProcessingJob, job_id)
+            document = db.get(Document, job.document_id) if job is not None else None
+            if document is None or document.status == State.REJECTED:
+                return
         route_after_job(session_factory, job_id, actor=worker_id)
     except Exception as exc:  # noqa: BLE001 - queue tính lại được ở lần thao tác sau; không để worker dừng
         logger.warning("review_routing_failed job_id=%s error=%s", job_id, type(exc).__name__)
