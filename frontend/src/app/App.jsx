@@ -22,6 +22,7 @@ import { createBatch, listClients } from "../services/clientService";
 import { ACCEPT, messageFor, uploadDocument, validateFile } from "../uploadDocument";
 import Clients from "../pages/Clients/Clients";
 import Review from "../pages/Review/Review";
+import ManagerApproval from "../pages/Approval/ManagerApproval";
 import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
 import ClassificationPanel from "../pages/DocumentDetail/ClassificationPanel";
@@ -34,6 +35,7 @@ const icons = {
   documents: Files,
   jobs: History,
   review: FileCheck,
+  approval: ShieldCheck,
   engagements: Users,
   permissions: ShieldCheck,
 };
@@ -1743,6 +1745,8 @@ function Portal() {
                     <ProcessingHistoryPage />
                   ) : id === "review" ? (
                     <Review me={auth.me} />
+                  ) : id === "approval" ? (
+                    <ManagerApproval me={auth.me} />
                   ) : (
                     <Placeholder title={pages[id]} />
                   )
