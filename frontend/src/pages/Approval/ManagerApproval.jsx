@@ -131,6 +131,7 @@ export default function ManagerApproval({ me }) {
   const [detailDocument, setDetailDocument] = useState(null);
   const [approveNote, setApproveNote] = useState("");
   const [returnReason, setReturnReason] = useState("");
+  const [returnTo, setReturnTo] = useState("requester");
   const [loadingBatches, setLoadingBatches] = useState(false);
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -201,8 +202,8 @@ export default function ManagerApproval({ me }) {
     if (!batchId || !selectedIds.length || !returnReason.trim() || busy) return;
     setBusy(true); setError(""); setNotice("");
     try {
-      const result = await returnDocumentsToRequester(batchId, selectedIds, returnReason);
-      setNotice(`Đã trả ${result.document_ids?.length || 0} chứng từ về Requester kèm lý do.`);
+      const result = await returnDocumentsToRequester(batchId, selectedIds, returnReason, returnTo);
+      setNotice(`Đã trả ${result.document_ids?.length || 0} chứng từ về ${returnTo === "reviewer" ? "Reviewer" : "Requester"} kèm lý do.`);
       setSelectedIds([]); setReturnReason(""); setRevision((value) => value + 1);
     } catch (err) { setError(messageOf(err)); }
     finally { setBusy(false); }
@@ -263,10 +264,14 @@ export default function ManagerApproval({ me }) {
             <button type="button" disabled={busy || !selectedEligible.length} onClick={approveSelected}>
               Phê duyệt {selectedEligible.length} chứng từ đủ điều kiện
             </button>
-            <label>Lý do trả về Requester<textarea rows={2} maxLength={2000} value={returnReason}
+            <label>Chuyển về<select value={returnTo} onChange={(event) => setReturnTo(event.target.value)} disabled={busy}>
+              <option value="requester">Requester · Yêu cầu bổ sung / gửi lại</option>
+              <option value="reviewer">Reviewer · Kiểm tra và chỉnh sửa lại</option>
+            </select></label>
+            <label>Lý do trả hồ sơ<textarea rows={2} maxLength={2000} value={returnReason}
               onChange={(event) => setReturnReason(event.target.value)} disabled={busy} /></label>
             <button type="button" className="secondary" disabled={busy || !selectedIds.length || !returnReason.trim()}
-              onClick={returnSelected}>Trả {selectedIds.length} chứng từ về Requester</button>
+              onClick={returnSelected}>Trả {selectedIds.length} chứng từ về {returnTo === "reviewer" ? "Reviewer" : "Requester"}</button>
           </div>
           {!!selectedIds.length && selectedEligible.length !== selectedIds.length &&
             <p className="manager-warning">Có {selectedIds.length - selectedEligible.length} chứng từ được chọn nhưng chưa đủ điều kiện phê duyệt; chúng sẽ không được gửi trong thao tác duyệt.</p>}
