@@ -164,11 +164,7 @@ def summarize_validation(db: Session, document: Document, run: ExtractionRun) ->
 # ---------------------------------------------------------------- định tuyến queue
 
 def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
-    """Queue đúng theo dữ liệu hiện tại và lý do ngắn (ghi vào audit, không chứa dữ liệu chứng từ)."""
-    if document.triage_decision in NO_QUEUE_TRIAGE:
-        return None, f"triage_{document.triage_decision.lower()}"
-    if document.triage_decision == INVALID:
-        return NEEDS_CORRECTION, "requester_flagged_extraction"
+    """Định tuyến sau khi extraction hoàn tất và Requester đã xác nhận kết quả."""
     job = latest_job(db, document.id)
     if job is not None and job.status == jobs.JobStatus.DEAD_LETTER:
         return PROCESSING_ERROR, "job_dead_letter"
@@ -177,34 +173,24 @@ def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
     run = latest_run(db, document.id)
     if run is None or run.status == "failed":
         return PROCESSING_ERROR, "extraction_failed"
-    if run.status != "succeeded":  # ví dụ PDF chưa OCR (needs_ocr): cần người nhập / kiểm tra
-        return NEEDS_CORRECTION, f"extraction_{run.status}"
+    if run.status != "succeeded":
+        return PROCESSING_ERROR, f"extraction_{run.status}"
     fields = run_fields(db, run)
     if not any(field.field_name != "page_text" for field in fields):
-        return NEEDS_CORRECTION, "structured_fields_missing"
-    summary = summarize_validation(db, document, run)
-    if summary.blocking:
-        return NEEDS_CORRECTION, "validation_blocking"
-    if summary.warnings:
-        return NEEDS_CORRECTION, "validation_warning"
-    if summary.document_verdict == "not_checked":
-        # Sprint 4 G4T-30 intentionally defers whole-document checks for PDF/images.
-        # "not_checked" is informational, not a failed validation: when extraction and
-        # all available field/conflict checks are clean, the invoice is ready for Reviewer
-        # to compare with the original. Never apply this exception to XML or failed rules.
-        deferred_check = any(
-            row.rule_code == "whole_document_checks" and row.status == "not_checked"
-            for row in current_document_validations(db, document.id, run)
-        )
-        supported_unchecked_mime = (
-            document.mime_type == "application/pdf" or document.mime_type.startswith("image/")
-        )
-        if deferred_check and supported_unchecked_mime:
-            return READY_FOR_REVIEW, "field_validation_passed_document_checks_deferred"
-        return NEEDS_CORRECTION, "document_validation_not_checked"
-    if summary.document_verdict != "passed":
-        return NEEDS_CORRECTION, f"document_validation_{summary.document_verdict}"
-    return READY_FOR_REVIEW, "validation_passed"
+        return PROCESSING_ERROR, "structured_fields_missing"
+
+    # Không đưa tài liệu vào hàng Reviewer trước khi Requester kiểm tra extraction.
+    if document.triage_decision is None:
+        return None, "awaiting_requester_decision"
+    if document.triage_decision in NO_QUEUE_TRIAGE:
+        return None, f"triage_{document.triage_decision.lower()}"
+    if document.triage_decision == INVALID:
+        return NEEDS_CORRECTION, "requester_flagged_extraction"
+    if document.triage_decision == ACCEPT:
+        # Requester xác nhận đã kiểm tra kết quả trích xuất.
+        # Reviewer vẫn phải xử lý mọi blocker/warning trước khi gửi Manager.
+        return READY_FOR_REVIEW, "requester_confirmed_extraction"
+    return None, "awaiting_requester_decision"
 
 
 def set_review_state(db: Session, document: Document, *, actor: str, action: str,
