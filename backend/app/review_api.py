@@ -418,10 +418,14 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     field.corrected_by, field.corrected_at = (user.name, _now()) if value is not None else (None, None)
     db.flush()
     revision = review.revalidate(db, doc, run)
+    summary = review.summarize_validation(db, doc, run)
+    target_queue = (review.NEEDS_CORRECTION
+                    if summary.blocking or summary.warnings or summary.document_verdict != "passed"
+                    else doc.review_queue)
     cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id, action="field_corrected",
                     actor=user.name, data={"extracted_field_id": field.id, "field_name": field.field_name,
                                            "review_change_id": change.id, "validation_revision": revision})
-    review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=doc.review_queue,
+    review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=target_queue,
                             status=review.IN_REVIEW, reason="draft_saved", correlation_id=cid)
     db.commit()
     log_audit(action="field_corrected", outcome="success", entity_type="document", entity_id=doc.id,
