@@ -9,7 +9,7 @@ export const roleMenus = {
   administrator: ["clients", "engagements", "permissions"],
   requester: ["clients", "upload", "documents", "jobs"],
   reviewer: ["clients", "documents", "review", "jobs"],
-  engagement_manager: ["clients", "upload", "documents", "jobs", "engagements"],
+  engagement_manager: ["clients", "upload", "documents", "jobs", "engagements", "approval"],
 };
 
 export const pages = {
@@ -18,6 +18,7 @@ export const pages = {
   documents: "Danh sách chứng từ",
   jobs: "Lịch sử xử lý",
   review: "Kiểm duyệt & OCR",
+  approval: "Phê duyệt chứng từ",
   engagements: "Engagement",
   permissions: "Phân quyền",
 };
