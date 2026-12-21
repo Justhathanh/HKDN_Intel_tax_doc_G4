@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from .ocr_handler import OcrPageResult
 
 OCR_PARSER_NAME = "ocr-invoice-parser"
-OCR_PARSER_VERSION = "0.3.0"
+OCR_PARSER_VERSION = "0.4.0"
 
 FieldStatus = Literal["present", "missing", "not_present", "needs_review", "conflict"]
 
