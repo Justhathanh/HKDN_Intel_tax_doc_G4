@@ -10,8 +10,8 @@
 | demo.admin        | administrator – quản trị hệ thống                 | xem tổng quát mọi công ty, cấp quyền,    |
 |                   |                                                   | thêm requester cho công ty mới           |
 
-Mỗi requester chỉ thấy hồ sơ của công ty mình (và chỉ hồ sơ do chính mình gửi). Ba công ty là bên mua trong dataset
-tổng hợp G4T-42 (tên và MST giả lập), nên mỗi requester upload được hóa đơn của chính công ty mình để demo.
+Mỗi requester chỉ thấy hồ sơ của công ty mình (và chỉ hồ sơ do chính mình gửi). Ba công ty là buyer profiles chuẩn trong
+Dataset Generator (`generator/src/dataset_generator/factory.py` → `BUYERS`), dùng chung tên pháp lý và MST với hóa đơn mẫu.
 
 Chạy trong container api (database đã chạy):
 
