@@ -72,7 +72,7 @@ def test_review_detail_reads_g4t29_g4t30_results(api, world):
     assert gross["raw_value"] == "49600000" and gross["corrected_value"] is None
 
 
-def test_pdf_not_checked_with_clean_extraction_is_ready_for_review(api, world, monkeypatch):
+def test_pdf_not_checked_waits_for_requester_then_enters_ready_queue(api, world, monkeypatch):
     from tests.authz_world import FIXTURES, GROUND_TRUTH
     monkeypatch.setenv("OCR_ENABLED", "0")
     name = "invoice_digital_text_layer.pdf"
@@ -112,6 +112,8 @@ def test_requester_invalid_extraction_routes_to_reviewer_correction(api, world):
         headers=bearer("req-a"))
     assert response.status_code == 200, response.text
     assert response.json()["review_queue"] == "NEEDS_CORRECTION"
+    assert "gross_total" in response.json()["triage_reason"]
+    assert "Tổng thanh toán trích xuất sai" in response.json()["triage_reason"]
     queue = api.get("/review-queues/NEEDS_CORRECTION", headers=bearer("rev-a")).json()
     assert world["doc_req_a"] in {item["document_id"] for item in queue["items"]}
 
