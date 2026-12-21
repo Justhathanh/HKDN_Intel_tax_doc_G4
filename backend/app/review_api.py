@@ -376,33 +376,36 @@ def reprocess_document(document_id: str, db: Session = Depends(get_db),
             _deny(db, exc, target, "document_reprocess_requested", user)
         raise
 
-    if (doc.status != "needs_review" or doc.triage_decision is not None
-            or doc.review_status in review.LOCKED_REVIEW_STATUSES):
+    if doc.triage_decision is not None or doc.review_status in review.LOCKED_REVIEW_STATUSES:
         reject_with_audit(
             db, ApiError("review_not_allowed", document_id=doc.id),
             client_id=doc.client_id, entity_type="document", entity_id=doc.id,
             action="document_reprocess_requested", actor=user.name,
         )
 
-    run = review.latest_run(db, doc.id)
-    latest_job = review.latest_job(db, doc.id)
-    document_type = (run.metadata_json or {}).get("document_type") if run else None
-    if (run is None or latest_job is None or latest_job.status != review.jobs.JobStatus.SUCCEEDED
-            or run.status not in ("succeeded", "needs_review") or document_type != "unknown"):
-        reject_with_audit(
-            db, ApiError("review_blocked", document_id=doc.id),
-            client_id=doc.client_id, entity_type="document", entity_id=doc.id,
-            action="document_reprocess_requested", actor=user.name,
-        )
-
     active = review.jobs.active_job(db, doc.id, "extract")
     created = active is None
-    job = active or review.jobs.enqueue(db, doc, job_type="extract")
+    run = review.latest_run(db, doc.id)
+    if active is not None:
+        job = active
+    else:
+        latest_job = review.latest_job(db, doc.id)
+        document_type = (run.metadata_json or {}).get("document_type") if run else None
+        if (doc.status != "needs_review" or run is None or latest_job is None
+                or latest_job.status != review.jobs.JobStatus.SUCCEEDED
+                or run.status not in ("succeeded", "needs_review") or document_type != "unknown"):
+            reject_with_audit(
+                db, ApiError("review_blocked", document_id=doc.id),
+                client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+                action="document_reprocess_requested", actor=user.name,
+            )
+        job = review.jobs.enqueue(db, doc, job_type="extract")
+
     cid = add_audit(
         db, client_id=doc.client_id, entity_type="processing_job", entity_id=job.id,
         action="document_reprocess_requested", actor=user.name,
         correlation_id=job.correlation_id,
-        data={"document_id": doc.id, "previous_extraction_run_id": run.id,
+        data={"document_id": doc.id, "previous_extraction_run_id": run.id if run else None,
               "reason": "refresh_document_type_classifier", "created": created,
               "attempt_no": job.attempt_no},
     )
