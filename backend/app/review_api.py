@@ -73,6 +73,8 @@ class TriageIn(BaseModel):
         if self.decision == review.INVALID:
             if not self.field_issues:
                 raise ValueError("Chọn ít nhất một trường sai và ghi lý do cho từng trường.")
+            if any(not item.field_name.strip() or not item.reason.strip() for item in self.field_issues):
+                raise ValueError("field_name và lý do không được để trống.")
             names = [item.field_name.strip() for item in self.field_issues]
             if len(names) != len(set(names)):
                 raise ValueError("Không được chọn trùng field_name.")
