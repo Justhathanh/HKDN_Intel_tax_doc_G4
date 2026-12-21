@@ -108,6 +108,25 @@ def test_unreadable_pdfs_return_fixed_codes(name, code):
 
 # ---------- Qua worker: lưu theo trang, gắn document_id + job_id ----------
 
+def _three_page_owned_invoice() -> bytes:
+    """Ba trang hóa đơn cùng một cặp MST để qua ownership gate fail-closed."""
+    import io
+    from reportlab.pdfgen import canvas
+
+    output = io.BytesIO()
+    pdf = canvas.Canvas(output)
+    for page in range(1, 4):
+        pdf.drawString(50, 800, "HOA DON GIA TRI GIA TANG")
+        pdf.drawString(50, 780, f"So hoa don: 00000{page}")
+        pdf.drawString(50, 760, "Don vi ban hang: CONG TY BAN HANG MAU")
+        pdf.drawString(50, 740, "Ma so thue: 0108998877")
+        pdf.drawString(50, 720, "Don vi mua hang: CONG TY MUA HANG MAU")
+        pdf.drawString(50, 700, "Ma so thue: 0317654321")
+        pdf.showPage()
+    pdf.save()
+    return output.getvalue()
+
+
 def _upload(api, name: str, data: bytes) -> tuple[str, dict]:
     head = {"X-User": "u1"}
     cid = api.post("/clients", json={"name": "KH", "tax_id": GROUND_TRUTH[DIGITAL]["fields"]["buyer_tax_id"]},
@@ -169,7 +188,7 @@ def test_worker_marks_scanned_pdf_for_ocr(api, monkeypatch):
 
 
 def test_worker_saves_each_page_of_multi_page_pdf(api):
-    _upload(api, "ho_so_3_trang.pdf", _official(MULTI))
+    _upload(api, "ho_so_3_trang.pdf", _three_page_owned_invoice())
     job_id = process_one(SessionLocal, main.store, worker_id="w-pdf")
     with SessionLocal() as db:
         _, _all_f, _ = _results(db, db.get(ProcessingJob, job_id))
