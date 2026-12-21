@@ -105,6 +105,32 @@ def test_requester_triages_own_document_once(api, world):
     assert repeated.status_code == 409
 
 
+def test_requester_cannot_decide_before_extraction_finishes(api, world):
+    data = invoice(INVOICE_1) + b"\\n<!-- pending requester decision -->\\n"
+    uploaded = upload(api, "req-a", world["batch_a1"], "pending_triage.xml", data)
+    assert uploaded.status_code == 201, uploaded.text
+    document_id = uploaded.json()["document_id"]
+    response = api.post(f"/batches/{world['batch_a1']}/documents/{document_id}/triage",
+                        json={"decision": "ACCEPT"}, headers=bearer("req-a"))
+    assert response.status_code == 409
+    assert _doc(document_id).triage_decision is None
+    assert _doc(document_id).review_queue is None
+
+
+def test_reviewer_cannot_skip_requester_triage(api, world):
+    document_id = world["doc_req_a"]
+    ready = api.post(f"/documents/{document_id}/ready-for-review",
+                     json={"reason": "Bỏ qua Requester"}, headers=bearer("rev-a"))
+    assert ready.status_code == 409
+    submit = api.post(f"/documents/{document_id}/submit-review",
+                      json={"outcome": "WAITING_MANAGER_APPROVAL"}, headers=bearer("rev-a"))
+    assert submit.status_code == 409
+    field_id = _field_id(api, "rev-a", document_id, "gross_total")
+    correction = api.patch(f"/documents/{document_id}/fields/{field_id}",
+                           json={"value": "1", "reason": "Bỏ qua Requester"}, headers=bearer("rev-a"))
+    assert correction.status_code == 409
+
+
 def test_requester_invalid_extraction_routes_to_reviewer_correction(api, world):
     url = f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage"
     response = api.post(url, json={"decision": "INVALID", "field_issues": [
