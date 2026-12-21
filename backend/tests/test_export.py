@@ -16,7 +16,18 @@ from tests.authz_world import bearer, build_world, clean_copy, upload
 INJECTION = "=HYPERLINK(\"http://x\",\"bam\")"
 
 
+def _accept_for_review(api, document_id: str):
+    with SessionLocal() as db:
+        doc = db.get(main.models.Document, document_id)
+        batch_id, requester, decision = doc.batch_id, doc.uploaded_by, doc.triage_decision
+    if decision is None:
+        triage = api.post(f"/batches/{batch_id}/documents/{document_id}/triage",
+                          json={"decision": "ACCEPT"}, headers=bearer(requester))
+        assert triage.status_code == 200, triage.text
+
+
 def _submit(api, document_id: str):
+    _accept_for_review(api, document_id)
     r = api.post(f"/documents/{document_id}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                  headers=bearer("rev-a"))
     assert r.status_code == 200, r.text
@@ -48,6 +59,7 @@ def world(api):
     w["doc_ok2"] = r.json()["document_id"]
     while process_one(SessionLocal, main.store, worker_id="w-export"):
         pass
+    _accept_for_review(api, w["doc_req_a"])
     r = api.patch(f"/documents/{w['doc_req_a']}/fields/{_field_id(api, w['doc_req_a'], 'buyer_name')}",
                   json={"value": INJECTION, "reason": "kiểm tra CSV injection"}, headers=bearer("rev-a"))
     assert r.status_code == 200, r.text
