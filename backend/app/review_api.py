@@ -327,7 +327,7 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
         available_names = {field.field_name for field in fields if field.field_name != "page_text"}
         unknown_names = sorted({item.field_name.strip() for item in body.field_issues} - available_names)
         if unknown_names:
-            raise ApiError("review_blocked", document_id=doc.id, invalid_field_names=unknown_names)
+            raise ApiError("review_blocked", document_id=doc.id)
 
     doc.triage_decision, doc.triage_by, doc.triage_at = body.decision, user.name, _now()
     if body.decision == review.INVALID:
