@@ -3,7 +3,7 @@
 Phân quyền (ma trận PO 06/12 + mô tả G4T-98):
 - Requester: triage hồ sơ do chính mình gửi (`document.triage`).
 - Reviewer: đọc, sửa trường, gửi kết quả review (`document.review`).
-- Engagement manager: triage; duyệt nằm ở G4T-33.
+- Engagement manager: đọc và phê duyệt; không tiếp nhận hoặc triage chứng từ.
 - Administrator: không mặc nhiên đọc nội dung chứng từ.
 Không có quyền đọc -> 404; đọc được nhưng thiếu quyền thao tác -> 403 (ghi audit `denied`).
 
