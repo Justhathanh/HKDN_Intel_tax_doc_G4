@@ -9,7 +9,7 @@ from sqlalchemy import select
 
 from app import main
 from app.db import SessionLocal
-from app.domain_models import AuditLog, ExtractedField, ReviewCase, ReviewChange
+from app.domain_models import AuditLog, ExtractedField, ExtractionRun, ReviewCase, ReviewChange
 from app.models import Document
 from app.worker import process_one
 from tests.authz_world import INVOICE_1, bearer, build_world, invoice, upload
@@ -138,6 +138,38 @@ def test_reviewer_cannot_skip_requester_triage(api, world):
     correction = api.patch(f"/documents/{document_id}/fields/{field_id}",
                            json={"value": "1", "reason": "Bỏ qua Requester"}, headers=bearer("rev-a"))
     assert correction.status_code == 409
+
+
+def test_manager_can_reprocess_unknown_classification_without_overwriting_history(api, world):
+    document_id = world["doc_req_a"]
+    with SessionLocal() as db:
+        run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == document_id)
+                        .order_by(ExtractionRun.started_at.desc()).limit(1))
+        assert run is not None
+        run.metadata_json = {**(run.metadata_json or {}), "document_type": "unknown"}
+        db.commit()
+        old_run_id = run.id
+
+    denied = api.post(f"/documents/{document_id}/reprocess", headers=bearer("req-a"))
+    assert denied.status_code == 403
+
+    response = api.post(f"/documents/{document_id}/reprocess", headers=bearer("mgr-a"))
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["document_id"] == document_id
+    assert body["status"] == "queued" and body["created"] is True
+    assert body["attempt_no"] == 2
+
+    duplicate = api.post(f"/documents/{document_id}/reprocess", headers=bearer("mgr-a"))
+    assert duplicate.status_code == 200
+    assert duplicate.json()["job_id"] == body["job_id"]
+    assert duplicate.json()["created"] is False
+
+    with SessionLocal() as db:
+        runs = list(db.scalars(select(ExtractionRun).where(ExtractionRun.document_id == document_id)))
+        assert len(runs) == 1 and runs[0].id == old_run_id
+    events = _audits(body["job_id"], "document_reprocess_requested")
+    assert events
 
 
 def test_requester_invalid_extraction_routes_to_reviewer_correction(api, world):
