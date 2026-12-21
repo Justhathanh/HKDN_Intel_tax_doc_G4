@@ -5,7 +5,7 @@ const id = encodeURIComponent;
 export const TRIAGE_OPTIONS = [
   ["ACCEPT", "Xác nhận tiếp nhận"],
   ["DUPLICATE", "Trùng chứng từ"],
-  ["INVALID", "Không hợp lệ / không đọc được"],
+  ["INVALID", "Lỗi trích xuất – cần Reviewer kiểm tra"],
   ["IRRELEVANT", "Không liên quan"],
   ["NEEDS_RESUBMISSION", "Yêu cầu bổ sung / gửi lại"],
 ];
