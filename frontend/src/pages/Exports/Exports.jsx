@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { apiRequest } from "../../services/api";
-import { createExport, downloadExport } from "../../services/exportService";
+import { createExport, downloadExport, listExports } from "../../services/exportService";
 import "../../styles/managerApproval.css";
 
 const APPROVED = "APPROVED";
@@ -11,6 +11,7 @@ export default function Exports({ me }) {
   const [batchId, setBatchId] = useState("");
   const [format, setFormat] = useState("csv");
   const [jobs, setJobs] = useState([]);
+  const [loadingJobs, setLoadingJobs] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -58,7 +59,7 @@ export default function Exports({ me }) {
     setBusy(true); setError(""); setNotice("");
     try {
       const job = await createExport(batchId, format);
-      setJobs((current) => [job, ...current]);
+      setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
       if (job.status !== "completed") throw new Error(job.error_message || "Export chưa hoàn tất.");
       setNotice(`Đã tạo Export Job. ${job.document_ids?.length || 0} chứng từ được đưa vào tệp.`);
     } catch (err) { setError(err.message || "Không thể tạo export."); }
@@ -71,6 +72,16 @@ export default function Exports({ me }) {
       await downloadExport(job.id, `THTAX-${job.id}.${extension}`);
     } catch (err) { setError(err.message || "Không thể tải export."); }
   }
+
+  useEffect(() => {
+    let active = true;
+    if (!batchId) { setJobs([]); return undefined; }
+    setLoadingJobs(true);
+    listExports(batchId).then((rows) => { if (active) setJobs(rows || []); })
+      .catch((err) => { if (active) setError(err.message || "Không tải được lịch sử Export Job."); })
+      .finally(() => { if (active) setLoadingJobs(false); });
+    return () => { active = false; };
+  }, [batchId]);
 
   const selected = batches.find((item) => item.id === batchId);
   return <section className="manager-approval">
@@ -100,8 +111,8 @@ export default function Exports({ me }) {
         </button>
       </>}
     </div>
-    <div className="panel"><h2>Export Job trong phiên hiện tại</h2>
-      {!jobs.length ? <p className="empty">Chưa tạo Export Job trong phiên này.</p> :
+    <div className="panel"><h2>Lịch sử Export Job</h2>
+      {loadingJobs ? <p className="empty">Đang tải lịch sử Export...</p> : !jobs.length ? <p className="empty">Batch này chưa có Export Job.</p> :
         <div className="manager-approval-table-wrap"><table className="manager-approval-table">
           <thead><tr><th>Export ID</th><th>Batch</th><th>Định dạng</th><th>Trạng thái</th><th>Số chứng từ</th><th>SHA-256</th><th></th></tr></thead>
           <tbody>{jobs.map((job) => <tr key={job.id}><td>{job.id}</td><td>{job.batch_id}</td><td>{job.format}</td>
