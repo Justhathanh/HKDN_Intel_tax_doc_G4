@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, TaxEntity
+from .ownership import OwnershipMismatch, assert_invoice_ownership
 from .field_validation import save_field_validations
 from .jobs import JobError
 from .models import Client, Document, ProcessingJob
@@ -280,6 +281,18 @@ def _process_pdf(
             db.flush()
             raise JobError(err.code) from err
 
+    # Ownership must be decided before save_pdf_text_result writes page_text or fields.
+    if ocr_results:
+        ownership_parse = parse_invoice_ocr_results([ocr_results[p] for p in sorted(ocr_results)])
+    elif any(page.has_text_layer for page in result.pages):
+        ownership_parse = parse_invoice_pdf_text_results(result.pages)
+    else:
+        ownership_parse = None
+    if ownership_parse is not None:
+        assert_invoice_ownership(
+            db, document, ownership_parse.field("seller_tax_id"), ownership_parse.field("buyer_tax_id")
+        )
+
     save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ocr_results:
         return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}"
@@ -317,6 +330,9 @@ def _process_image(
     is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
     ocr_parse = parse_invoice_ocr_results([ocr_page])
+    assert_invoice_ownership(
+        db, document, ocr_parse.field("seller_tax_id"), ocr_parse.field("buyer_tax_id")
+    )
     needs_review = (
         (ocr_page.confidence is not None and ocr_page.confidence < threshold)
         or is_blurry
@@ -436,6 +452,9 @@ def extract_processor(
                              finished_at=_now(), error_code=err.code))
         db.flush()
         raise JobError(err.code) from err
+    assert_invoice_ownership(
+        db, document, result.field("seller_tax_id"), result.field("buyer_tax_id")
+    )
     run = save_xml_result(db, job, document, result)
     save_field_validations(db, run)  # G4T-29: kiểm tra từng trường, không sửa giá trị gốc
     return f"{PARSER_NAME} {PARSER_VERSION}"
