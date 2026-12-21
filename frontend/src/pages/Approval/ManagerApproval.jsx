@@ -19,14 +19,19 @@ function ManagerDocumentDetail({ document, onClose }) {
     let active = true;
     let objectUrl = "";
     const controller = new AbortController();
-    Promise.all([
+    Promise.allSettled([
       getDocumentReview(document.document_id),
       getDocumentOriginal(document.document_id, controller.signal),
-    ]).then(([review, blob]) => {
+    ]).then(([reviewResult, originalResult]) => {
       if (!active) return;
-      objectUrl = URL.createObjectURL(blob);
-      setOriginalUrl(objectUrl);
-      setDetail(review);
+      if (reviewResult.status === "rejected") throw reviewResult.reason;
+      if (originalResult.status === "fulfilled") {
+        objectUrl = URL.createObjectURL(originalResult.value);
+        setOriginalUrl(objectUrl);
+      } else {
+        setError("Không tải được bản gốc để xem trước: " + messageOf(originalResult.reason));
+      }
+      setDetail(reviewResult.value);
     }).catch((err) => {
       if (active) setError(messageOf(err));
     }).finally(() => {
