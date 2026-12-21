@@ -47,6 +47,8 @@ ID_ROUTES = {
         "patch", f"/documents/{t['document']}/fields/{t['job']}", {"json": {"value": "1", "reason": "x"}}),
     ("POST", "/documents/{document_id}/submit-review"): lambda t: (
         "post", f"/documents/{t['document']}/submit-review", {"json": {"outcome": "WAITING_MANAGER_APPROVAL"}}),
+    ("POST", "/documents/{document_id}/ready-for-review"): lambda t: (
+        "post", f"/documents/{t['document']}/ready-for-review", {"json": {"reason": "Đã đối chiếu bản gốc"}}),
     # G4T-33: Manager duyệt / trả hồ sơ
     ("GET", "/batches/{batch_id}/approval-summary"): lambda t: ("get", f"/batches/{t['batch']}/approval-summary", {}),
     ("GET", "/batches/{batch_id}/approvals"): lambda t: ("get", f"/batches/{t['batch']}/approvals", {}),
@@ -64,6 +66,7 @@ OWN_PATH_TESTED_ELSEWHERE = {
     ("POST", "/clients/{client_id}/entities"): "chỉ administrator; test ở test_tax_entities.py",
     ("PATCH", "/documents/{document_id}/fields/{field_id}"): "role reviewer; test ở test_review_workflow.py",
     ("POST", "/documents/{document_id}/submit-review"): "role reviewer; test ở test_review_workflow.py",
+    ("POST", "/documents/{document_id}/ready-for-review"): "role reviewer; test ở test_review_workflow.py",
     ("POST", "/batches/{batch_id}/approve"): "cần hồ sơ đã review; test ở test_approval.py",
     ("POST", "/batches/{batch_id}/return"): "cần hồ sơ đã review; test ở test_approval.py",
 }
