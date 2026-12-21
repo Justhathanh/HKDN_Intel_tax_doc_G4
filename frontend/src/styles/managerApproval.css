@@ -1,0 +1,27 @@
+.manager-approval { display: grid; gap: 1rem; }
+.manager-approval-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.manager-approval-heading h1 { margin: 0.2rem 0; }
+.manager-approval-filters { display: grid; grid-template-columns: repeat(3, minmax(180px, 1fr)); gap: 1rem; }
+.manager-approval-filters label, .manager-approval-actions label { display: grid; gap: 0.4rem; }
+.manager-approval-filters select, .manager-approval-actions textarea { width: 100%; box-sizing: border-box; }
+.manager-approval-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
+.manager-approval-counts .panel { display: grid; gap: 0.4rem; }
+.manager-approval-counts span { color: var(--muted, #64748b); }
+.manager-approval-counts strong { font-size: 1.6rem; }
+.manager-approval-table-wrap { width: 100%; overflow-x: auto; }
+.manager-approval-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+.manager-approval-table th, .manager-approval-table td { padding: 0.75rem; border-bottom: 1px solid var(--border-color, #e2e8f0); text-align: left; vertical-align: top; }
+.manager-approval-table td small { display: block; margin-top: 0.25rem; overflow-wrap: anywhere; color: var(--muted, #64748b); }
+.manager-error { color: #b91c1c !important; }
+.manager-warning { color: #a16207 !important; }
+.manager-eligible { color: #15803d; font-weight: 600; }
+.manager-ineligible { color: #b91c1c; font-weight: 600; }
+.manager-approval-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem 1rem; align-items: end; margin-top: 1rem; }
+.manager-approval-actions label:nth-of-type(2) { grid-column: 1; }
+.manager-approval-actions button { white-space: nowrap; }
+@media (max-width: 760px) {
+  .manager-approval-filters, .manager-approval-counts { grid-template-columns: minmax(0, 1fr); }
+  .manager-approval-heading { flex-direction: column; }
+  .manager-approval-actions { grid-template-columns: minmax(0, 1fr); }
+  .manager-approval-actions label:nth-of-type(2) { grid-column: auto; }
+}
