@@ -54,3 +54,12 @@
 - Treat upload outcome, current processing state, Requester decision, Reviewer decision, and Manager approval as distinct state dimensions.
 - Prefer additive migrations and explicit state transitions.
 - Add regression tests before changing OCR, parser, ownership, queue, and deletion behavior.
+
+
+## 7. Document classification and type-aware validation
+- The current structured parser recognizes explicit fee receipts as `fee_receipt` and explicit invoices as `invoice`.
+- Documents without sufficient textual evidence are stored as `unknown`; they must not silently inherit the invoice schema.
+- Unknown documents carry a blocking `document_type_identified` finding and remain in `needs_review` until a human handles them.
+- Fee receipts use receipt-specific required fields (`receipt_number`, `issue_date`, `seller_name`, `gross_total`); invoice-only fields such as `invoice_number` and `invoice_series` are not required.
+- Requester sees the detected type. An uncertain extraction can be sent to Reviewer with the INVALID / needs-correction decision; ACCEPT remains blocked by blocking validations or warnings.
+- Adding additional document families requires an explicit parser/schema/validation/test set. Do not infer legal validity from text classification alone.
