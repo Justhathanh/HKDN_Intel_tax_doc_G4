@@ -30,11 +30,11 @@ from . import review
 from .approval_api import _batch_documents, _exception_reason
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
-from .authz import EXPORT_CREATE, batch_for, engagement_permissions
+from .authz import DOCUMENT_READ, EXPORT_CREATE, batch_for, engagement_permissions
 from .db import get_db
 from .domain_models import ApprovalRecord, ExportJob
 from .errors import ApiError
-from .models import Batch, Document
+from .models import Batch, Document, Submission
 from .review_api import _iso
 from .storage import OriginalExists
 
@@ -162,6 +162,17 @@ def _deny(db: Session, exc: ApiError, batch: Batch, user: User, data: dict | Non
 
 def _select_documents(db: Session, batch: Batch, user: User, body: ExportIn) -> tuple[list[Document], list[dict]]:
     docs = _batch_documents(db, batch)
+    # Requester chỉ được export các hồ sơ do chính mình gửi trong batch; Manager có thể export toàn engagement.
+    perms = engagement_permissions(user, batch.client_id, batch.engagement_id)
+    if DOCUMENT_READ not in perms:
+        own_ids = set(db.scalars(
+            select(Submission.document_id).where(
+                Submission.batch_id == batch.id,
+                Submission.actor == user.name,
+                Submission.document_id.is_not(None),
+            )
+        ))
+        docs = {document_id: doc for document_id, doc in docs.items() if document_id in own_ids}
     if body.document_ids is None:
         included = [d for d in docs.values() if d.review_status == review.APPROVED]
         excluded = [{"document_id": d.id, "reason": _exception_reason(d) or (d.review_status or "not_reviewed").lower()}
@@ -236,6 +247,9 @@ def _export_for(db: Session, user: User, export_id: str) -> ExportJob:
     if EXPORT_CREATE not in perms:
         reject_with_audit(db, ApiError("forbidden"), client_id=job.client_id, entity_type="export_job",
                           entity_id=job.id, action="export_downloaded", actor=user.name)
+    # Requester chỉ được xem/tải Export Job do chính mình tạo; Manager được xem toàn engagement.
+    if DOCUMENT_READ not in perms and job.requested_by != user.name:
+        raise ApiError("not_found")
     return job
 
 
