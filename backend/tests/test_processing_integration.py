@@ -163,7 +163,7 @@ def test_e2e_queue_handoff_and_worker_execution_success(api):
 
 def test_batch_upload_multiple_documents_asynchronous_queue(api):
     """3. Nộp nhiều tài liệu cùng một lô: mỗi file nhận 201 ngay và hàng đợi xử lý tuần tự."""
-    _, batch_id, headers = _create_client_and_batch(api, tax_id="0318991122")
+    _, batch_id, headers = _create_client_and_batch(api, tax_id="0108877665")
 
     doc_ids = []
     # Nộp 3 file khác nhau vào cùng 1 lô
@@ -205,7 +205,7 @@ def test_batch_upload_multiple_documents_asynchronous_queue(api):
 
 def test_worker_state_transitions_during_execution(api):
     """4. Kiểm tra máy trạng thái (State Machine): queued -> running (có lease lock) -> succeeded."""
-    _, batch_id, headers = _create_client_and_batch(api, tax_id="0401882233")
+    _, batch_id, headers = _create_client_and_batch(api, tax_id="0108877665")
 
     up_res = api.post(
         f"/batches/{batch_id}/documents",

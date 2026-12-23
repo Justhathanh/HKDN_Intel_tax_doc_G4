@@ -6,13 +6,13 @@ Nguyên tắc (chốt trong "Kế hoạch Sprint 4 THTAX", 15/12):
   `triage_decision`, `review_queue`, `review_status`.
 - G4T-98 KHÔNG cài lại quy tắc validation: chỉ đọc kết quả của G4T-29 (`field_validations`) và G4T-30
   (`document_validations`). Sau khi Reviewer sửa trường thì gọi lại đúng các hàm của G4T-29/G4T-30.
-- Queue là truy vấn trên DB (không dùng RabbitMQ/Kafka). Định tuyến:
-    1. Job trích xuất cuối cùng vào dead_letter, hoặc lần trích xuất thất bại -> PROCESSING_ERROR.
-    2. Có kiểm tra chặn (failed), cảnh báo (warning), trường needs_review/conflict, chứng từ chưa được kiểm tra
-       mức tài liệu (PDF/ảnh ở Sprint 4) hoặc không có trường nào để kiểm tra -> NEEDS_CORRECTION.
-    3. Không còn gì ở trên -> READY_FOR_REVIEW.
-    4. Triage DUPLICATE / INVALID / IRRELEVANT: không vào queue. NEEDS_RESUBMISSION: trả về Requester.
-- Chưa có quyết định triage được coi như ACCEPT (file đã qua kiểm tra an toàn lúc upload).
+- Queue là truy vấn trên DB (không dùng RabbitMQ/Kafka). Worker chỉ chạy extraction và ghi kết quả; không tự đưa hồ sơ vào hàng Reviewer.
+- Sau khi extraction hoàn tất, Requester phải chọn một quyết định:
+    1. ACCEPT (UI: Sẵn sàng tiếp nhận) -> READY_FOR_REVIEW.
+    2. INVALID (UI: Sai dữ liệu, kèm field_name + lý do) -> NEEDS_CORRECTION.
+    3. DUPLICATE / IRRELEVANT: không vào Reviewer queue. NEEDS_RESUBMISSION: trả về Requester.
+- PROCESSING_ERROR dành cho lỗi kỹ thuật / extraction thất bại; không thể triage như một hóa đơn đã trích xuất thành công.
+- Validation vẫn được Reviewer sử dụng làm điều kiện chặn trước khi gửi Manager; Requester decision không thể bỏ qua validation.
 - Mọi lần đổi queue / trạng thái review đều ghi audit (G4T-95).
 """
 from dataclasses import dataclass
@@ -58,7 +58,7 @@ SUBMIT_OUTCOMES = (WAITING_MANAGER_APPROVAL, NEEDS_RESUBMISSION, PROCESSING_RETR
 
 # Đã qua Reviewer: kết quả xử lý lại không tự đổi queue nữa, phải đi qua Manager (G4T-33) trả về.
 LOCKED_REVIEW_STATUSES = frozenset({WAITING_MANAGER_APPROVAL, APPROVED})
-NO_QUEUE_TRIAGE = frozenset({DUPLICATE, INVALID, IRRELEVANT, NEEDS_RESUBMISSION})
+NO_QUEUE_TRIAGE = frozenset({DUPLICATE, IRRELEVANT, NEEDS_RESUBMISSION})
 
 # field_status sau khi Reviewer sửa: giá trị đã được người xác nhận
 CORRECTED_STATUS = "present"
@@ -164,9 +164,7 @@ def summarize_validation(db: Session, document: Document, run: ExtractionRun) ->
 # ---------------------------------------------------------------- định tuyến queue
 
 def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
-    """Queue đúng theo dữ liệu hiện tại và lý do ngắn (ghi vào audit, không chứa dữ liệu chứng từ)."""
-    if document.triage_decision in NO_QUEUE_TRIAGE:
-        return None, f"triage_{document.triage_decision.lower()}"
+    """Định tuyến sau khi extraction hoàn tất và Requester đã xác nhận kết quả."""
     job = latest_job(db, document.id)
     if job is not None and job.status == jobs.JobStatus.DEAD_LETTER:
         return PROCESSING_ERROR, "job_dead_letter"
@@ -175,16 +173,24 @@ def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
     run = latest_run(db, document.id)
     if run is None or run.status == "failed":
         return PROCESSING_ERROR, "extraction_failed"
-    if run.status != "succeeded":  # ví dụ PDF chưa OCR (needs_ocr): cần người nhập / kiểm tra
-        return NEEDS_CORRECTION, f"extraction_{run.status}"
-    summary = summarize_validation(db, document, run)
-    if summary.blocking:
-        return NEEDS_CORRECTION, "validation_blocking"
-    if summary.warnings:
-        return NEEDS_CORRECTION, "validation_warning"
-    if summary.document_verdict != "passed":
-        return NEEDS_CORRECTION, f"document_validation_{summary.document_verdict}"
-    return READY_FOR_REVIEW, "validation_passed"
+    if run.status != "succeeded":
+        return PROCESSING_ERROR, f"extraction_{run.status}"
+    fields = run_fields(db, run)
+    if not any(field.field_name != "page_text" for field in fields):
+        return PROCESSING_ERROR, "structured_fields_missing"
+
+    # Không đưa tài liệu vào hàng Reviewer trước khi Requester kiểm tra extraction.
+    if document.triage_decision is None:
+        return None, "awaiting_requester_decision"
+    if document.triage_decision in NO_QUEUE_TRIAGE:
+        return None, f"triage_{document.triage_decision.lower()}"
+    if document.triage_decision == INVALID:
+        return NEEDS_CORRECTION, "requester_flagged_extraction"
+    if document.triage_decision == ACCEPT:
+        # Requester xác nhận đã kiểm tra kết quả trích xuất.
+        # Reviewer vẫn phải xử lý mọi blocker/warning trước khi gửi Manager.
+        return READY_FOR_REVIEW, "requester_confirmed_extraction"
+    return None, "awaiting_requester_decision"
 
 
 def set_review_state(db: Session, document: Document, *, actor: str, action: str,
@@ -245,7 +251,10 @@ def revalidate(db: Session, document: Document, run: ExtractionRun) -> int:
     revision = max(old_field_rev or 0, old_doc_rev or 0) + 1
 
     by_name = {f.field_name: f for f in fields}
-    for check in validate_fields([effective_view(f) for f in fields]):
+    for check in validate_fields(
+        [effective_view(f) for f in fields],
+        document_type=(run.metadata_json or {}).get("document_type"),
+    ):
         field = by_name.get(check.field_name)
         if field is None:
             continue

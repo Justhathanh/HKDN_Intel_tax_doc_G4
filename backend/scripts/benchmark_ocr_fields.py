@@ -22,7 +22,7 @@ from sqlalchemy.orm import sessionmaker  # noqa: E402
 from app import db as app_db  # noqa: E402
 from app import worker as app_worker  # noqa: E402
 from app.db import Base  # noqa: E402
-from app.domain_models import ExtractedField, ExtractionRun  # noqa: E402
+from app.domain_models import ExtractedField, ExtractionRun, TaxEntity  # noqa: E402
 from app.extraction import extract_processor  # noqa: E402
 from app.models import Batch, Client, Document, Engagement, ProcessingJob  # noqa: E402
 from app.ocr_handler import OcrPageResult, is_ocr_available  # noqa: E402
@@ -194,7 +194,9 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
     skipped_files: list[str] = []
     for name, meta in files_map.items():
         gt_fields = meta.get("fields", {})
-        if not gt_fields:
+        if not gt_fields or meta.get("expected_document_type", "INVOICE") != "INVOICE":
+            # G4T-96 measures invoice-field OCR. Non-invoice tax notices/receipts
+            # belong to a different parser and must not be benchmarked as invoices.
             skipped_files.append(name)
             continue
         rel = meta.get("relative_path", name)
@@ -254,6 +256,7 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
                 if fixture_backend is not None:
                     fixture_backend.set_current(meta)
 
+                gt_fields = meta.get("fields", {})
                 file_path = Path(meta["_resolved_path"])
                 raw_bytes = file_path.read_bytes()
                 suffix = file_path.suffix.lower()
@@ -261,10 +264,32 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
 
                 sha = hashlib.sha256(raw_bytes).hexdigest()
                 with SessionLocal() as db:
-                    client = db.scalar(select(Client).where(Client.tax_id == "0312345678"))
+                    # Bind the benchmark tenant to a tax ID evidenced by this invoice.
+                    # Prefer buyer, then seller; use a deterministic fallback for fixtures
+                    # that intentionally omit both parties.
+                    benchmark_tax_id = (
+                        str(gt_fields.get("buyer_tax_id") or gt_fields.get("seller_tax_id") or "0401882233")
+                    )
+                    client = db.scalar(select(Client).where(Client.tax_id == benchmark_tax_id))
                     if client is None:
-                        client = Client(name="Benchmark Tenant", tax_id="0312345678")
+                        client = Client(name=f"Benchmark Tenant {idx}", tax_id=benchmark_tax_id)
                         db.add(client)
+                        db.flush()
+
+                    entity = db.scalar(
+                        select(TaxEntity).where(
+                            TaxEntity.client_id == client.id,
+                            TaxEntity.tax_id == benchmark_tax_id,
+                        )
+                    )
+                    if entity is None:
+                        entity = TaxEntity(
+                            client_id=client.id,
+                            tax_id=benchmark_tax_id,
+                            legal_name=f"Benchmark Entity {idx}",
+                            is_active=True,
+                        )
+                        db.add(entity)
                         db.flush()
 
                     eng = db.scalar(select(Engagement).where(Engagement.client_id == client.id))
@@ -275,6 +300,7 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
 
                     batch = Batch(
                         client_id=client.id,
+                        entity_id=entity.id,
                         engagement_id=getattr(eng, "id", "ENG-BENCH"),
                         created_by="g4t96-benchmark",
                     )
@@ -288,6 +314,7 @@ def run_worker_benchmark(gt_path: Path, mode: str = "auto") -> dict:
 
                     doc = Document(
                         client_id=client.id,
+                        entity_id=entity.id,
                         batch_id=batch.id,
                         original_name=file_path.name,
                         mime_type=mime,

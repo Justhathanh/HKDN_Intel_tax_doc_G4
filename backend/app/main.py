@@ -501,7 +501,7 @@ def list_submissions(
     ) or 0
 
     rows = db.execute(
-        select(Submission, Document.status)
+        select(Submission, Document.status, Document.review_status)
         .join(Batch, Batch.id == Submission.batch_id)
         .outerjoin(Document, Submission.document_id == Document.id)
         .where(scope)
@@ -521,13 +521,14 @@ def list_submissions(
             "reason": submission.reason,
             "document_id": submission.document_id,
             "status": status,
+            "review_status": review_status,
             "uploaded_by": submission.actor,
             "received_at": _iso(submission.received_at),
         }
-        for submission, status in rows
+        for submission, status, review_status in rows
     ]
 
-    for sub, _ in rows:
+    for sub, _, _ in rows:
         audit.record(db, client_id=sub.client_id, actor=user.name, cid=cid,
                      action="submission_accessed", entity_type="submission", entity_id=sub.id,
                      document_id=sub.document_id, batch_id=sub.batch_id)
@@ -539,6 +540,36 @@ def list_submissions(
         offset=offset,
         items=items,
     )
+
+
+@app.delete("/submissions/{submission_id}", status_code=204, responses=_errors(401, 403, 404, 409))
+def delete_rejected_submission(submission_id: str, db: Session = Depends(get_db),
+                               user: User = Depends(current_user)):
+    """Xóa an toàn upload bị từ chối kỹ thuật; không xóa Document đã được tạo/tiếp nhận."""
+    sub = db.get(Submission, submission_id)
+    if sub is None:
+        raise ApiError("not_found")
+    try:
+        batch, _ = batch_for(db, user, sub.batch_id, DOCUMENT_UPLOAD)
+    except ApiError:
+        raise ApiError("not_found") from None
+    if batch.client_id != sub.client_id or sub.actor != user.name:
+        raise ApiError("not_found")
+    if sub.outcome != "rejected" or sub.document_id is not None:
+        reject_with_audit(
+            db, ApiError("submission_not_deletable"), client_id=sub.client_id,
+            entity_type="submission", entity_id=sub.id, action="submission_deleted", actor=user.name,
+        )
+    cid = add_audit(
+        db, client_id=sub.client_id, entity_type="submission", entity_id=sub.id,
+        action="submission_deleted", actor=user.name,
+        data={"batch_id": sub.batch_id, "reason_code": sub.reason or "technical_rejection"},
+    )
+    db.delete(sub)
+    db.commit()
+    log_audit(action="submission_deleted", outcome="success", entity_type="submission",
+              entity_id=submission_id, correlation_id=cid)
+    return Response(status_code=204)
 
 
 def _access_document(db, user, document_id, cid, action):
@@ -633,47 +664,6 @@ def get_document(document_id: str, response: Response, db: Session = Depends(get
     _document_access_event(db, doc, user, cid, "document_accessed")
     response.headers["X-Correlation-ID"] = cid
     return _visible_doc_out(db, user, doc)
-
-
-@app.get("/documents/{document_id}/status", response_model=DocumentStatusOut, responses=_errors(401, 404))
-def get_document_status(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Trạng thái xử lý hiện tại, lỗi gần nhất (nếu có) và lịch sử chuyển trạng thái của tài liệu (G4T-5)."""
-    doc = document_for(db, user, document_id)
-    events = db.scalars(
-        select(StateEvent)
-        .where(StateEvent.document_id == doc.id)
-        .order_by(StateEvent.at.asc(), StateEvent.id.asc())
-    ).all()
-    latest_job = db.scalar(
-        select(ProcessingJob)
-        .where(ProcessingJob.document_id == doc.id)
-        .order_by(ProcessingJob.attempt_no.desc(), ProcessingJob.created_at.desc())
-        .limit(1)
-    )
-    latest_error = None
-    if latest_job is not None and latest_job.error_code:
-        latest_error = JobErrorOut(
-            code=latest_job.error_code,
-            message=latest_job.error_message or "",
-            retryable=bool(latest_job.error_retryable),
-        )
-    return DocumentStatusOut(
-        document_id=doc.id,
-        status=doc.status,
-        latest_job_status=latest_job.status if latest_job else None,
-        latest_error=latest_error,
-        events=[
-            StateEventOut(
-                id=ev.id,
-                from_state=ev.from_state,
-                to_state=ev.to_state,
-                actor=ev.actor,
-                reason=ev.reason,
-                at=_iso(ev.at),
-            )
-            for ev in events
-        ],
-    )
 
 
 @app.get("/documents/{document_id}/status", response_model=DocumentStatusOut, responses=_errors(401, 404))

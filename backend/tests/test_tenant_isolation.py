@@ -25,6 +25,7 @@ ID_ROUTES = {
                                                        {"files": {"file": ("kiem_tra.xml", NEUTRAL_XML)},
                                                         "headers": {"Idempotency-Key": str(uuid.uuid4())}}),
     ("GET", "/batches/{batch_id}/manifest"): lambda t: ("get", f"/batches/{t['batch']}/manifest", {}),
+    ("DELETE", "/submissions/{submission_id}"): lambda t: ("delete", f"/submissions/{t['document']}", {}),
     ("GET", "/documents/{document_id}"): lambda t: ("get", f"/documents/{t['document']}", {}),
     ("GET", "/documents/{document_id}/status"): lambda t: ("get", f"/documents/{t['document']}/status", {}),
     ("GET", "/documents/{document_id}/extraction"): lambda t: ("get", f"/documents/{t['document']}/extraction", {}),
@@ -47,6 +48,8 @@ ID_ROUTES = {
         "patch", f"/documents/{t['document']}/fields/{t['job']}", {"json": {"value": "1", "reason": "x"}}),
     ("POST", "/documents/{document_id}/submit-review"): lambda t: (
         "post", f"/documents/{t['document']}/submit-review", {"json": {"outcome": "WAITING_MANAGER_APPROVAL"}}),
+    ("POST", "/documents/{document_id}/ready-for-review"): lambda t: (
+        "post", f"/documents/{t['document']}/ready-for-review", {"json": {"reason": "Đã đối chiếu bản gốc"}}),
     # G4T-33: Manager duyệt / trả hồ sơ
     ("GET", "/batches/{batch_id}/approval-summary"): lambda t: ("get", f"/batches/{t['batch']}/approval-summary", {}),
     ("GET", "/batches/{batch_id}/approvals"): lambda t: ("get", f"/batches/{t['batch']}/approvals", {}),
@@ -57,6 +60,7 @@ ID_ROUTES = {
     # G4T-60: xem và tải export
     ("GET", "/exports/{export_id}"): lambda t: ("get", f"/exports/{t['export']}", {}),
     ("GET", "/exports/{export_id}/download"): lambda t: ("get", f"/exports/{t['export']}/download", {}),
+    ("POST", "/documents/{document_id}/reprocess"): lambda t: ("post", f"/documents/{t['document']}/reprocess", {}),
 }
 # API mà engagement_manager không phải role thực hiện (Reviewer sửa / gửi), hoặc cần dữ liệu chuẩn bị trước:
 # vẫn test cách ly khách hàng ở trên, còn đường thành công nằm ở file test riêng.
@@ -64,6 +68,9 @@ OWN_PATH_TESTED_ELSEWHERE = {
     ("POST", "/clients/{client_id}/entities"): "chỉ administrator; test ở test_tax_entities.py",
     ("PATCH", "/documents/{document_id}/fields/{field_id}"): "role reviewer; test ở test_review_workflow.py",
     ("POST", "/documents/{document_id}/submit-review"): "role reviewer; test ở test_review_workflow.py",
+    ("POST", "/documents/{document_id}/ready-for-review"): "role reviewer; test ở test_review_workflow.py",
+    ("POST", "/documents/{document_id}/reprocess"): "chỉ Manager; kiểm thử nghiệp vụ riêng",
+    ("DELETE", "/submissions/{submission_id}"): "chỉ xóa upload technical reject của chính người gửi; test riêng",
     ("POST", "/batches/{batch_id}/approve"): "cần hồ sơ đã review; test ở test_approval.py",
     ("POST", "/batches/{batch_id}/return"): "cần hồ sơ đã review; test ở test_approval.py",
 }
@@ -88,6 +95,7 @@ NO_TENANT_ROUTES = {
     ("GET", "/documents"): "tự lọc theo quyền trước phân trang; test ở test_security_sprint4.py",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
     ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
+    ("GET", "/exports"): "tự giới hạn theo engagement và người tạo Export Job",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
 }
 NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
@@ -105,6 +113,8 @@ def world(api):
     ok2 = r.json()["document_id"]
     while process_one(SessionLocal, main.store, worker_id="w-isolation"):
         pass
+    assert api.post(f"/batches/{w['batch_a1']}/documents/{ok2}/triage", json={"decision": "ACCEPT"},
+                    headers=bearer("req-a2")).status_code == 200
     assert api.post(f"/documents/{ok2}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                     headers=bearer("rev-a")).status_code == 200
     assert api.post(f"/batches/{w['batch_a1']}/approve", json={"document_ids": [ok2]},
@@ -156,10 +166,14 @@ def test_other_tenant_looks_like_missing(api, world, route):
     assert (cross.status_code, cross.json()) == (missing.status_code, missing.json())
 
 
-@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - set(OWN_PATH_TESTED_ELSEWHERE)) + sorted(BODY_CLIENT_ROUTES))
+@pytest.mark.parametrize("route", sorted(set(ID_ROUTES) - set(OWN_PATH_TESTED_ELSEWHERE))
+                         + sorted(set(BODY_CLIENT_ROUTES) - {("POST", "/batches")}))
 def test_own_ids_are_allowed(api, world, route):
     _, a = world
-    r = _call(api, bearer("mgr-a"), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
+    # Upload and triage belong to Requester; Manager is intentionally read/approve/export only.
+    user = "req-a" if route in {("POST", "/batches/{batch_id}/documents"),
+                                ("POST", "/batches/{batch_id}/documents/{document_id}/triage")} else "mgr-a"
+    r = _call(api, bearer(user), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
     assert r.status_code in (200, 201), (route, r.status_code, r.text)
 
 
@@ -171,14 +185,14 @@ def test_user_without_any_role_sees_nothing(api, world, route):
 
 
 @pytest.mark.parametrize("route", sorted(set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES
-                                         | {("GET", "/jobs/dead-letter"), ("GET", "/me"), ("GET", "/clients"), ("GET", "/submissions"), ("GET", "/documents")}))
+                                         | {("GET", "/jobs/dead-letter"), ("GET", "/me"), ("GET", "/clients"), ("GET", "/submissions"), ("GET", "/documents"), ("GET", "/exports")}))
 def test_requires_login(api, world, route):
     _, a = world
     method, path = route
     url = path.replace("{grant_id}", "1")
     for key, value in (("{client_id}", a["client"]), ("{batch_id}", a["batch"]),
                        ("{document_id}", a["document"]), ("{job_id}", a["job"]), ("{engagement_id}", "E1"),
-                       ("{queue}", "READY_FOR_REVIEW"), ("{field_id}", a["job"]),
+                       ("{queue}", "READY_FOR_REVIEW"), ("{submission_id}", a["document"]), ("{field_id}", a["job"]),
                        ("{export_id}", a.get("export", a["job"]))):
         url = url.replace(key, value)
     r = api.request(method, url)

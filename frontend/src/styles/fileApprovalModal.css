@@ -62,3 +62,51 @@
   .g97-body > section { max-height: none; border-right: 0; border-bottom: 1px solid #e2e8f0; }
   .g97-dialog .g97-head { align-items: flex-start; flex-direction: column; }
 }
+
+
+.g97-file-row {
+  display: flex;
+  align-items: stretch;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+.g97-file-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 0 0 auto;
+  font-size: 0.8rem;
+}
+.g97-file-row .g97-file {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.g97-extracted-fields {
+  overflow-x: auto;
+  margin: 1rem 0;
+}
+.g97-extracted-fields table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.g97-extracted-fields th,
+.g97-extracted-fields td {
+  padding: 0.4rem;
+  border: 1px solid var(--border-color, #d1d5db);
+  text-align: left;
+  vertical-align: top;
+}
+.g97-extracted-fields td code {
+  overflow-wrap: anywhere;
+}
+
+
+.g97-info dd { white-space: pre-line; }
+.g97-field-issues { display: grid; gap: 0.65rem; max-height: 260px; overflow: auto; padding: 0.65rem; border: 1px solid #dbe3ee; border-radius: 8px; }
+.g97-field-issue { display: grid; grid-template-columns: minmax(150px, 0.8fr) minmax(180px, 1.2fr); align-items: center; gap: 0.6rem; }
+.g97-field-issue > label { display: flex; align-items: center; gap: 0.45rem; overflow-wrap: anywhere; }
+.g97-field-issue input:not([type="checkbox"]) { min-width: 0; width: 100%; box-sizing: border-box; }
+@media (max-width: 650px) {
+  .g97-field-issue { grid-template-columns: minmax(0, 1fr); }
+}

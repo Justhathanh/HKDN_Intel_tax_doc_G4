@@ -112,7 +112,8 @@ def _people(db: Session, document_id: str) -> tuple[set[str], set[str]]:
     """(người gửi hồ sơ, người review hồ sơ) để chặn tự duyệt."""
     submitters = set(db.scalars(select(Submission.actor).where(Submission.document_id == document_id)))
     reviewers = set(db.scalars(select(ReviewChange.actor).join(ReviewCase, ReviewCase.id == ReviewChange.review_case_id)
-                               .where(ReviewCase.document_id == document_id)))
+                               .where(ReviewCase.document_id == document_id,
+                                      ReviewChange.extracted_field_id.is_not(None))))
     reviewers |= set(db.scalars(select(ReviewCase.assigned_to).where(ReviewCase.document_id == document_id,
                                                                     ReviewCase.assigned_to.is_not(None))))
     return submitters, reviewers
@@ -122,8 +123,13 @@ def _ineligible_reason(db: Session, doc: Document, user: User) -> str | None:
     if doc.review_status != review.WAITING_MANAGER_APPROVAL:
         return "not_reviewed" if doc.review_status != review.APPROVED else "already_approved"
     run = review.latest_run(db, doc.id)
-    if run is None or review.summarize_validation(db, doc, run).blocking:
+    if run is None:
         return "validation_blocking"
+    summary = review.summarize_validation(db, doc, run)
+    if summary.blocking:
+        return "validation_blocking"
+    if summary.warnings:
+        return "validation_warning"
     submitters, reviewers = _people(db, doc.id)
     if user.name in submitters:
         return "self_submitted"
@@ -255,6 +261,14 @@ def return_documents(batch_id: str, body: ReturnIn, db: Session = Depends(get_db
         doc = docs[doc_id]
         db.add(ApprovalRecord(client_id=doc.client_id, document_id=doc.id, decision="returned", actor=user.name,
                               reason=reason))
+        # Expose Manager's return reason in the document review history so Requester / Reviewer
+        # can see why the document was sent back without granting access to the batch approval log.
+        case = ReviewCase(client_id=doc.client_id, document_id=doc.id,
+                          status="manager_returned", assigned_to=None)
+        db.add(case)
+        db.flush()
+        db.add(ReviewChange(review_case_id=case.id, extracted_field_id=None, field_name="__manager_note__",
+                            old_value=None, new_value=None, reason=reason, actor=user.name))
         review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=queue,
                                 status=status, reason=f"manager_returned_to_{body.to}", correlation_id=cid,
                                 data={"batch_id": batch.id})

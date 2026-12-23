@@ -82,7 +82,8 @@ def test_image_ocr_succeeds_and_saves_extracted_field(api):
         job = db.get(ProcessingJob, job_id)
         assert job.status == jobs.JobStatus.SUCCEEDED
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
-        assert run.status == "succeeded"
+        assert run.status == "needs_review"
+        assert run.metadata_json["document_type"] == "unknown"
         field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"))
         assert field.extraction_method == "ocr"
         assert float(field.confidence) == pytest.approx(0.94)
@@ -124,7 +125,7 @@ def test_mixed_pdf_uses_pdf_text_and_ocr_by_page(api):
 
     with SessionLocal() as db:
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id))
-        assert run.status == "succeeded"
+        assert run.status in {"succeeded", "needs_review"}
         fields = list(db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text")))
         by_page = {f.source_anchor["page_number"]: f for f in fields}
         assert by_page[1].extraction_method == "pdf_text"
@@ -243,7 +244,8 @@ def test_scan_pages_keep_order_and_original_bytes(api):
         run = db.scalar(select(ExtractionRun).where(
             ExtractionRun.document_id == doc_id, ExtractionRun.job_id == job_id,
         ))
-        assert run is not None and run.status == "succeeded"
+        assert run is not None and run.status == "needs_review"
+        assert run.metadata_json["document_type"] == "unknown"
         fields = db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id))
         pages = sorted((f.source_anchor["page_number"], f.raw_value) for f in fields)
         assert pages == [(1, "rectangular page"), (2, "square page")]

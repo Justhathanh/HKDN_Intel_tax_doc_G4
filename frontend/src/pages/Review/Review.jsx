@@ -5,6 +5,8 @@ import {
   REVIEW_QUEUES,
   getReviewQueue,
   getEngagementReviewStatus,
+  markReadyForReview,
+  submitReview,
 } from "../../services/reviewService";
 
 
@@ -29,6 +31,15 @@ const [batchError, setBatchError] = useState("");
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [selectedDocument, setSelectedDocument] = useState(null);
+  const [selectedForReady, setSelectedForReady] = useState([]);
+  const [readyReason, setReadyReason] = useState("Đã đối chiếu chứng từ gốc và xác nhận dữ liệu sau chỉnh sửa.");
+  const [readyBusy, setReadyBusy] = useState(false);
+  const [readyNotice, setReadyNotice] = useState("");
+  const [readyError, setReadyError] = useState("");
+  const [selectedForManager, setSelectedForManager] = useState([]);
+  const [managerBusy, setManagerBusy] = useState(false);
+  const [managerNotice, setManagerNotice] = useState("");
+  const [managerError, setManagerError] = useState("");
 
   const engagements = (me?.engagements || []).filter(
     (item) => item.roles?.includes("reviewer")
@@ -103,6 +114,15 @@ useEffect(() => {
 
 
   useEffect(() => {
+    setSelectedForReady([]);
+    setSelectedForManager([]);
+    setReadyNotice("");
+    setReadyError("");
+    setManagerNotice("");
+    setManagerError("");
+  }, [queue, batchId, clientId, engagementId]);
+
+  useEffect(() => {
     let active = true;
 
     async function loadQueue() {
@@ -143,6 +163,48 @@ useEffect(() => {
     };
   }, [queue, clientId, engagementId, batchId, offset, refresh]);
 
+  async function submitSelectedToManager() {
+    if (!selectedForManager.length || managerBusy) return;
+    const selected = [...selectedForManager];
+    setManagerBusy(true);
+    setManagerNotice("");
+    setManagerError("");
+    const submitted = [];
+    const failures = [];
+    try {
+      for (const documentId of selected) {
+        try {
+          await submitReview(documentId, "WAITING_MANAGER_APPROVAL", "");
+          submitted.push(documentId);
+        } catch (err) {
+          failures.push({ documentId, message: err.message || "Không thể gửi Manager" });
+        }
+      }
+      if (submitted.length) setManagerNotice("Đã gửi " + submitted.length + "/" + selected.length + " chứng từ sang Manager.");
+      if (failures.length) setManagerError(failures.map((item) => item.documentId + ": " + item.message).join(" • "));
+      setSelectedForManager(failures.map((item) => item.documentId));
+      setRefresh((value) => value + 1);
+    } finally {
+      setManagerBusy(false);
+    }
+  }
+
+  async function moveSelectedToReady() {
+    if (!selectedForReady.length || !readyReason.trim() || readyBusy) return;
+    setReadyBusy(true); setReadyNotice(""); setReadyError("");
+    let moved = 0;
+    const failures = [];
+    try {
+      for (const documentId of selectedForReady) {
+        try { await markReadyForReview(documentId, readyReason.trim()); moved += 1; }
+        catch (err) { failures.push(documentId + ": " + (err.message || "Không thể chuyển queue")); }
+      }
+      if (moved) setReadyNotice("Đã chuyển " + moved + "/" + selectedForReady.length + " hồ sơ sang Sẵn sàng xem xét.");
+      if (failures.length) setReadyError(failures.join(" • "));
+      setSelectedForReady([]);
+      setRefresh((value) => value + 1);
+    } finally { setReadyBusy(false); }
+  }
   return (
     <section className="review-workspace">
       <div className="review-heading">
@@ -286,6 +348,7 @@ useEffect(() => {
             <table className="review-table">
               <thead>
                 <tr>
+                  {(queue === "NEEDS_CORRECTION" || queue === "READY_FOR_REVIEW") && <th>Chọn</th>}
                   <th>Tên chứng từ</th>
                   <th>Trạng thái xử lý</th>
                   <th>Trạng thái kiểm duyệt</th>
@@ -298,6 +361,20 @@ useEffect(() => {
               <tbody>
                 {items.map((item) => (
                   <tr key={item.document_id}>
+                    {queue === "NEEDS_CORRECTION" && (
+                      <td><input type="checkbox" checked={selectedForReady.includes(item.document_id)}
+                        disabled={readyBusy}
+                        onChange={(event) => setSelectedForReady((current) => event.target.checked
+                          ? [...new Set([...current, item.document_id])]
+                          : current.filter((id) => id !== item.document_id))} /></td>
+                    )}
+                    {queue === "READY_FOR_REVIEW" && (
+                      <td><input type="checkbox" checked={selectedForManager.includes(item.document_id)}
+                        disabled={managerBusy}
+                        onChange={(event) => setSelectedForManager((current) => event.target.checked
+                          ? [...new Set([...current, item.document_id])]
+                          : current.filter((id) => id !== item.document_id))} /></td>
+                    )}
                     <td>{item.file_name}</td>
                     <td>{item.status}</td>
                     <td>{item.review_status || "—"}</td>
@@ -328,6 +405,31 @@ useEffect(() => {
           </div>
         )}
 
+        {queue === "READY_FOR_REVIEW" && (
+          <div className="review-ready-action">
+            <p>Chọn nhiều chứng từ đã kiểm tra và gửi đồng thời sang Engagement Manager. Backend vẫn kiểm tra validation và quyền trên từng chứng từ.</p>
+            <button className="primary" disabled={managerBusy || !selectedForManager.length}
+              onClick={submitSelectedToManager}>
+              Gửi {selectedForManager.length} chứng từ đã chọn cho Manager
+            </button>
+            {managerNotice && <p role="status">{managerNotice}</p>}
+            {managerError && <p className="review-error" role="alert">{managerError}</p>}
+          </div>
+        )}
+
+        {queue === "NEEDS_CORRECTION" && (
+          <div className="review-ready-action">
+            <label>Lý do xác nhận đã đối chiếu
+              <input value={readyReason} maxLength={1000} onChange={(event) => setReadyReason(event.target.value)} />
+            </label>
+            <button className="primary" disabled={readyBusy || !selectedForReady.length || !readyReason.trim()}
+              onClick={moveSelectedToReady}>
+              Đưa {selectedForReady.length} hồ sơ đã chọn vào Sẵn sàng xem xét
+            </button>
+            {readyNotice && <p role="status">{readyNotice}</p>}
+            {readyError && <p className="review-error" role="alert">{readyError}</p>}
+          </div>
+        )}
         <div className="review-pagination">
           <button
             className="secondary"

@@ -80,16 +80,36 @@ class LegacyHeaderClient(TestClient):
                                     .where(Engagement.client_id.in_(existing))).all()) if existing else set()
             if method == "POST" and path == "/batches" and isinstance(body, dict) \
                     and body.get("client_id") in existing and body.get("engagement_id"):
-                pairs.add((body["client_id"], body["engagement_id"]))
+                requested_pair = (body["client_id"], body["engagement_id"])
+                pairs.add(requested_pair)
+                # Older tests create batches against an engagement code without
+                # explicitly creating the Engagement row first. Keep that legacy
+                # setup inside this test-only adapter so production RBAC stays strict.
+                if db.get(Engagement, requested_pair) is None:
+                    db.add(Engagement(client_id=requested_pair[0], code=requested_pair[1]))
+                    db.flush()
             # Quyền khớp đúng X-Client-Ids của request này (cùng user có thể gửi bộ khách hàng khác nhau)
             for grant in db.scalars(select(UserEngagementRole).where(
-                    UserEngagementRole.user_id == user, UserEngagementRole.granted_by == "test-setup",
+                    UserEngagementRole.user_id == user,
+                    UserEngagementRole.granted_by.in_({"test-setup", "test-legacy-adapter"}),
                     UserEngagementRole.revoked_at.is_(None))):
                 if (grant.client_id, grant.engagement_id) not in pairs:
                     db.delete(grant)
             db.flush()
             for client_id, engagement_id in pairs:
-                _ensure_manager(db, user, client_id, engagement_id)
+                # Legacy X-Client-Ids tests predate engagement RBAC and model a full-access
+                # principal within the explicitly supplied client scope. Grant all business
+                # roles only in this adapter; Bearer-token RBAC tests bypass this branch.
+                for role in ("requester", "reviewer", "engagement_manager"):
+                    exists = db.scalar(select(UserEngagementRole.id).where(
+                        UserEngagementRole.user_id == user,
+                        UserEngagementRole.client_id == client_id,
+                        UserEngagementRole.engagement_id == engagement_id,
+                        UserEngagementRole.role == role,
+                        UserEngagementRole.revoked_at.is_(None)))
+                    if exists is None:
+                        db.add(UserEngagementRole(user_id=user, client_id=client_id, engagement_id=engagement_id,
+                                                  role=role, granted_by="test-legacy-adapter"))
             db.commit()
         return user
 

@@ -24,6 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, TaxEntity
+from .ownership import assert_invoice_ownership
 from .field_validation import save_field_validations
 from .jobs import JobError
 from .models import Client, Document, ProcessingJob
@@ -45,6 +46,7 @@ from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_
 from .pdf_text import PdfTextError, PdfTextResult, extract_pdf_text
 from .xml_parser import PARSER_NAME, PARSER_VERSION, XmlParseError, XmlParseResult, parse_invoice_xml
 from .document_validation import document_findings, not_checked_finding  # G4T-30; giữ tên cũ cho test/script
+from .field_validation import save_field_validations  # G4T-29: áp dụng cho cả PDF/OCR
 
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
@@ -202,6 +204,14 @@ def save_pdf_text_result(
     elif not ocr_results and any(p.has_text_layer for p in result.pages):
         structured_parse = parse_invoice_pdf_text_results(result.pages)
 
+    if structured_parse is not None:
+        run.metadata_json = {
+            **(run.metadata_json or {}),
+            "document_type": structured_parse.document_type,
+        }
+        if structured_parse.document_type == "unknown":
+            run.status = "needs_review"
+
     if structured_parse is not None and any(f.field_status != "missing" for f in structured_parse.fields):
         for field in structured_parse.fields:
             db.add(ExtractedField(
@@ -236,6 +246,9 @@ def save_pdf_text_result(
                 "fields_needing_review": structured_parse.has_fields_needing_review,
                 "validation_failed_rules": failed_rules,
             }
+        # G4T-29 must validate structured PDF text/OCR fields too, not XML only.
+        db.flush()
+        save_field_validations(db, run)
 
     db.flush()
 
@@ -280,6 +293,19 @@ def _process_pdf(
             db.flush()
             raise JobError(err.code) from err
 
+    # Ownership must be decided before save_pdf_text_result writes page_text or fields.
+    seller_evidence, buyer_evidence = [], []
+    if any(page.has_text_layer for page in result.pages):
+        text_parse = parse_invoice_pdf_text_results(result.pages)
+        seller_evidence.append(text_parse.field("seller_tax_id"))
+        buyer_evidence.append(text_parse.field("buyer_tax_id"))
+    if ocr_results:
+        ocr_parse = parse_invoice_ocr_results([ocr_results[p] for p in sorted(ocr_results)])
+        seller_evidence.append(ocr_parse.field("seller_tax_id"))
+        buyer_evidence.append(ocr_parse.field("buyer_tax_id"))
+    if seller_evidence or buyer_evidence:
+        assert_invoice_ownership(db, document, seller_evidence, buyer_evidence)
+
     save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ocr_results:
         return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}"
@@ -317,10 +343,14 @@ def _process_image(
     is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
     ocr_parse = parse_invoice_ocr_results([ocr_page])
+    assert_invoice_ownership(
+        db, document, ocr_parse.field("seller_tax_id"), ocr_parse.field("buyer_tax_id")
+    )
     needs_review = (
         (ocr_page.confidence is not None and ocr_page.confidence < threshold)
         or is_blurry
         or ocr_parse.has_fields_needing_review
+        or ocr_parse.document_type == "unknown"
     )
 
     run = ExtractionRun(
@@ -336,6 +366,7 @@ def _process_image(
             "ocr_pages": [1],
             "needs_review": needs_review,
             "fields_needing_review": ocr_parse.has_fields_needing_review,
+            "document_type": ocr_parse.document_type,
             "validation_failed_rules": [f["rule_code"] for f in ocr_parse.findings if f["status"] == "failed"],
             "preprocessing": prep_meta,
         },
@@ -393,6 +424,8 @@ def _process_image(
             )
         )
     db.flush()
+    save_field_validations(db, run)  # G4T-29: kiểm tra OCR fields như XML/PDF
+    db.flush()
     return f"{OCR_ENGINE_NAME} {OCR_ENGINE_VERSION}"
 
 
@@ -436,6 +469,9 @@ def extract_processor(
                              finished_at=_now(), error_code=err.code))
         db.flush()
         raise JobError(err.code) from err
+    assert_invoice_ownership(
+        db, document, result.field("seller_tax_id"), result.field("buyer_tax_id")
+    )
     run = save_xml_result(db, job, document, result)
     save_field_validations(db, run)  # G4T-29: kiểm tra từng trường, không sửa giá trị gốc
     return f"{PARSER_NAME} {PARSER_VERSION}"

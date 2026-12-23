@@ -10,7 +10,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app import main, safety
 from app.db import Base
-from app.domain_models import ExtractionRun
+from app.domain_models import ExtractionRun, TaxEntity
 from app.errors import ApiError
 from app.jobs import JobError, JobStatus
 from app.models import Batch, Client, Document, ProcessingJob
@@ -30,10 +30,23 @@ def _setup_env(tmp_path):
     store = LocalWriteOnceStore(str(tmp_path / "originals"))
 
     with SessionTesting() as db:
-        client = Client(name="Cong ty Test", tax_id="0101234567")
+        client = Client(name="Cong ty Test", tax_id="0108877665")
         db.add(client)
         db.flush()
-        batch = Batch(client_id=client.id, engagement_id="ENG-2026", created_by="thuan")
+        entity = TaxEntity(
+            client_id=client.id,
+            tax_id=client.tax_id,
+            legal_name="Cong ty Test",
+            is_active=True,
+        )
+        db.add(entity)
+        db.flush()
+        batch = Batch(
+            client_id=client.id,
+            entity_id=entity.id,
+            engagement_id="ENG-2026",
+            created_by="thuan",
+        )
         db.add(batch)
         db.commit()
         client_id, batch_id = client.id, batch.id

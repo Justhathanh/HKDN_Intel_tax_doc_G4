@@ -4,7 +4,7 @@ import {
 } from "react-router-dom";
 import {
   Activity, ArrowUpRight, Building2, ChevronRight, Database,
-  FileCheck, Files, History, LayoutDashboard, LogOut, ShieldCheck,
+  FileCheck, FileDown, Files, History, LayoutDashboard, LogOut, ShieldCheck,
   UploadCloud, UserRound, Users,
 } from "lucide-react";
 import { roleLabels, roleMenus, pages } from "../auth/permissions";
@@ -22,6 +22,9 @@ import { createBatch, listClients } from "../services/clientService";
 import { ACCEPT, messageFor, uploadDocument, validateFile } from "../uploadDocument";
 import Clients from "../pages/Clients/Clients";
 import Review from "../pages/Review/Review";
+import ManagerApproval from "../pages/Approval/ManagerApproval";
+import Exports from "../pages/Exports/Exports";
+import Engagements from "../pages/Engagements/Engagements";
 import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
 import ClassificationPanel from "../pages/DocumentDetail/ClassificationPanel";
@@ -34,6 +37,8 @@ const icons = {
   documents: Files,
   jobs: History,
   review: FileCheck,
+  approval: ShieldCheck,
+  exports: FileDown,
   engagements: Users,
   permissions: ShieldCheck,
 };
@@ -369,7 +374,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         const first = (data || []).find((item) =>
           item.engagements?.some((eng) =>
             eng.my_roles?.some((role) =>
-              ["requester", "engagement_manager"].includes(role)
+              ["requester"].includes(role)
             )
           )
         );
@@ -379,7 +384,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
           const engagement = first.engagements.find((item) =>
             item.my_roles?.some((role) =>
-              ["requester", "engagement_manager"].includes(role)
+              ["requester"].includes(role)
             )
           );
 
@@ -424,7 +429,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
   const availableClients = clients.filter((client) =>
     client.engagements?.some((eng) =>
       eng.my_roles?.some((role) =>
-        ["requester", "engagement_manager"].includes(role)
+        ["requester"].includes(role)
       )
     )
   );
@@ -435,7 +440,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
   const engagements = (selectedClient?.engagements || []).filter((eng) =>
     eng.my_roles?.some((role) =>
-      ["requester", "engagement_manager"].includes(role)
+      ["requester"].includes(role)
     )
   );
 
@@ -448,7 +453,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
     const nextEngagementId = nextClient?.engagements?.find((eng) =>
       eng.my_roles?.some((role) =>
-        ["requester", "engagement_manager"].includes(role)
+        ["requester"].includes(role)
       )
     )?.engagement_id || "";
 
@@ -830,6 +835,12 @@ const statusLabels = {
   needs_review: "Cần kiểm tra",
   needs_ocr: "Cần OCR",
   approved: "Đã duyệt",
+  waiting_manager_approval: "Chờ Manager phê duyệt",
+  needs_resubmission: "Cần bổ sung / gửi lại",
+  returned: "Trả về Reviewer",
+  in_review: "Đang được Reviewer kiểm tra",
+  processing_retry: "Chờ xử lý lại",
+  manual_investigation: "Chờ điều tra thủ công",
   superseded: "Đã thay thế",
 };
 
@@ -1205,6 +1216,7 @@ function DocumentsPage({ me, setActiveBatch }) {
                   <th>Tên file</th>
                   <th>Kết quả tiếp nhận</th>
                   <th>Trạng thái xử lý</th>
+                  <th>Trạng thái nghiệp vụ</th>
                   <th>Người gửi</th>
                   <th>Thời điểm gửi</th>
                   <th>Chi tiết</th>
@@ -1219,6 +1231,7 @@ function DocumentsPage({ me, setActiveBatch }) {
                     </td>
                     <td><StatusBadge value={item.outcome} /></td>
                     <td><StatusBadge value={item.status || item.outcome} /></td>
+                    <td><StatusBadge value={item.review_status || "Chưa chuyển xử lý"} /></td>
                     <td>{item.uploaded_by || "—"}</td>
                     <td>{formatDate(item.received_at)}</td>
                     <td>
@@ -1743,6 +1756,12 @@ function Portal() {
                     <ProcessingHistoryPage />
                   ) : id === "review" ? (
                     <Review me={auth.me} />
+                  ) : id === "approval" ? (
+                    <ManagerApproval me={auth.me} />
+                  ) : id === "exports" ? (
+                    <Exports me={auth.me} />
+                  ) : id === "engagements" ? (
+                    <Engagements me={auth.me} />
                   ) : (
                     <Placeholder title={pages[id]} />
                   )

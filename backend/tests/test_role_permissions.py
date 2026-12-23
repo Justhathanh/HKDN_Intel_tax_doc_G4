@@ -77,6 +77,18 @@ def test_reviewer_of_other_engagement_in_same_client_sees_nothing(api, world):
 
 # ---------- Engagement manager ----------
 
+def test_manager_cannot_create_batch_or_upload_documents(api, world):
+    w = world
+    batch = api.post("/batches", json={"client_id": w["client"]["A"], "engagement_id": "E1"},
+                     headers=bearer("mgr-a"))
+    assert _status(batch) == (403, "forbidden")
+    upload_response = upload(api, "mgr-a", w["batch_a1"], "manager-upload.xml", b"<manager-upload/>")
+    assert _status(upload_response) == (403, "forbidden")
+    triage = api.post(f"/batches/{w['batch_a1']}/documents/{w['doc_req_a']}/triage",
+                      json={"decision": "ACCEPT"}, headers=bearer("mgr-a"))
+    assert _status(triage) == (403, "forbidden")
+
+
 def test_manager_retries_only_inside_own_engagement(api, world):
     w = world
     assert api.post(f"/jobs/{w['job_dlq']}/retry", headers=bearer("mgr-a-e2")).status_code == 404
@@ -87,7 +99,7 @@ def test_manager_retries_only_inside_own_engagement(api, world):
 def test_duplicate_file_is_shared_but_each_engagement_keeps_its_own_view(api, world):
     """File trùng hash trong cùng khách hàng dùng chung bản lưu; quyền vẫn tách theo engagement."""
     w = world
-    r = upload(api, "mgr-a-e2", w["batch_a2"], INVOICE_1, invoice(INVOICE_1))
+    r = upload(api, "req-a-e2", w["batch_a2"], INVOICE_1, invoice(INVOICE_1))
     assert r.status_code == 200 and r.json()["document_id"] == w["doc_req_a"]
     assert api.get(f"/documents/{w['doc_req_a']}", headers=bearer("rev-a-e2")).status_code == 200
     # Engagement E2 vẫn không xem được lô và các hồ sơ khác của E1

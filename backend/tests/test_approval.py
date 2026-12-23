@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app import main
 from app.db import SessionLocal
 from app.domain_models import ApprovalRecord, AuditLog, BatchApproval
-from app.models import Document
+from app.models import Document, Submission
 from app.worker import process_one
 from tests.authz_world import INVOICE_1, bearer, build_world, clean_copy, invoice, upload
 
@@ -18,6 +18,14 @@ def _drain():
 
 
 def _submit(api, document_id: str, user: str = "rev-a"):
+    with SessionLocal() as db:
+        doc = db.get(Document, document_id)
+        batch_id = doc.batch_id
+        requester = doc.uploaded_by
+    # Requester must inspect extraction and explicitly accept before Reviewer receives it.
+    triage = api.post(f"/batches/{batch_id}/documents/{document_id}/triage",
+                      json={"decision": "ACCEPT"}, headers=bearer(requester))
+    assert triage.status_code == 200, triage.text
     r = api.post(f"/documents/{document_id}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                  headers=bearer(user))
     assert r.status_code == 200, r.text
@@ -125,12 +133,25 @@ def test_blocking_validation_is_never_approved(api, world):
 
 
 def test_manager_cannot_approve_own_submission(api, world):
-    data = invoice(INVOICE_1) + b"\n<!-- ban sao manager gui -->\n"
-    r = upload(api, "mgr-a", world["batch_a1"], "ban_sao.xml", data)
+    # Manager không có quyền upload/triage. Seed một legacy submission do Manager tạo
+    # để giữ kiểm thử phòng vệ self-approval ở tầng approval.
+    data = invoice(INVOICE_1) + b"\n<!-- legacy manager submission -->\n"
+    r = upload(api, "req-a", world["batch_a1"], "legacy_manager_submission.xml", data)
     assert r.status_code == 201, r.text
     doc_id = r.json()["document_id"]
     _drain()
-    _submit(api, doc_id)
+    triage = api.post(f"/batches/{world['batch_a1']}/documents/{doc_id}/triage",
+                      json={"decision": "ACCEPT"}, headers=bearer("req-a"))
+    assert triage.status_code == 200, triage.text
+    with SessionLocal() as db:
+        doc = db.get(Document, doc_id)
+        submission = db.scalar(select(Submission).where(
+            Submission.batch_id == world["batch_a1"], Submission.document_id == doc_id))
+        submission.actor = "mgr-a"
+        db.commit()
+    submitted = api.post(f"/documents/{doc_id}/submit-review",
+                         json={"outcome": "WAITING_MANAGER_APPROVAL"}, headers=bearer("rev-a"))
+    assert submitted.status_code == 200, submitted.text
     summary = api.get(f"/batches/{world['batch_a1']}/approval-summary", headers=bearer("mgr-a")).json()
     mine = next(p for p in summary["pending"] if p["document_id"] == doc_id)
     assert (mine["eligible"], mine["ineligible_reason"]) == (False, "self_submitted")
@@ -152,7 +173,13 @@ def test_return_to_reviewer_requires_reason_and_reopens_review(api, world):
     with SessionLocal() as db:
         rec = db.scalar(select(ApprovalRecord).where(ApprovalRecord.decision == "returned"))
         assert (rec.document_id, rec.reason) == (world["doc_req_a"], "Sai ngày lập")
-    # Reviewer sửa tiếp được và gửi lại
+    detail = api.get(f"/documents/{world['doc_req_a']}/review", headers=bearer("rev-a")).json()
+    assert any(change["field_name"] == "__manager_note__" and change["reason"] == "Sai ngày lập"
+               for change in detail["changes"])
+    # Reviewer sửa tiếp, xác nhận lại và mới được gửi Manager.
+    ready = api.post(f"/documents/{world['doc_req_a']}/ready-for-review",
+                     json={"reason": "Đã xử lý nội dung Manager trả về"}, headers=bearer("rev-a"))
+    assert ready.status_code == 200, ready.text
     assert api.post(f"/documents/{world['doc_req_a']}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                     headers=bearer("rev-a")).status_code == 200
 
@@ -164,6 +191,9 @@ def test_return_to_requester(api, world):
     assert r.status_code == 200
     items = api.get("/review-queues/NEEDS_RESUBMISSION", headers=bearer("req-a")).json()["items"]
     assert [i["document_id"] for i in items] == [world["doc_req_a"]]
+    detail = api.get(f"/documents/{world['doc_req_a']}/review", headers=bearer("req-a")).json()
+    assert any(change["field_name"] == "__manager_note__" and change["reason"] == "Gửi bản có chữ ký"
+               for change in detail["changes"])
 
 
 def test_return_only_documents_waiting_for_approval(api, world):

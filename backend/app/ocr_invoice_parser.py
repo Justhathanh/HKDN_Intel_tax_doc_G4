@@ -21,7 +21,7 @@ from pydantic import BaseModel
 from .ocr_handler import OcrPageResult
 
 OCR_PARSER_NAME = "ocr-invoice-parser"
-OCR_PARSER_VERSION = "0.3.0"
+OCR_PARSER_VERSION = "0.4.0"
 
 FieldStatus = Literal["present", "missing", "not_present", "needs_review", "conflict"]
 
@@ -29,6 +29,7 @@ TAX_ID_RE = re.compile(r"^\d{10}(?:-\d{3})?$|^\d{12}$")
 
 CRITICAL_INVOICE_FIELDS: frozenset[str] = frozenset(
     {
+        "receipt_number",
         "seller_tax_id",
         "buyer_tax_id",
         "invoice_number",
@@ -46,8 +47,11 @@ REQUIRED_OCR_FIELDS: tuple[str, ...] = (
     "seller_name",
     "gross_total",
 )
+REQUIRED_RECEIPT_FIELDS: tuple[str, ...] = ("receipt_number", "issue_date", "seller_name", "gross_total")
 
 ALL_OCR_FIELDS: tuple[str, ...] = (
+    "receipt_number",
+    "reference_code",
     "invoice_form",
     "invoice_series",
     "invoice_number",
@@ -65,6 +69,17 @@ ALL_OCR_FIELDS: tuple[str, ...] = (
     "gross_total",
     "tax_authority_code",
     "line_items",
+)
+
+_RECEIPT_NUMBER_RE = re.compile(
+    r"(?:số\s*(?:tham\s+chiếu|biên\s+lai|chứng\s+từ))\s*[:\-]?\s*([A-Z0-9][A-Z0-9./\-]*(?:\s*[-/]\s*[A-Z0-9]+)?)",
+    re.IGNORECASE,
+)
+_REFERENCE_CODE_RE = re.compile(
+    r"(?:mã\s+(?:thông\s+báo|tham\s+chiếu|chứng\s+từ)|"
+    r"số\s+(?:thông\s+báo|chứng\s+từ|giấy\s+nộp\s+tiền))"
+    r"\s*[:\-]?\s*([A-Z0-9][A-Z0-9./\-]*(?:\s*[-/]\s*[A-Z0-9]+)?)",
+    re.IGNORECASE,
 )
 
 _INVOICE_FORM_RE = re.compile(
@@ -129,11 +144,20 @@ _TAX_ID_LABEL_RE = re.compile(
     re.IGNORECASE,
 )
 _SELLER_NAME_RE = re.compile(
-    r"(?:đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|tên\s+đơn\s+vị\s+bán)\s*[:\-]?\s*(.+)",
+    r"(?:đơn\s+vị\s+phát\s+hành(?:\s*/\s*người\s+bán)?|"
+    r"cơ\s+quan\s+thuế|kho\s+bạc\s+nhà\s+nước|đơn\s+vị\s+chi\s+trả|tổ\s+chức\s+chi\s+trả|"
+    r"đơn\s+vị\s+bán(?:\s+hàng)?|người\s+bán(?:\s+hàng)?|"
+    r"tên\s+đơn\s+vị\s+bán)\s*[:\-]\s*(.+)",
     re.IGNORECASE,
 )
 _BUYER_NAME_RE = re.compile(
-    r"(?:tên\s+đơn\s+vị(?:\s+mua)?|đơn\s+vị\s+mua(?:\s+hàng)?|họ\s+tên\s+người\s+mua(?:\s+hàng)?|khách\s+hàng)\s*[:\-]?\s*(.+)",
+    # Longest labels first; accept common issuer/recipient labels in the dataset.
+    r"(?:đơn\s+vị\s+nhận\s*/\s*người\s+nộp\s*/\s*người\s+mua|"
+    r"đơn\s+vị\s+nhận|người\s+nộp\s+thuế|người\s+nộp|người\s+nhận\s+thu\s+nhập|"
+    r"tên\s+đơn\s+vị\s+mua\s+hàng|tên\s+đơn\s+vị\s+mua|"
+    r"đơn\s+vị\s+mua\s+hàng|đơn\s+vị\s+mua|"
+    r"họ\s+tên\s+người\s+mua\s+hàng|họ\s+tên\s+người\s+mua|khách\s+hàng)"
+    r"\s*[:\-]\s*(.+)",
     re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
@@ -141,7 +165,7 @@ _ADDRESS_RE = re.compile(
     re.IGNORECASE,
 )
 _BUYER_SECTION_RE = re.compile(
-    r"(?:người\s+mua|đơn\s+vị\s+mua|khách\s+hàng|họ\s+tên\s+người\s+mua)",
+    r"(?:người\s+mua|đơn\s+vị\s+mua|khách\s+hàng|người\s+nộp\s+thuế|người\s+nhận\s+thu\s+nhập|họ\s+tên\s+người\s+mua)",
     re.IGNORECASE,
 )
 _CURRENCY_RE = re.compile(
@@ -172,7 +196,9 @@ _TAX_TOTAL_RE = re.compile(
     re.IGNORECASE,
 )
 _GROSS_TOTAL_RE = re.compile(
-    r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán|tổng\s+thanh\s+toán|tổng\s+cộng)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
+    r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán|tổng\s+thanh\s+toán|"
+    r"tổng\s+số\s+tiền|tổng\s+tiền\s+phải\s+nộp|số\s+tiền\s+phải\s+nộp|"
+    r"tổng\s+tiền\s+nộp|tổng\s+cộng)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
     re.IGNORECASE,
 )
 # Dòng hàng hóa dịch vụ: "1 | Dịch vụ tư vấn thuế | Gói | 1 | 10.000.000 | 10.000.000" hoặc tách bằng tab / >=2 khoảng trắng
@@ -211,6 +237,7 @@ class OcrExtractedField(BaseModel):
 class OcrInvoiceParseResult(BaseModel):
     parser_name: str = OCR_PARSER_NAME
     parser_version: str = OCR_PARSER_VERSION
+    document_type: Literal["tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice", "state_budget_payment", "tax_notice", "fee_receipt", "pit_withholding", "unknown"] = "unknown"
     fields: list[OcrExtractedField]
     findings: list[dict[str, Any]]
 
@@ -356,6 +383,170 @@ def _parse_line_item_row(line: str) -> dict[str, str] | None:
     }
 
 
+
+_MONEY_TOKEN_RE = re.compile(r"^-?\d{1,3}(?:[.,]\d{3})+$|^-?\d+(?:[.,]\d+)?$")
+_QTY_TOKEN_RE = re.compile(r"^\d+(?:[.,]\d+)?$")
+_VAT_TOKEN_RE = re.compile(r"^(?:\d{1,2}(?:[.,]\d+)?\s*%|kct|kkknt)$", re.IGNORECASE)
+
+
+def _parse_vertical_invoice_table(
+    lines: list[tuple[str, float | None]], page_number: int
+) -> tuple[list[tuple[str, dict[str, str], float | None, int, int]], list[tuple[str, str, int]]]:
+    """Parse rows where PDF text extraction emits each visual table cell as a separate line.
+
+    Only accepts a complete, ordered row (description, unit, quantity, unit price,
+    amount, VAT rate, tax, gross). It never manufactures missing cells.
+    """
+    values = [raw.strip() for raw, _ in lines]
+    parsed: list[tuple[str, dict[str, str], float | None, int, int]] = []
+    consumed: set[int] = set()
+    row_totals: list[tuple[str, str, int]] = []
+    i = 0
+    while i < len(values):
+        if not re.fullmatch(r"\d{1,3}", values[i]):
+            i += 1
+            continue
+        row_no = int(values[i])
+        if row_no < 1:
+            i += 1
+            continue
+        found = None
+        # Find the unit cell, requiring all six following cells to have expected types.
+        for unit_idx in range(i + 2, min(i + 10, len(values) - 6)):
+            unit = values[unit_idx]
+            if not unit or _QTY_TOKEN_RE.fullmatch(unit):
+                continue
+            qty, price, amount, vat, tax, gross = values[unit_idx + 1:unit_idx + 7]
+            if (
+                _QTY_TOKEN_RE.fullmatch(qty)
+                and _MONEY_TOKEN_RE.fullmatch(price)
+                and _MONEY_TOKEN_RE.fullmatch(amount)
+                and _VAT_TOKEN_RE.fullmatch(vat)
+                and _MONEY_TOKEN_RE.fullmatch(tax)
+                and _MONEY_TOKEN_RE.fullmatch(gross)
+            ):
+                description = " ".join(x for x in values[i + 1:unit_idx] if x)
+                if description and not re.search(r"(?:stt|đơn giá|thành tiền|thuế suất|tiền thuế)", description, re.I):
+                    found = (unit_idx, description, unit, qty, price, amount, vat, tax, gross)
+                    break
+        if found is None:
+            i += 1
+            continue
+        unit_idx, description, unit, qty, price, amount, vat, tax, gross = found
+        qn, qs = _normalize_vn_decimal(qty, scale=4)
+        pn, ps = _normalize_vn_decimal(price, scale=2)
+        an, ass = _normalize_vn_decimal(amount, scale=2)
+        tn, ts = _normalize_vn_decimal(tax, scale=2)
+        gn, gs = _normalize_vn_decimal(gross, scale=2)
+        vn, vs = _normalize_vat_rate(vat)
+        if "needs_review" in {qs, ps, ass, ts, gs, vs} or None in {qn, pn, an, tn, gn, vn}:
+            i += 1
+            continue
+        item = {
+            "line_no": str(row_no), "name": _clean_text_value(description),
+            "unit": _clean_text_value(unit), "quantity": qn or "",
+            "unit_price": pn or "", "amount": an or "",
+        }
+        parsed.append(("\n".join(values[i:unit_idx + 7]), item, None, page_number, i + 1))
+        row_totals.append((an, tn, gn))
+        consumed.update(range(i, unit_idx + 7))
+        i = unit_idx + 7
+
+    # Fallback for common sales-invoice tables with six cells per row:
+    # STT, description (possibly wrapped), unit, quantity, unit price, amount.
+    # Keep the existing eight-cell VAT-aware parser above as the preferred path.
+    six_cell_amounts: list[Decimal] = []
+    for i, token in enumerate(values):
+        if i in consumed or not re.fullmatch(r"\d{1,3}", token):
+            continue
+        row_no = int(token)
+        if row_no < 1:
+            continue
+        for unit_idx in range(i + 2, min(i + 10, len(values) - 3)):
+            cell_range = set(range(i, unit_idx + 4))
+            if cell_range & consumed:
+                continue
+            unit = values[unit_idx]
+            if not unit or _QTY_TOKEN_RE.fullmatch(unit):
+                continue
+            qty, price, amount = values[unit_idx + 1:unit_idx + 4]
+            if not (
+                _QTY_TOKEN_RE.fullmatch(qty)
+                and _MONEY_TOKEN_RE.fullmatch(price)
+                and _MONEY_TOKEN_RE.fullmatch(amount)
+            ):
+                continue
+            description = " ".join(x for x in values[i + 1:unit_idx] if x)
+            if not description or re.search(
+                r"(?:stt|đơn giá|thành tiền|thuế suất|tiền thuế)", description, re.I
+            ):
+                continue
+            qn, qs = _normalize_vn_decimal(qty, scale=4)
+            pn, ps = _normalize_vn_decimal(price, scale=2)
+            an, ass = _normalize_vn_decimal(amount, scale=2)
+            if "needs_review" in {qs, ps, ass} or None in {qn, pn, an}:
+                continue
+            item = {
+                "line_no": str(row_no), "name": _clean_text_value(description),
+                "unit": _clean_text_value(unit), "quantity": qn or "",
+                "unit_price": pn or "", "amount": an or "",
+            }
+            parsed.append(("\n".join(values[i:unit_idx + 4]), item, None, page_number, i + 1))
+            six_cell_amounts.append(Decimal(an))
+            consumed.update(cell_range)
+            break
+
+    # In a six-cell sales invoice with no explicit VAT/tax breakdown, accept a
+    # trailing total only when it exactly equals the sum of parsed line amounts.
+    if parsed and six_cell_amounts:
+        has_tax_breakdown = bool(re.search(
+            r"(?:thuế\s+suất|tiền\s+thuế|thuế\s+gtgt|cộng\s+tiền\s+hàng|"
+            r"tổng\s+tiền\s+thanh\s+toán)", "\n".join(values), re.I
+        ))
+        if not has_tax_breakdown:
+            last = max(consumed)
+            trailing = [
+                (idx, value) for idx, value in enumerate(values[last + 1:], start=last + 1)
+                if _MONEY_TOKEN_RE.fullmatch(value)
+            ]
+            if trailing:
+                idx, raw_total = trailing[-1]
+                normalized_total, total_status = _normalize_vn_decimal(raw_total)
+                expected_total = sum(six_cell_amounts, Decimal(0))
+                if total_status == "present" and normalized_total is not None:
+                    if Decimal(normalized_total) == expected_total:
+                        row_totals.append((normalized_total, "0", normalized_total))
+                        row_totals_summary = [("gross_total", normalized_total, idx + 1)]
+                        # Return line items and verified gross total; do not invent net/tax.
+                        return parsed, row_totals_summary
+
+    # A trailing three-value summary is accepted only when it exactly reconciles
+    # to the parsed line-item amounts/taxes/gross values.
+    if parsed:
+        last = max(consumed)
+        summary: list[tuple[int, str]] = []
+        for idx in range(last + 1, len(values)):
+            token = values[idx]
+            if re.search(r"số tiền viết bằng chữ|người mua hàng|người bán hàng|ký bởi", token, re.I):
+                break
+            if _MONEY_TOKEN_RE.fullmatch(token):
+                summary.append((idx, token))
+        if len(summary) >= 3:
+            tail = summary[-3:]
+            parsed_net = sum((Decimal(x[0]) for x in row_totals), Decimal(0))
+            parsed_tax = sum((Decimal(x[1]) for x in row_totals), Decimal(0))
+            parsed_gross = sum((Decimal(x[2]) for x in row_totals), Decimal(0))
+            normalized = [_normalize_vn_decimal(x[1])[0] for x in tail]
+            expected = [format(x.normalize(), "f") for x in (parsed_net, parsed_tax, parsed_gross)]
+            if normalized == expected:
+                row_totals_summary = [(normalized[0] or "", "net_total", tail[0][0] + 1),
+                                      (normalized[1] or "", "tax_total", tail[1][0] + 1),
+                                      (normalized[2] or "", "gross_total", tail[2][0] + 1)]
+                # Return summary in a stable (field, value, line) form.
+                return parsed, [(field, value, line) for value, field, line in row_totals_summary]
+    return parsed, []
+
+
 def _apply_confidence_gate(
     field_name: str,
     status: FieldStatus,
@@ -385,14 +576,30 @@ def _apply_confidence_gate(
 def ocr_document_findings(
     fields: list[OcrExtractedField],
     extraction_method: Literal["ocr", "pdf_text"] = "ocr",
+    document_type: Literal["invoice", "fee_receipt", "unknown"] = "unknown",
 ) -> list[dict[str, Any]]:
-    """Tạo danh sách kiểm tra chéo tương thích với `document_findings` của XML."""
+    """Tạo danh sách kiểm tra chéo theo đúng loại chứng từ."""
     by_name = {f.field_name: f for f in fields}
-    missing = [name for name in REQUIRED_OCR_FIELDS if by_name[name].field_status == "missing"]
+    required_fields = (
+        REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt"
+        else REQUIRED_OCR_FIELDS if document_type in {"tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"}
+        else ()
+    )
+    missing = [name for name in required_fields if by_name[name].field_status == "missing"]
     low_conf = [f.field_name for f in fields if f.field_status == "needs_review"]
     conflicts = [f.field_name for f in fields if f.field_status == "conflict"]
 
     findings: list[dict[str, Any]] = [
+        {
+            "rule_code": "document_type_identified",
+            "status": "failed" if document_type == "unknown" else "passed",
+            "details": {
+                "document_type": document_type,
+                "blocking": document_type == "unknown",
+                "reason": "Không đủ dấu hiệu nhận diện; Requester cần xác nhận loại chứng từ."
+                if document_type == "unknown" else None,
+            },
+        },
         {
             "rule_code": "required_fields_present",
             "status": "passed" if not missing else "failed",
@@ -448,12 +655,68 @@ def _parse_line_stream(
     page_entries: list[tuple[int, list[tuple[str, float | None]]]],
     extraction_method: Literal["ocr", "pdf_text"],
 ) -> OcrInvoiceParseResult:
+    all_text = "\n".join(raw for _, rows in page_entries for raw, _ in rows)
+    # Dataset Generator taxonomy; only explicit document signals can assign a type.
+    normalized_text = unicodedata.normalize("NFC", all_text).lower()
+    if re.search(r"biên\s+lai\s+(?:thu\s+tiền|thu\s+phí|thu\s+lệ\s+phí)", normalized_text):
+        document_type = "fee_receipt"
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+điều\s+chỉnh", normalized_text):
+        document_type = "adjustment_invoice"
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+thay\s+thế", normalized_text):
+        document_type = "replacement_invoice"
+    elif re.search(r"(?:chứng\s+từ\s+khấu\s+trừ\s+thuế\s+(?:thu\s+nhập\s+cá\s+nhân|tncn)|khấu\s+trừ\s+thuế\s+tncn)", normalized_text):
+        document_type = "pit_withholding"
+    elif re.search(r"(?:giấy\s+nộp\s+tiền\s+vào\s+ngân\s+sách\s+nhà\s+nước|chứng\s+từ\s+nộp\s+ngân\s+sách\s+nhà\s+nước|nộp\s+tiền\s+vào\s+nsnn)", normalized_text):
+        document_type = "state_budget_payment"
+    elif re.search(
+        r"(?:thông\s+báo[\s\S]{0,160}(?:nộp\s+tiền\s+thuế|tiền\s+chậm\s+nộp|thuế|nghĩa\s+vụ\s+thuế|mã\s+số\s+thuế)|"
+        r"(?:thuế|nghĩa\s+vụ\s+thuế)[\s\S]{0,160}thông\s+báo|thông\s+tin\s+nghĩa\s+vụ\s+thuế)",
+        normalized_text,
+    ):
+        document_type = "tax_notice"
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+(?:giá\s+trị\s+gia\s+tăng|gtgt)", normalized_text):
+        document_type = "tax_invoice"
+    elif re.search(r"(?:hóa|hoá)\s+đơn\s+bán\s+hàng", normalized_text):
+        document_type = "sales_invoice"
+    # Some official invoice templates omit the literal "Hóa đơn GTGT" heading.
+    # Require coherent invoice identifiers, seller/tax identity and payment totals.
+    elif (
+        re.search(r"(?:mẫu\s+số|ký\s+hiệu(?:\s+hóa\s+đơn|\s+hđ)?)", normalized_text)
+        and re.search(r"(?:đơn\s+vị\s+bán|người\s+bán)", normalized_text)
+        and re.search(r"(?:mã\s+số\s+thuế|\bmst\b)", normalized_text)
+        and re.search(r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán)", normalized_text)
+    ):
+        document_type = "tax_invoice"
+    elif (
+        _INVOICE_NUMBER_CANDIDATE_RE.search(normalized_text)
+        and re.search(r"ngày\s*(?:lập\s*)?[:\-]?\s*\d{1,2}[/\-]\d{1,2}[/\-]\d{4}|ngày\s*\d{1,2}\s*tháng\s*\d{1,2}\s*năm\s*\d{4}", normalized_text)
+        and re.search(r"(?:đơn\s+vị\s+bán|người\s+bán)", normalized_text)
+        and re.search(r"(?:mã\s+số\s+thuế|\bmst\b)", normalized_text)
+        and re.search(r"(?:tổng\s+cộng|tổng\s+thanh\s+toán)", normalized_text)
+    ):
+        document_type = "tax_invoice"
+    else:
+        document_type = "unknown"
     candidates: dict[str, list[tuple[str, str | None, FieldStatus, float | None, dict[str, Any]]]] = {
         name: [] for name in ALL_OCR_FIELDS
     }
     parsed_items: list[tuple[str, dict[str, str], float | None, int, int]] = []
 
     for page_number, line_items in page_entries:
+        vertical_items, vertical_summary = _parse_vertical_invoice_table(line_items, page_number)
+        parsed_items.extend(vertical_items)
+        if vertical_items:
+            candidates["line_items"].append((
+                "\n".join(x[0] for x in vertical_items),
+                json.dumps([x[1] for x in vertical_items], ensure_ascii=False),
+                "present", None,
+                {"page_number": page_number, "line_numbers": [x[4] for x in vertical_items],
+                 "item_count": len(vertical_items), "layout": "vertical_cells", "label": "line_items"},
+            ))
+            for field_name, value, line_no in vertical_summary:
+                candidates[field_name].append((value, value, "present", None,
+                    {"page_number": page_number, "line_number": line_no,
+                     "layout": "verified_vertical_table_summary", "label": field_name}))
         in_buyer_section = False
         for line_no, (raw_line, line_conf) in enumerate(line_items, start=1):
             line = raw_line.strip()
@@ -470,6 +733,24 @@ def _parse_line_stream(
             if item_obj is not None:
                 parsed_items.append((raw_line.strip(), item_obj, line_conf, page_number, line_no))
                 continue
+
+            if document_type in {"tax_notice", "state_budget_payment", "pit_withholding"}:
+                m_reference = _REFERENCE_CODE_RE.search(line)
+                if m_reference:
+                    raw_reference = m_reference.group(1).strip(" -/")
+                    candidates["reference_code"].append(
+                        (raw_reference, raw_reference, "present", line_conf,
+                         {**anchor_base, "label": "reference_code"})
+                    )
+
+            if document_type == "fee_receipt":
+                m_receipt = _RECEIPT_NUMBER_RE.search(line)
+                if m_receipt:
+                    raw_receipt = m_receipt.group(1).strip(" -/")
+                    candidates["receipt_number"].append(
+                        (raw_receipt, raw_receipt, "present", line_conf,
+                         {**anchor_base, "label": "receipt_number"})
+                    )
 
             m_form = _INVOICE_FORM_RE.search(line)
             if m_form:
@@ -510,8 +791,13 @@ def _parse_line_stream(
                 raw_vr = next((g for g in m_vat.groups() if g is not None), "").strip()
                 norm_vr, status_vr = _normalize_vat_rate(raw_vr)
                 candidates["vat_rate"].append((raw_vr, norm_vr, status_vr, line_conf, {**anchor_base, "label": "vat_rate"}))
+            elif re.fullmatch(r"\d{1,2}(?:[.,]\d+)?\s*%", line):
+                norm_vr, status_vr = _normalize_vat_rate(line)
+                candidates["vat_rate"].append((line, norm_vr, status_vr, line_conf,
+                                               {**anchor_base, "label": "vat_rate", "layout": "vertical_table_cell"}))
 
-            m_seller = _SELLER_NAME_RE.search(line)
+            # "Mã của cơ quan thuế" contains the substring "cơ quan thuế"; it is an authority code, not a seller name.
+            m_seller = None if m_mccqt else _SELLER_NAME_RE.search(line)
             if m_seller:
                 raw_s = m_seller.group(1).strip()
                 cleaned_seller = _clean_text_value(raw_s)
@@ -646,8 +932,10 @@ def _parse_line_stream(
             )
         )
 
-    findings = ocr_document_findings(resolved_fields, extraction_method=extraction_method)
-    return OcrInvoiceParseResult(fields=resolved_fields, findings=findings)
+    findings = ocr_document_findings(
+        resolved_fields, extraction_method=extraction_method, document_type=document_type
+    )
+    return OcrInvoiceParseResult(document_type=document_type, fields=resolved_fields, findings=findings)
 
 
 def parse_invoice_ocr_results(pages: list[OcrPageResult]) -> OcrInvoiceParseResult:
@@ -665,12 +953,21 @@ def parse_invoice_ocr_results(pages: list[OcrPageResult]) -> OcrInvoiceParseResu
     return _parse_line_stream(entries, extraction_method="ocr")
 
 
+def _split_pdf_text_layer(text: str) -> list[str]:
+    """Split flattened PDF text on explicit cell delimiters without inventing data."""
+    if "\n" in text:
+        return [line.strip() for line in text.splitlines() if line.strip()]
+    if "|" in text:
+        return [part.strip() for part in text.split("|") if part.strip()]
+    return [text.strip()] if text.strip() else []
+
+
 def parse_invoice_pdf_text_results(pages: Sequence[Any]) -> OcrInvoiceParseResult:
     """Bóc tách các trường hóa đơn từ lớp chữ sẵn có của PDF (`extraction_method='pdf_text'`)."""
     entries: list[tuple[int, list[tuple[str, float | None]]]] = []
     for page in pages:
         if not page.has_text_layer or not page.text.strip():
             continue
-        lines = [(ln.strip(), None) for ln in page.text.splitlines() if ln.strip()]
+        lines = [(line, None) for line in _split_pdf_text_layer(page.text)]
         entries.append((page.page_number, lines))
     return _parse_line_stream(entries, extraction_method="pdf_text")

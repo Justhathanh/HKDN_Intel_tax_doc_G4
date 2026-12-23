@@ -57,6 +57,7 @@ _BLOCKED_REASON = {
 SAFE_ERRORS: dict[str, tuple[bool, str]] = {
     "original_storage_unavailable": (True, "Kho bản gốc tạm thời không khả dụng."),
     "unsafe_input": (False, "Tài liệu không đạt kiểm tra an toàn đầu vào."),
+    "ownership_mismatch": (False, "Hóa đơn không thuộc mã số thuế của pháp nhân được phân công."),
     "original_missing": (False, "Không tìm thấy bản gốc trong kho lưu trữ."),
     "original_tampered": (False, "Mã băm bản gốc không khớp; dừng xử lý."),
     "unsupported_document": (False, "Loại tài liệu chưa được hỗ trợ."),

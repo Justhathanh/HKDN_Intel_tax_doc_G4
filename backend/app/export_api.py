@@ -21,20 +21,20 @@ import logging
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Response
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from . import review
 from .approval_api import _batch_documents, _exception_reason
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
-from .authz import EXPORT_CREATE, batch_for, engagement_permissions
+from .authz import DOCUMENT_READ, EXPORT_CREATE, batch_for, engagement_permissions
 from .db import get_db
 from .domain_models import ApprovalRecord, ExportJob
 from .errors import ApiError
-from .models import Batch, Document
+from .models import Batch, Document, Submission
 from .review_api import _iso
 from .storage import OriginalExists
 
@@ -162,6 +162,17 @@ def _deny(db: Session, exc: ApiError, batch: Batch, user: User, data: dict | Non
 
 def _select_documents(db: Session, batch: Batch, user: User, body: ExportIn) -> tuple[list[Document], list[dict]]:
     docs = _batch_documents(db, batch)
+    # Requester chỉ được export các hồ sơ do chính mình gửi trong batch; Manager có thể export toàn engagement.
+    perms = engagement_permissions(user, batch.client_id, batch.engagement_id)
+    if DOCUMENT_READ not in perms:
+        own_ids = set(db.scalars(
+            select(Submission.document_id).where(
+                Submission.batch_id == batch.id,
+                Submission.actor == user.name,
+                Submission.document_id.is_not(None),
+            )
+        ))
+        docs = {document_id: doc for document_id, doc in docs.items() if document_id in own_ids}
     if body.document_ids is None:
         included = [d for d in docs.values() if d.review_status == review.APPROVED]
         excluded = [{"document_id": d.id, "reason": _exception_reason(d) or (d.review_status or "not_reviewed").lower()}
@@ -181,6 +192,33 @@ def _select_documents(db: Session, batch: Batch, user: User, body: ExportIn) -> 
         included, excluded = [docs[i] for i in ids], []
     included.sort(key=lambda d: (d.received_at, d.id))
     return included, excluded
+
+
+@router.get("/exports", response_model=list[ExportOut])
+def list_exports(batch_id: str | None = None, limit: int = Query(50, ge=1, le=200),
+                 offset: int = Query(0, ge=0), db: Session = Depends(get_db),
+                 user: User = Depends(current_user)):
+    """Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job do mình tạo."""
+    clauses = []
+    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+        perms = engagement_permissions(user, client_id, engagement_id)
+        if EXPORT_CREATE not in perms:
+            continue
+        scope = [ExportJob.client_id == client_id, ExportJob.engagement_id == engagement_id]
+        if DOCUMENT_READ not in perms:
+            scope.append(ExportJob.requested_by == user.name)
+        clauses.append(and_(*scope))
+    if not clauses:
+        return []
+    stmt = select(ExportJob).where(or_(*clauses))
+    if batch_id:
+        batch, perms = batch_for(db, user, batch_id)
+        if EXPORT_CREATE not in perms:
+            raise ApiError("forbidden")
+        stmt = stmt.where(ExportJob.batch_id == batch.id)
+    rows = db.scalars(stmt.order_by(ExportJob.created_at.desc(), ExportJob.id.desc())
+                      .offset(offset).limit(limit)).all()
+    return [_out(job) for job in rows]
 
 
 @router.post("/exports", response_model=ExportOut, status_code=201)
@@ -236,6 +274,9 @@ def _export_for(db: Session, user: User, export_id: str) -> ExportJob:
     if EXPORT_CREATE not in perms:
         reject_with_audit(db, ApiError("forbidden"), client_id=job.client_id, entity_type="export_job",
                           entity_id=job.id, action="export_downloaded", actor=user.name)
+    # Requester chỉ được xem/tải Export Job do chính mình tạo; Manager được xem toàn engagement.
+    if DOCUMENT_READ not in perms and job.requested_by != user.name:
+        raise ApiError("not_found")
     return job
 
 

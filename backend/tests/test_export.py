@@ -10,13 +10,25 @@ from sqlalchemy import select
 from app import export_api, main
 from app.db import SessionLocal
 from app.domain_models import AuditLog, ExportJob
+from app.models import Document
 from app.worker import process_one
 from tests.authz_world import bearer, build_world, clean_copy, upload
 
 INJECTION = "=HYPERLINK(\"http://x\",\"bam\")"
 
 
+def _accept_for_review(api, document_id: str):
+    with SessionLocal() as db:
+        doc = db.get(Document, document_id)
+        batch_id, requester, decision = doc.batch_id, doc.uploaded_by, doc.triage_decision
+    if decision is None:
+        triage = api.post(f"/batches/{batch_id}/documents/{document_id}/triage",
+                          json={"decision": "ACCEPT"}, headers=bearer(requester))
+        assert triage.status_code == 200, triage.text
+
+
 def _submit(api, document_id: str):
+    _accept_for_review(api, document_id)
     r = api.post(f"/documents/{document_id}/submit-review", json={"outcome": "WAITING_MANAGER_APPROVAL"},
                  headers=bearer("rev-a"))
     assert r.status_code == 200, r.text
@@ -48,6 +60,7 @@ def world(api):
     w["doc_ok2"] = r.json()["document_id"]
     while process_one(SessionLocal, main.store, worker_id="w-export"):
         pass
+    _accept_for_review(api, w["doc_req_a"])
     r = api.patch(f"/documents/{w['doc_req_a']}/fields/{_field_id(api, w['doc_req_a'], 'buyer_name')}",
                   json={"value": INJECTION, "reason": "kiểm tra CSV injection"}, headers=bearer("rev-a"))
     assert r.status_code == 200, r.text
@@ -91,9 +104,10 @@ def test_whole_batch_csv_export_and_download(api, world):
     assert r.status_code == 201, r.text
     body = r.json()
     assert body["status"] == "completed" and body["engagement_id"] == "E1" and body["format"] == "csv"
-    assert set(body["document_ids"]) == {world["doc_req_a"], world["doc_ok2"]}
+    # Requester chỉ xuất hồ sơ do chính mình gửi, dù Batch có nhiều Requester cùng tham gia.
+    assert set(body["document_ids"]) == {world["doc_req_a"]}
     assert {(e["document_id"], e["reason"]) for e in body["excluded"]} == {
-        (world["doc_dlq"], "processing_error"), (world["doc_req_a2"], "not_reviewed")}
+        (world["doc_dlq"], "processing_error")}
 
     d = api.get(f"/exports/{body['id']}/download", headers=bearer("req-a"))
     assert d.status_code == 200
@@ -115,11 +129,27 @@ def test_whole_batch_csv_export_and_download(api, world):
         _audits(body["id"], "export_requested")[-1].correlation_id
     assert _audits(body["id"], "export_downloaded")[-1].actor == "req-a"
 
+    # Requester thứ hai trong cùng Batch chỉ xuất được chứng từ của chính họ.
+    other = _export(api, world["batch_a1"], user="req-a2")
+    assert other.status_code == 201, other.text
+    assert set(other.json()["document_ids"]) == {world["doc_ok2"]}
+    assert api.get(f"/exports/{other.json()['id']}", headers=bearer("req-a")).status_code == 404
+    assert api.get(f"/exports/{other.json()['id']}/download", headers=bearer("req-a")).status_code == 404
+    assert api.get(f"/exports/{other.json()['id']}/download", headers=bearer("req-a2")).status_code == 200
+
+    history_a = api.get(f"/exports?batch_id={world['batch_a1']}", headers=bearer("req-a"))
+    history_a2 = api.get(f"/exports?batch_id={world['batch_a1']}", headers=bearer("req-a2"))
+    history_manager = api.get(f"/exports?batch_id={world['batch_a1']}", headers=bearer("mgr-a"))
+    assert {item["id"] for item in history_a.json()} == {body["id"]}
+    assert {item["id"] for item in history_a2.json()} == {other.json()["id"]}
+    assert {item["id"] for item in history_manager.json()} == {body["id"], other.json()["id"]}
+
 
 def test_partial_batch_export_only_approved_documents(api, world):
     _approve(api, world["batch_a1"], [world["doc_req_a"]])
+    # ID chứng từ của Requester khác bị che như tài nguyên không tồn tại.
     r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"], world["doc_ok2"]])
-    assert r.status_code == 409 and r.json()["error_code"] == "export_not_allowed"
+    assert r.status_code == 404 and r.json()["error_code"] == "not_found"
     r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"]], format="json")
     assert r.status_code == 201, r.text
     data = json.loads(api.get(f"/exports/{r.json()['id']}/download", headers=bearer("req-a")).content)

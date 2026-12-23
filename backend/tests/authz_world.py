@@ -25,6 +25,8 @@ ADMIN = "admin-1"
 GRANTS = {
     "req-a": ("A", "E1", "requester"),
     "req-a2": ("A", "E1", "requester"),
+    "req-a-e2": ("A", "E2", "requester"),
+    "req-b": ("B", "E1", "requester"),
     "rev-a": ("A", "E1", "reviewer"),
     "mgr-a": ("A", "E1", "engagement_manager"),
     "mgr-a-e2": ("A", "E2", "engagement_manager"),
@@ -82,8 +84,8 @@ def build_world(api) -> dict:
         return r.json()["id"]
 
     w["batch_a1"] = batch("req-a", "A", "E1")
-    w["batch_a2"] = batch("mgr-a-e2", "A", "E2")
-    w["batch_b1"] = batch("mgr-b", "B", "E1")
+    w["batch_a2"] = batch("req-a-e2", "A", "E2")
+    w["batch_b1"] = batch("req-b", "B", "E1")
 
     def doc(user: str, batch_id: str, name: str, data: bytes) -> str:
         r = upload(api, user, batch_id, name, data)
@@ -92,7 +94,7 @@ def build_world(api) -> dict:
 
     w["doc_req_a"] = doc("req-a", w["batch_a1"], INVOICE_1, invoice(INVOICE_1))
     w["doc_req_a2"] = doc("req-a2", w["batch_a1"], INVOICE_3, invoice(INVOICE_3))
-    w["doc_b"] = doc("mgr-b", w["batch_b1"], INVOICE_2, invoice(INVOICE_2))
+    w["doc_b"] = doc("req-b", w["batch_b1"], INVOICE_2, invoice(INVOICE_2))
     w["doc_dlq"] = doc("req-a", w["batch_a1"], "kiem_tra.xml", NEUTRAL_XML)
     while process_one(SessionLocal, main.store, worker_id="w-authz"):
         pass

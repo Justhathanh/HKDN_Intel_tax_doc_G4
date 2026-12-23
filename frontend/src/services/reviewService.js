@@ -167,3 +167,10 @@ export function getEngagementReviewStatus(
     `/clients/${encodeURIComponent(clientId)}/engagements/${encodeURIComponent(engagementId)}/review-status`
   );
 }
+
+export function markReadyForReview(documentId, reason) {
+  return apiRequest("/documents/" + encodeURIComponent(documentId) + "/ready-for-review", {
+    method: "POST",
+    body: JSON.stringify({ reason }),
+  });
+}

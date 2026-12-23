@@ -304,6 +304,35 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/reprocess:
+    post:
+      tags:
+      - review
+      summary: Reprocess Document
+      description: Chạy lại extraction/classification cho tài liệu needs_review chưa
+        triage; chỉ Engagement Manager.
+      operationId: reprocess_document_documents__document_id__reprocess_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /batches/{batch_id}/review-status:
     get:
       tags:
@@ -520,6 +549,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/ready-for-review:
+    post:
+      tags:
+      - review
+      summary: Mark Ready For Review
+      description: Reviewer xác nhận tường minh hồ sơ đã đối chiếu và đưa vào Ready
+        for review.
+      operationId: mark_ready_for_review_documents__document_id__ready_for_review_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReadyForReviewIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /documents/{document_id}/submit-review:
     post:
       tags:
@@ -693,6 +758,57 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
   /exports:
+    get:
+      tags:
+      - export
+      summary: List Exports
+      description: Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job
+        do mình tạo.
+      operationId: list_exports_exports_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Batch Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ExportOut'
+                title: Response List Exports Exports Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
     post:
       tags:
       - export
@@ -700,12 +816,14 @@ paths:
       description: Tạo export cho một lô (cả lô hoặc tập hồ sơ đã duyệt). File được
         tạo ngay và tải qua /exports/{id}/download.
       operationId: create_export_exports_post
+      security:
+      - HTTPBearer: []
       requestBody:
+        required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ExportIn'
-        required: true
       responses:
         '201':
           description: Successful Response
@@ -719,8 +837,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-      security:
-      - HTTPBearer: []
   /exports/{export_id}:
     get:
       tags:
@@ -1056,6 +1172,54 @@ paths:
                 $ref: '#/components/schemas/SubmissionHistory'
         '401':
           description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /submissions/{submission_id}:
+    delete:
+      summary: Delete Rejected Submission
+      description: Xóa an toàn upload bị từ chối kỹ thuật; không xóa Document đã được
+        tạo/tiếp nhận.
+      operationId: delete_rejected_submission_submissions__submission_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: submission_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Submission Id
+      responses:
+        '204':
+          description: Successful Response
+        '401':
+          description: Chưa xác thực
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '403':
+          description: Không có quyền thực hiện thao tác
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '404':
+          description: Không tìm thấy hoặc không có quyền
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorBody'
+        '409':
+          description: Idempotency-Key đã dùng cho file khác
           content:
             application/json:
               schema:
@@ -2492,6 +2656,23 @@ components:
       - value
       - reason
       title: FieldCorrectionIn
+    FieldIssueIn:
+      properties:
+        field_name:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Field Name
+        reason:
+          type: string
+          maxLength: 500
+          minLength: 1
+          title: Reason
+      type: object
+      required:
+      - field_name
+      - reason
+      title: FieldIssueIn
     FieldValidationOut:
       properties:
         id:
@@ -2811,6 +2992,11 @@ components:
           - type: string
           - type: 'null'
           title: Status
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
         uploaded_by:
           type: string
           title: Uploaded By
@@ -3036,6 +3222,17 @@ components:
       - total
       - items
       title: QueueListOut
+    ReadyForReviewIn:
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Reason
+      type: object
+      required:
+      - reason
+      title: ReadyForReviewIn
     RetryPolicyOut:
       properties:
         default_max_attempts:
@@ -3193,6 +3390,11 @@ components:
           - type: string
           - type: 'null'
           title: Extraction Status
+        document_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Document Type
         blocking:
           items:
             type: string
@@ -3238,6 +3440,7 @@ components:
       - review_status
       - extraction_run_id
       - extraction_status
+      - document_type
       - blocking
       - warnings
       - document_verdict
@@ -3490,6 +3693,11 @@ components:
           - type: string
           - type: 'null'
           title: Status
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
         uploaded_by:
           type: string
           title: Uploaded By
@@ -3622,6 +3830,12 @@ components:
             maxLength: 1000
           - type: 'null'
           title: Reason
+        field_issues:
+          items:
+            $ref: '#/components/schemas/FieldIssueIn'
+          type: array
+          maxItems: 100
+          title: Field Issues
       type: object
       required:
       - decision

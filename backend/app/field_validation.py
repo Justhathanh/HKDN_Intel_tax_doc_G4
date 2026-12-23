@@ -41,6 +41,8 @@ INVOICE_SERIES_RE = re.compile(r"^(?P<form>\d)?[CK](?P<year>\d{2})[TDLMNBGHX][A-
 TAX_ID_FIELDS = ("seller_tax_id", "buyer_tax_id")
 AMOUNT_FIELDS = ("net_total", "tax_total", "gross_total")
 REQUIRED_FIELDS = frozenset({"seller_tax_id", "invoice_number", "invoice_series", "issue_date", "gross_total"})
+REQUIRED_RECEIPT_FIELDS = frozenset({"receipt_number", "issue_date", "seller_name", "gross_total"})
+INVOICE_VALIDATED_FIELDS = frozenset({"invoice_number", "invoice_series", "issue_date"})
 
 
 class FieldLike(Protocol):
@@ -75,11 +77,11 @@ def _is_amount_field(name: str) -> bool:
         name.startswith("tax_breakdown[") and name.endswith((".net_amount", ".tax_amount")))
 
 
-def _presence(field: FieldLike) -> FieldCheck | None:
+def _presence(field: FieldLike, required_fields: frozenset[str] = REQUIRED_FIELDS) -> FieldCheck | None:
     """Thiếu, trùng hoặc đọc chưa chắc: kết luận ngay, không chạy quy tắc định dạng trên giá trị không có."""
     name = field.field_name
     if field.field_status in ("missing", "not_present") or (field.raw_value is None and field.normalized_value is None):
-        if name in REQUIRED_FIELDS:
+        if name in required_fields:
             return FieldCheck(name, "required_present", "failed", "Thiếu trường bắt buộc.", expected_value="có giá trị")
         return None  # không bắt buộc và không có: không có gì để kiểm tra
     if field.field_status == "conflict":
@@ -167,25 +169,46 @@ def _check_confidence(field: FieldLike) -> FieldCheck | None:
     return None
 
 
-def validate_fields(fields: Iterable[FieldLike], today: date | None = None) -> list[FieldCheck]:
-    """Chạy mọi quy tắc trên một lần trích xuất. Trả danh sách kết quả, không sửa trường nào."""
+def validate_fields(
+    fields: Iterable[FieldLike],
+    today: date | None = None,
+    document_type: str | None = None,
+) -> list[FieldCheck]:
+    """Chạy quy tắc theo loại chứng từ; không áp bộ trường hóa đơn lên biên lai."""
     today = today or today_vn()
     fields = list(fields)
     by_name = {f.field_name: f for f in fields}
+    if document_type is None:
+        document_type = "fee_receipt" if any(
+            f.field_name == "receipt_number" and f.field_status not in ("missing", "not_present")
+            for f in fields
+        ) else "invoice"
+    invoice_types = {"tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice", "invoice"}
+    is_invoice = document_type in invoice_types
+    required_fields = (
+        REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt"
+        else REQUIRED_FIELDS if is_invoice
+        else frozenset()
+    )
     issue = by_name.get("issue_date")
     issue_date = _parse_date(issue) if issue is not None else None
 
     checks: list[FieldCheck] = []
-    for name in sorted(REQUIRED_FIELDS - by_name.keys()):
+    for name in sorted(required_fields - by_name.keys()):
         # Bộ trích xuất không trả trường bắt buộc nào đó: vẫn phải báo, nhưng không có extracted_field để gắn.
         checks.append(FieldCheck(name, "required_present", "failed", "Thiếu trường bắt buộc.",
                                  expected_value="có giá trị"))
 
     for field in fields:
         name = field.field_name
-        if not (name in TAX_ID_FIELDS or name in REQUIRED_FIELDS or _is_amount_field(name)):
+        if not (
+            name in TAX_ID_FIELDS
+            or name in required_fields
+            or (is_invoice and name in INVOICE_VALIDATED_FIELDS)
+            or _is_amount_field(name)
+        ):
             continue  # trường khác (page_text, địa chỉ, ...) chưa có quy tắc ở G4T-29
-        early = _presence(field)
+        early = _presence(field, required_fields)
         if early is not None:
             checks.append(early)
             continue
@@ -196,9 +219,9 @@ def validate_fields(fields: Iterable[FieldLike], today: date | None = None) -> l
             checks.append(low_conf)
         if name in TAX_ID_FIELDS:
             checks.append(_check_tax_id(field))
-        elif name == "invoice_number":
+        elif is_invoice and name == "invoice_number":
             checks.append(_check_invoice_number(field))
-        elif name == "invoice_series":
+        elif is_invoice and name == "invoice_series":
             checks.append(_check_invoice_series(field, issue_date))
         elif name == "issue_date":
             checks.append(_check_issue_date(field, today))
@@ -220,7 +243,7 @@ def save_field_validations(db: Session, run: ExtractionRun, today: date | None =
     fields = db.scalars(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id)).all()
     by_name = {f.field_name: f for f in fields}
     rows = []
-    for check in validate_fields(fields, today=today):
+    for check in validate_fields(fields, today=today, document_type=(run.metadata_json or {}).get("document_type")):
         field = by_name.get(check.field_name)
         if field is None:
             continue

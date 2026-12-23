@@ -3,7 +3,7 @@
 Phân quyền (ma trận PO 06/12 + mô tả G4T-98):
 - Requester: triage hồ sơ do chính mình gửi (`document.triage`).
 - Reviewer: đọc, sửa trường, gửi kết quả review (`document.review`).
-- Engagement manager: triage; duyệt nằm ở G4T-33.
+- Engagement manager: đọc và phê duyệt; không tiếp nhận hoặc triage chứng từ.
 - Administrator: không mặc nhiên đọc nội dung chứng từ.
 Không có quyền đọc -> 404; đọc được nhưng thiếu quyền thao tác -> 403 (ghi audit `denied`).
 
@@ -26,6 +26,7 @@ from .authz import (
     DOCUMENT_READ_OWN,
     DOCUMENT_REVIEW,
     DOCUMENT_TRIAGE,
+    JOB_RETRY,
     batch_for,
     client_ids_with_access,
     document_for,
@@ -58,20 +59,38 @@ def _iso(value: datetime | None) -> str | None:
 
 # ---------------------------------------------------------------- schemas
 
+class FieldIssueIn(BaseModel):
+    field_name: str = Field(min_length=1, max_length=128)
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class TriageIn(BaseModel):
     decision: TriageDecision
     reason: str | None = Field(default=None, max_length=1000)
+    field_issues: list[FieldIssueIn] = Field(default_factory=list, max_length=100)
 
     @model_validator(mode="after")
-    def _reason_for_rejection(self):
-        if self.decision != review.ACCEPT and not (self.reason or "").strip():
-            raise ValueError("Cần ghi lý do khi không tiếp nhận hồ sơ (reason).")
+    def _reason_for_decision(self):
+        if self.decision == review.INVALID:
+            if not self.field_issues:
+                raise ValueError("Chọn ít nhất một trường sai và ghi lý do cho từng trường.")
+            if any(not item.field_name.strip() or not item.reason.strip() for item in self.field_issues):
+                raise ValueError("field_name và lý do không được để trống.")
+            names = [item.field_name.strip() for item in self.field_issues]
+            if len(names) != len(set(names)):
+                raise ValueError("Không được chọn trùng field_name.")
+        elif self.decision != review.ACCEPT and not (self.reason or "").strip():
+            raise ValueError("Cần ghi lý do cho quyết định này.")
         return self
 
 
 class FieldCorrectionIn(BaseModel):
     value: str | None = Field(description="Giá trị đúng; null để bỏ lần sửa và dùng lại giá trị trích xuất",
                               max_length=2000)
+    reason: str = Field(min_length=1, max_length=1000)
+
+
+class ReadyForReviewIn(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
 
 
@@ -174,6 +193,7 @@ class ReviewChangeOut(BaseModel):
 class ReviewDetailOut(ReviewStateOut):
     extraction_run_id: str | None
     extraction_status: str | None
+    document_type: str | None
     blocking: list[str]
     warnings: list[str]
     document_verdict: str | None
@@ -237,11 +257,17 @@ def _open_case(db: Session, doc: Document, user: User) -> ReviewCase:
         case = ReviewCase(client_id=doc.client_id, document_id=doc.id, status="in_review", assigned_to=user.name)
         db.add(case)
         db.flush()
+    elif case.assigned_to is None:
+        case.assigned_to = user.name
     return case
 
 
 def _require_reviewable(doc: Document) -> None:
     if doc.review_status in review.LOCKED_REVIEW_STATUSES or doc.triage_decision in review.NO_QUEUE_TRIAGE:
+        raise ApiError("review_not_allowed", document_id=doc.id)
+
+def _require_requester_decision(doc: Document) -> None:
+    if doc.triage_decision not in (review.ACCEPT, review.INVALID):
         raise ApiError("review_not_allowed", document_id=doc.id)
 
 
@@ -264,10 +290,12 @@ def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
     changes = db.execute(select(ReviewChange).join(ReviewCase, ReviewCase.id == ReviewChange.review_case_id)
                          .where(ReviewCase.document_id == doc.id)
                          .order_by(ReviewChange.created_at, ReviewChange.id)).scalars().all()
-    blocked = summary is None or bool(summary.blocking) or doc.review_queue in (None, review.PROCESSING_ERROR)
+    blocked = (summary is None or bool(summary.blocking) or bool(summary.warnings) or
+               doc.review_queue != review.READY_FOR_REVIEW)
     return ReviewDetailOut(
         **_state(doc),
         extraction_run_id=run.id if run else None, extraction_status=run.status if run else None,
+        document_type=(run.metadata_json or {}).get("document_type") if run else None,
         blocking=summary.blocking if summary else [], warnings=summary.warnings if summary else [],
         document_verdict=summary.document_verdict if summary else None,
         can_submit_to_manager=not blocked and doc.review_status not in review.LOCKED_REVIEW_STATUSES,
@@ -295,22 +323,97 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
     try:
         if DOCUMENT_TRIAGE not in perms:
             raise ApiError("forbidden", document_id=doc.id)
-        if doc.review_status in review.LOCKED_REVIEW_STATUSES:
+        if doc.triage_decision is not None or doc.review_status in review.LOCKED_REVIEW_STATUSES:
             raise ApiError("review_not_allowed", document_id=doc.id)
     except ApiError as exc:
         _deny(db, exc, doc, "document_triaged", user)
     before = doc.triage_decision
+    if body.decision in (review.ACCEPT, review.INVALID):
+        job = review.latest_job(db, doc.id)
+        run = review.latest_run(db, doc.id)
+        fields = review.run_fields(db, run) if run is not None else []
+        if (job is None or job.status != review.jobs.JobStatus.SUCCEEDED or run is None
+                or run.status not in ({"succeeded"} if body.decision == review.ACCEPT else {"succeeded", "needs_review"})
+                or not any(field.field_name != "page_text" for field in fields)):
+            raise ApiError("review_blocked", document_id=doc.id)
+        if body.decision == review.ACCEPT:
+            summary = review.summarize_validation(db, doc, run)
+            if summary.blocking or summary.warnings:
+                raise ApiError("review_blocked", document_id=doc.id)
+        available_names = {field.field_name for field in fields if field.field_name != "page_text"}
+        unknown_names = sorted({item.field_name.strip() for item in body.field_issues} - available_names)
+        if unknown_names:
+            raise ApiError("review_blocked", document_id=doc.id)
+
     doc.triage_decision, doc.triage_by, doc.triage_at = body.decision, user.name, _now()
-    doc.triage_reason = (body.reason or "").strip() or None
+    if body.decision == review.INVALID:
+        doc.triage_reason = "Sai dữ liệu:\\n" + "\\n".join(
+            f"- {item.field_name.strip()}: {item.reason.strip()}" for item in body.field_issues
+        )
+    else:
+        doc.triage_reason = (body.reason or "").strip() or None
     cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id,
                     action="document_triaged", actor=user.name,
                     data={"batch_id": batch.id, "engagement_id": batch.engagement_id,
-                          "before": before, "after": body.decision})
+                          "before": before, "after": body.decision,
+                          "flagged_fields": [item.field_name.strip() for item in body.field_issues]})
     review.apply_routing(db, doc, actor=user.name, correlation_id=cid)
     db.commit()
     log_audit(action="document_triaged", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
     return ReviewStateOut(**_state(doc))
+
+
+@router.post("/documents/{document_id}/reprocess")
+def reprocess_document(document_id: str, db: Session = Depends(get_db),
+                       user: User = Depends(current_user)):
+    """Chạy lại extraction/classification cho tài liệu needs_review chưa triage; chỉ Engagement Manager."""
+    try:
+        doc = document_for(db, user, document_id, JOB_RETRY)
+    except ApiError as exc:
+        target = db.get(Document, document_id)
+        if target is not None and exc.code == "forbidden":
+            _deny(db, exc, target, "document_reprocess_requested", user)
+        raise
+
+    if doc.triage_decision is not None or doc.review_status in review.LOCKED_REVIEW_STATUSES:
+        reject_with_audit(
+            db, ApiError("review_not_allowed", document_id=doc.id),
+            client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+            action="document_reprocess_requested", actor=user.name,
+        )
+
+    active = review.jobs.active_job(db, doc.id, "extract")
+    created = active is None
+    run = review.latest_run(db, doc.id)
+    if active is not None:
+        job = active
+    else:
+        latest_job = review.latest_job(db, doc.id)
+        document_type = (run.metadata_json or {}).get("document_type") if run else None
+        if (doc.status != "needs_review" or run is None or latest_job is None
+                or latest_job.status != review.jobs.JobStatus.SUCCEEDED
+                or run.status not in ("succeeded", "needs_review") or document_type != "unknown"):
+            reject_with_audit(
+                db, ApiError("review_blocked", document_id=doc.id),
+                client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+                action="document_reprocess_requested", actor=user.name,
+            )
+        job = review.jobs.enqueue(db, doc, job_type="extract")
+
+    cid = add_audit(
+        db, client_id=doc.client_id, entity_type="processing_job", entity_id=job.id,
+        action="document_reprocess_requested", actor=user.name,
+        correlation_id=job.correlation_id,
+        data={"document_id": doc.id, "previous_extraction_run_id": run.id if run else None,
+              "reason": "refresh_document_type_classifier", "created": created,
+              "attempt_no": job.attempt_no},
+    )
+    db.commit()
+    log_audit(action="document_reprocess_requested", outcome="success" if created else "duplicate",
+              entity_type="processing_job", entity_id=job.id, correlation_id=cid)
+    return {"document_id": doc.id, "job_id": job.id, "status": job.status,
+            "attempt_no": job.attempt_no, "created": created}
 
 
 # ---------------------------------------------------------------- tổng hợp và queue
@@ -401,6 +504,7 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
         _require_reviewable(doc)
+        _require_requester_decision(doc)
     except ApiError as exc:
         _deny(db, exc, doc, "field_corrected", user)
     value = body.value.strip() if body.value is not None else None
@@ -413,15 +517,53 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     field.corrected_by, field.corrected_at = (user.name, _now()) if value is not None else (None, None)
     db.flush()
     revision = review.revalidate(db, doc, run)
+    summary = review.summarize_validation(db, doc, run)
+    target_queue = (review.NEEDS_CORRECTION
+                    if summary.blocking or summary.warnings or summary.document_verdict != "passed"
+                    else doc.review_queue)
     cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id, action="field_corrected",
                     actor=user.name, data={"extracted_field_id": field.id, "field_name": field.field_name,
                                            "review_change_id": change.id, "validation_revision": revision})
-    review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=doc.review_queue,
+    review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=target_queue,
                             status=review.IN_REVIEW, reason="draft_saved", correlation_id=cid)
-    review.apply_routing(db, doc, actor=user.name, correlation_id=cid)
     db.commit()
     log_audit(action="field_corrected", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
+    return review_detail(db, doc)
+
+
+@router.post("/documents/{document_id}/ready-for-review", response_model=ReviewDetailOut)
+def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session = Depends(get_db),
+                          user: User = Depends(current_user)):
+    """Reviewer xác nhận tường minh hồ sơ đã đối chiếu và đưa vào Ready for review."""
+    doc = document_for(db, user, document_id)
+    try:
+        document_for(db, user, document_id, DOCUMENT_REVIEW)
+        _require_reviewable(doc)
+        _require_requester_decision(doc)
+        run = review.latest_run(db, doc.id)
+        job = review.latest_job(db, doc.id)
+        fields = review.run_fields(db, run) if run is not None else []
+        if (job is None or job.status != review.jobs.JobStatus.SUCCEEDED or run is None
+                or run.status != "succeeded"
+                or not any(field.field_name != "page_text" for field in fields)):
+            raise ApiError("review_blocked", document_id=doc.id)
+        summary = review.summarize_validation(db, doc, run) if run is not None else None
+        if summary is None or summary.blocking or summary.warnings:
+            raise ApiError("review_blocked", document_id=doc.id)
+        if summary.document_verdict not in ("passed", "not_checked"):
+            raise ApiError("review_blocked", document_id=doc.id)
+    except ApiError as exc:
+        _deny(db, exc, doc, "review_marked_ready", user)
+    cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+                    action="review_marked_ready", actor=user.name,
+                    data={"reason": body.reason.strip(), "document_verdict": summary.document_verdict})
+    review.set_review_state(db, doc, actor=user.name, action="review_status_changed",
+                            queue=review.READY_FOR_REVIEW, status=review.IN_REVIEW,
+                            reason="reviewer_confirmed_ready", correlation_id=cid)
+    db.commit()
+    log_audit(action="review_marked_ready", outcome="success", entity_type="document",
+              entity_id=doc.id, correlation_id=cid)
     return review_detail(db, doc)
 
 
@@ -434,9 +576,11 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
         _require_reviewable(doc)
+        if body.outcome in (review.WAITING_MANAGER_APPROVAL, review.NEEDS_RESUBMISSION):
+            _require_requester_decision(doc)
         if body.outcome == review.WAITING_MANAGER_APPROVAL:
             summary = review.summarize_validation(db, doc, run) if run is not None else None
-            if summary is None or summary.blocking or doc.review_queue in (None, review.PROCESSING_ERROR):
+            if summary is None or summary.blocking or summary.warnings or doc.review_queue != review.READY_FOR_REVIEW:
                 raise ApiError("review_blocked", document_id=doc.id)
     except ApiError as exc:
         _deny(db, exc, doc, "review_submitted", user)

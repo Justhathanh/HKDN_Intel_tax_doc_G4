@@ -117,7 +117,7 @@ def test_e2e_xml_upload_worker_extraction_and_api_retrieval(api):
 def test_e2e_digital_pdf_text_layer_extraction(api):
     """E2E 2: Upload PDF điện tử có text-layer -> Worker trích xuất từng trang -> Persist DB & API."""
     pdf_bytes = (FIXTURES_DIR / "pdf" / "invoice_digital_text_layer.pdf").read_bytes()
-    _, batch_id, headers = _create_client_and_batch(api, tax_id="0108877665")
+    _, batch_id, headers = _create_client_and_batch(api, tax_id="0317654321")
 
     up_res = _upload_file(api, batch_id, headers, "invoice_digital.pdf", pdf_bytes)
     assert up_res.status_code == 201
