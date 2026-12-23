@@ -36,6 +36,7 @@ _ERROR_OUTCOMES = {
     "engagement_exists": OUTCOME_CONFLICT,
     "engagement_closed": OUTCOME_CONFLICT,
     "resubmit_not_allowed": OUTCOME_CONFLICT,
+    "invalid_field_value": OUTCOME_CONFLICT,
     "invalid_replacement": OUTCOME_CONFLICT,
     "job_not_retryable": OUTCOME_CONFLICT,
     "review_not_allowed": OUTCOME_CONFLICT,
