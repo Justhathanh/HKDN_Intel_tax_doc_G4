@@ -31,6 +31,8 @@ ERRORS: dict[str, tuple[int, str]] = {
     "quarantined": (422, "File này đang bị cách ly."),
     "no_tax_entity": (409, "Khách hàng chưa có pháp nhân đang hoạt động để tạo batch."),
     "engagement_exists": (409, "Engagement này đã tồn tại trong khách hàng."),
+    "engagement_closed": (409, "Engagement đã đóng; không nhận lô, chứng từ mới hay thay đổi thông tin."),
+    "invalid_engagement_code": (400, "Mã engagement không hợp lệ."),
     "role_already_granted": (409, "Người dùng đã có role này trong engagement."),
     "invalid_credentials": (401, "Tên đăng nhập hoặc mật khẩu không chính xác."),
     "review_not_allowed": (409, "Hồ sơ không ở bước review (đã gửi Manager, đã duyệt hoặc không thuộc queue nào)."),

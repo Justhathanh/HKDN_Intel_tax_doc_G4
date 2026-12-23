@@ -47,11 +47,27 @@ class Engagement(Base):
     """Hồ sơ trong phạm vi một khách hàng."""
 
     __tablename__ = "engagements"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'closed')", name="ck_engagements_status"),
+    )
 
     client_id: Mapped[str] = mapped_column(
         ForeignKey("clients.id"), primary_key=True
     )
     code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # G4T-106: vòng đời engagement. Engagement đã đóng không nhận batch / chứng từ mới.
+    name: Mapped[str | None] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)
+    fiscal_year: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active", server_default="active")
+    created_by: Mapped[str | None] = mapped_column(String(128))  # None: engagement có trước G4T-106
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now,
+                                                 server_default=text("CURRENT_TIMESTAMP"))
+    updated_by: Mapped[str | None] = mapped_column(String(128))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by: Mapped[str | None] = mapped_column(String(128))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    close_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class UserEngagementRole(Base):
