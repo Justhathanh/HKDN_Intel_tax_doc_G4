@@ -723,6 +723,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/reject:
+    post:
+      tags:
+      - approval
+      summary: Reject Documents
+      description: 'G4T-105: EM từ chối hồ sơ đang chờ duyệt. Bắt buộc lý do; hồ sơ
+        về Requester (NEEDS_RESUBMISSION) kèm lý do.
+
+
+        Requester xem kết quả ở `GET /documents/{id}/decision` và xử lý lại qua `POST
+        /documents/{id}/resubmit`.
+
+        Hồ sơ bị từ chối không export được cho tới khi được duyệt lại.'
+      operationId: reject_documents_batches__batch_id__reject_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchDecisionOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /batches/{batch_id}/approvals:
     get:
       tags:
@@ -751,6 +793,133 @@ paths:
                   $ref: '#/components/schemas/BatchDecisionOut'
                 title: Response List Batch Decisions Batches  Batch Id  Approvals
                   Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /approvals/pending:
+    get:
+      tags:
+      - approval
+      summary: Pending Approvals
+      description: Hồ sơ Reviewer đã xác nhận (WAITING_MANAGER_APPROVAL) ở mọi engagement
+        người gọi có quyền duyệt.
+      operationId: pending_approvals_approvals_pending_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+      - name: engagement_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Engagement Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingApprovalListOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/decision:
+    get:
+      tags:
+      - approval
+      summary: Document Decision
+      description: Kết quả duyệt / từ chối và lý do trả về của một hồ sơ (Requester
+        chỉ thấy hồ sơ mình gửi).
+      operationId: document_decision_documents__document_id__decision_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentDecisionOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/resubmit:
+    post:
+      tags:
+      - approval
+      summary: Resubmit Document
+      description: "Requester xử lý hồ sơ bị trả về (Reject của EM hoặc Reviewer trả\
+        \ về):\n\n- Không gửi `replacement_document_id`: gửi lại chính hồ sơ này kèm\
+        \ giải thích; hồ sơ về Reviewer\n  (queue NEEDS_CORRECTION) để kiểm tra lại\
+        \ rồi mới tới EM. Không đi thẳng tới EM.\n- Gửi `replacement_document_id`:\
+        \ hồ sơ cũ thành SUPERSEDED (không review / duyệt / export nữa) và trỏ sang\
+        \ hồ\n  sơ mới; hồ sơ mới đi luồng tiếp nhận bình thường."
+      operationId: resubmit_document_documents__document_id__resubmit_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResubmitIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentDecisionOut'
         '422':
           description: Validation Error
           content:
@@ -2220,6 +2389,32 @@ components:
       - total
       - items
       title: DeadLetterListOut
+    DecisionOut:
+      properties:
+        decision:
+          type: string
+          title: Decision
+          description: approved | rejected | returned
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        actor:
+          type: string
+          title: Actor
+        decided_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Decided At
+      type: object
+      required:
+      - decision
+      - reason
+      - actor
+      - decided_at
+      title: DecisionOut
     DevTokenIn:
       properties:
         user_id:
@@ -2231,6 +2426,58 @@ components:
       required:
       - user_id
       title: DevTokenIn
+    DocumentDecisionOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+        review_queue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Queue
+        latest_decision:
+          anyOf:
+          - $ref: '#/components/schemas/DecisionOut'
+          - type: 'null'
+        decisions:
+          items:
+            $ref: '#/components/schemas/DecisionOut'
+          type: array
+          title: Decisions
+        return_note:
+          anyOf:
+          - $ref: '#/components/schemas/ReturnNoteOut'
+          - type: 'null'
+          description: Lý do mới nhất hồ sơ bị trả về Requester
+        superseded_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Superseded By
+        can_resubmit:
+          type: boolean
+          title: Can Resubmit
+        can_replace:
+          type: boolean
+          title: Can Replace
+      type: object
+      required:
+      - document_id
+      - review_status
+      - review_queue
+      - latest_decision
+      - decisions
+      - return_note
+      - superseded_by
+      - can_resubmit
+      - can_replace
+      title: DocumentDecisionOut
     DocumentExtractionOut:
       properties:
         document_id:
@@ -3429,6 +3676,60 @@ components:
       - username
       - password
       title: PasswordLoginIn
+    PendingApprovalItemOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        batch_id:
+          type: string
+          title: Batch Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        file_name:
+          type: string
+          title: File Name
+        uploaded_by:
+          type: string
+          title: Uploaded By
+        review_status:
+          type: string
+          title: Review Status
+        reviewed_by:
+          items:
+            type: string
+          type: array
+          title: Reviewed By
+      type: object
+      required:
+      - document_id
+      - batch_id
+      - client_id
+      - engagement_id
+      - file_name
+      - uploaded_by
+      - review_status
+      - reviewed_by
+      title: PendingApprovalItemOut
+    PendingApprovalListOut:
+      properties:
+        total:
+          type: integer
+          title: Total
+        items:
+          items:
+            $ref: '#/components/schemas/PendingApprovalItemOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - total
+      - items
+      title: PendingApprovalListOut
     PendingDocumentOut:
       properties:
         document_id:
@@ -3602,6 +3903,45 @@ components:
       required:
       - reason
       title: ReadyForReviewIn
+    RejectIn:
+      properties:
+        document_ids:
+          items:
+            type: string
+          type: array
+          maxItems: 500
+          minItems: 1
+          title: Document Ids
+        reason:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Reason
+          description: Bắt buộc; Requester thấy lý do này
+      type: object
+      required:
+      - document_ids
+      - reason
+      title: RejectIn
+    ResubmitIn:
+      properties:
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Note
+          description: Requester giải thích đã xử lý gì
+        replacement_document_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Replacement Document Id
+          description: Hồ sơ mới (file đã sửa) do chính Requester upload để thay hồ
+            sơ bị trả
+      type: object
+      required:
+      - note
+      title: ResubmitIn
     RetryPolicyOut:
       properties:
         default_max_attempts:
@@ -3661,6 +4001,30 @@ components:
       - to
       - reason
       title: ReturnIn
+    ReturnNoteOut:
+      properties:
+        source:
+          type: string
+          title: Source
+          description: manager | reviewer
+        reason:
+          type: string
+          title: Reason
+        actor:
+          type: string
+          title: Actor
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+      type: object
+      required:
+      - source
+      - reason
+      - actor
+      - created_at
+      title: ReturnNoteOut
     ReviewChangeOut:
       properties:
         id:

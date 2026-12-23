@@ -41,6 +41,9 @@ ERRORS: dict[str, tuple[int, str]] = {
     "nothing_to_approve": (409, "Không có hồ sơ nào đủ điều kiện duyệt (chưa review xong, còn lỗi chặn hoặc tự duyệt)."),
     "export_not_allowed": (409, "Chỉ export được hồ sơ đã được Manager duyệt (APPROVED)."),
     "nothing_to_export": (409, "Lô chưa có hồ sơ nào được Manager duyệt để export."),
+    "reason_required": (422, "Cần ghi lý do."),
+    "resubmit_not_allowed": (409, "Chỉ gửi lại được hồ sơ do chính bạn gửi và đang bị trả về (NEEDS_RESUBMISSION)."),
+    "invalid_replacement": (409, "Hồ sơ thay thế phải do chính bạn gửi, cùng khách hàng và engagement, chưa bị thay thế hay duyệt."),
     "invalid_role": (400, "Role không hợp lệ. Chỉ nhận requester, reviewer, engagement_manager."),
 }
 

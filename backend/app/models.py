@@ -243,8 +243,9 @@ class Document(Base):
             name="ck_documents_review_queue",
         ),
         CheckConstraint(
-            "review_status IS NULL OR review_status IN ('IN_REVIEW', 'WAITING_MANAGER_APPROVAL', "
-            "'NEEDS_RESUBMISSION', 'PROCESSING_RETRY', 'MANUAL_INVESTIGATION', 'APPROVED', 'RETURNED')",
+            "review_status IS NULL OR review_status IN ('IN_REVIEW', 'DONE', 'WAITING_MANAGER_APPROVAL', "
+            "'NEEDS_RESUBMISSION', 'PROCESSING_RETRY', 'MANUAL_INVESTIGATION', 'APPROVED', 'RETURNED', "
+            "'SUPERSEDED')",
             name="ck_documents_review_status",
         ),
         Index("ix_documents_review_queue", "review_queue"),
@@ -275,6 +276,8 @@ class Document(Base):
     triage_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_queue: Mapped[str | None] = mapped_column(String(24))
     review_status: Mapped[str | None] = mapped_column(String(32))
+    # G4T-105: Requester thay hồ sơ bị trả bằng file mới; hồ sơ cũ SUPERSEDED, trỏ tới hồ sơ thay thế
+    superseded_by: Mapped[str | None] = mapped_column(String(36))
 
 
 class Submission(Base):
