@@ -15,6 +15,19 @@ export default function ClassificationPanel({ classification, unavailable = fals
             ? "Không tải được đầy đủ dữ liệu phân loại. Hãy mở lại chi tiết để thử lại."
             : "Chưa có kết quả phân loại từ Backend."}
         </p>
+      ) : result.kind === "type_only" ? (
+        <>
+          <div className="g56-classification-grid">
+            <div>
+              <span>Loại chứng từ</span>
+              <strong>{result.type}</strong>
+              <small>{result.typeCode}</small>
+            </div>
+          </div>
+          <p className="g56-classification-note">
+            Backend chỉ cung cấp loại chứng từ; chưa cung cấp điểm tin cậy, lý do hoặc trạng thái phân loại.
+          </p>
+        </>
       ) : result.kind === "invalid" ? (
         <p className="g56-classification-message g56-warning" role="status">
           Dữ liệu phân loại từ Backend không đúng cấu trúc hỗ trợ.

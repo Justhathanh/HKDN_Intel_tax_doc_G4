@@ -863,14 +863,16 @@ function DocumentDetail({ item, onClose }) {
 
   useEffect(() => {
     let active = true;
+    let timer;
+    setLoading(true);
+    setError("");
+    setDocument(null);
+    setExtraction(null);
+    setJobs([]);
+    setClassificationUnavailable(false);
 
     async function load() {
-      setLoading(true);
       setError("");
-      setDocument(null);
-      setExtraction(null);
-      setJobs([]);
-      setClassificationUnavailable(false);
 
       const id = encodeURIComponent(item.document_id);
 
@@ -906,12 +908,17 @@ function DocumentDetail({ item, onClose }) {
       }
 
       setLoading(false);
+      const latestJob = results[2].status === "fulfilled" ? results[2].value?.latest : null;
+      if (latestJob && ["queued", "running"].includes(latestJob.status)) {
+        timer = setTimeout(load, 3000);
+      }
     }
 
     load();
 
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [item.document_id]);
 

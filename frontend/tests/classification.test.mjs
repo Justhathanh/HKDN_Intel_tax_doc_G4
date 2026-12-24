@@ -83,3 +83,36 @@ test("preserves explicit backend result even if there is no extraction run", () 
     document_id: "a", classification: result, run: null,
   }), result);
 });
+
+for (const [type, expected] of Object.entries({
+  tax_invoice: "Hóa đơn GTGT",
+  sales_invoice: "Hóa đơn bán hàng",
+  adjustment_invoice: "Hóa đơn điều chỉnh",
+  replacement_invoice: "Hóa đơn thay thế",
+  state_budget_payment: "Chứng từ nộp NSNN",
+  tax_notice: "Thông báo thuế",
+  fee_receipt: "Biên lai phí, lệ phí",
+  pit_withholding: "Chứng từ khấu trừ thuế TNCN",
+  unknown: "Không xác định",
+})) {
+  test(`reads real parser metadata for ${type} without inventing classifier fields`, () => {
+    const value = getClassification("a", null, {
+      document_id: "a",
+      run: { status: "needs_review", metadata: { document_type: type } },
+    });
+    const view = classificationView(value);
+    assert.deepEqual(view, { kind: "type_only", type: expected, typeCode: type });
+  });
+}
+
+test("does not infer XML classification or use another document's metadata", () => {
+  assert.equal(getClassification("a", null, { document_id: "a",
+    run: { status: "succeeded", metadata: { schema_passed: true } } }), null);
+  assert.equal(getClassification("a", null, { document_id: "b",
+    run: { metadata: { document_type: "tax_invoice" } } }), null);
+});
+
+test("full explicit classifier result has priority over parser type metadata", () => {
+  assert.equal(getClassification("a", null, { document_id: "a", classification: result,
+    run: { metadata: { document_type: "tax_invoice" } } }), result);
+});
