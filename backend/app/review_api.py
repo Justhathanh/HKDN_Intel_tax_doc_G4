@@ -84,6 +84,25 @@ class TriageIn(BaseModel):
         return self
 
 
+class BatchSubmitIn(BaseModel):
+    document_ids: list[str]
+    reason: str | None = None
+
+
+class BatchSubmitItemOut(BaseModel):
+    document_id: str
+    status: Literal["accepted", "rejected"]
+    reason: str | None = None
+    review_status: str | None = None
+
+
+class BatchSubmitOut(BaseModel):
+    batch_id: str
+    accepted_count: int
+    rejected_count: int
+    results: list[BatchSubmitItemOut]
+
+
 class FieldCorrectionIn(BaseModel):
     value: str | None = Field(description="Giá trị đúng; null để bỏ lần sửa và dùng lại giá trị trích xuất",
                               max_length=2000)
@@ -266,6 +285,7 @@ def _require_reviewable(doc: Document) -> None:
     if doc.review_status in review.LOCKED_REVIEW_STATUSES or doc.triage_decision in review.NO_QUEUE_TRIAGE:
         raise ApiError("review_not_allowed", document_id=doc.id)
 
+
 def _require_requester_decision(doc: Document) -> None:
     if doc.triage_decision not in (review.ACCEPT, review.INVALID):
         raise ApiError("review_not_allowed", document_id=doc.id)
@@ -347,7 +367,7 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
 
     doc.triage_decision, doc.triage_by, doc.triage_at = body.decision, user.name, _now()
     if body.decision == review.INVALID:
-        doc.triage_reason = "Sai dữ liệu:\\n" + "\\n".join(
+        doc.triage_reason = "Sai dữ liệu:\n" + "\n".join(
             f"- {item.field_name.strip()}: {item.reason.strip()}" for item in body.field_issues
         )
     else:
@@ -362,6 +382,127 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
     log_audit(action="document_triaged", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
     return ReviewStateOut(**_state(doc))
+
+
+@router.post("/batches/{batch_id}/documents/submit", response_model=BatchSubmitOut)
+def batch_submit_documents(
+    batch_id: str,
+    body: BatchSubmitIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Requester chọn nhiều chứng từ đủ điều kiện trong batch và gửi sang Reviewer hàng loạt."""
+    batch, perms = batch_for(db, user, batch_id)
+    if DOCUMENT_TRIAGE not in perms:
+        raise ApiError("forbidden")
+
+    results: list[BatchSubmitItemOut] = []
+    accepted_count = 0
+    rejected_count = 0
+    seen: set[str] = set()
+
+    for document_id in body.document_ids:
+        if document_id in seen:
+            continue
+        seen.add(document_id)
+
+        try:
+            doc = _doc_in_batch(db, user, batch, perms, document_id)
+        except ApiError:
+            rejected_count += 1
+            results.append(BatchSubmitItemOut(
+                document_id=document_id,
+                status="rejected",
+                reason="document_not_found_in_batch",
+            ))
+            continue
+
+        # 1. Kiểm tra trạng thái khóa hoặc đã triage
+        if doc.triage_decision is not None or doc.review_status in review.LOCKED_REVIEW_STATUSES:
+            rejected_count += 1
+            results.append(BatchSubmitItemOut(
+                document_id=doc.id,
+                status="rejected",
+                reason="review_not_allowed",
+                review_status=doc.review_status,
+            ))
+            continue
+
+        # 2. Kiểm tra điều kiện job, run, fields và validation giống hệt triage ACCEPT
+        job = review.latest_job(db, doc.id)
+        run = review.latest_run(db, doc.id)
+        fields = review.run_fields(db, run) if run is not None else []
+        if (
+            job is None
+            or job.status != review.jobs.JobStatus.SUCCEEDED
+            or run is None
+            or run.status != "succeeded"
+            or not any(field.field_name != "page_text" for field in fields)
+        ):
+            rejected_count += 1
+            results.append(BatchSubmitItemOut(
+                document_id=doc.id,
+                status="rejected",
+                reason="ocr_or_extraction_not_ready",
+                review_status=doc.review_status,
+            ))
+            continue
+
+        summary = review.summarize_validation(db, doc, run)
+        if summary.blocking or summary.warnings:
+            rejected_count += 1
+            results.append(BatchSubmitItemOut(
+                document_id=doc.id,
+                status="rejected",
+                reason="validation_blocking_or_warning",
+                review_status=doc.review_status,
+            ))
+            continue
+
+        # 3. Đủ điều kiện -> chấp nhận và chuyển sang Reviewer
+        before = doc.triage_decision
+        doc.triage_decision = review.ACCEPT
+        doc.triage_by = user.name
+        doc.triage_at = _now()
+        doc.triage_reason = (body.reason or "").strip() or None
+
+        cid = add_audit(
+            db,
+            client_id=doc.client_id,
+            entity_type="document",
+            entity_id=doc.id,
+            action="document_triaged",
+            actor=user.name,
+            data={
+                "batch_id": batch.id,
+                "engagement_id": batch.engagement_id,
+                "before": before,
+                "after": review.ACCEPT,
+                "via": "batch_submit",
+            },
+        )
+        review.apply_routing(db, doc, actor=user.name, correlation_id=cid)
+        log_audit(
+            action="document_triaged",
+            outcome="success",
+            entity_type="document",
+            entity_id=doc.id,
+            correlation_id=cid,
+        )
+        accepted_count += 1
+        results.append(BatchSubmitItemOut(
+            document_id=doc.id,
+            status="accepted",
+            review_status=doc.review_status,
+        ))
+
+    db.commit()
+    return BatchSubmitOut(
+        batch_id=batch.id,
+        accepted_count=accepted_count,
+        rejected_count=rejected_count,
+        results=results,
+    )
 
 
 @router.post("/documents/{document_id}/reprocess")
@@ -601,3 +742,4 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
     log_audit(action="review_submitted", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
     return review_detail(db, doc)
+    
