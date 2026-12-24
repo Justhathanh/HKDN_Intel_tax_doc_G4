@@ -81,6 +81,8 @@ BODY_CLIENT_ROUTES = {
 }
 # API quản trị hệ thống: chỉ administrator, người khác 403 (test ở test_role_permissions.py).
 ADMIN_ROUTES = {
+    ("GET", "/admin/users"), ("POST", "/admin/users"), ("PATCH", "/admin/users/{user_id}"),
+    ("PATCH", "/admin/users/{user_id}/status"), ("GET", "/admin/system-audit"),
     ("POST", "/clients"), ("POST", "/admin/engagements"), ("GET", "/admin/engagement-roles"),
     ("POST", "/admin/engagement-roles"), ("DELETE", "/admin/engagement-roles/{grant_id}"),
 }

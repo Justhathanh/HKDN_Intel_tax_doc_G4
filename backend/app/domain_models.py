@@ -462,6 +462,19 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
 
+class SystemAuditLog(Base):
+    """Account administration is global, not attributed to an arbitrary tenant."""
+    __tablename__ = "system_audit_logs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False, index=True)
+
+
 class ExportJob(Base):
     __tablename__ = "export_jobs"
     __table_args__ = (

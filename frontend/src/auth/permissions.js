@@ -21,5 +21,5 @@ export const pages = {
   approval: "Phê duyệt chứng từ",
   exports: "Xuất dữ liệu",
   engagements: "Engagement",
-  permissions: "Phân quyền",
+  permissions: "Tài khoản & phân quyền",
 };

@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from .db import get_db
 from .errors import ApiError
-from .models import UserEngagementRole, UserSystemRole
+from .models import UserAccount, UserCredential, UserEngagementRole, UserSystemRole
 
 DEV_SECRET_MIN_LENGTH = 32
 
@@ -82,7 +82,7 @@ def _signing_key(token: str):
     return secret, ["HS256"]
 
 
-def verify_token(token: str) -> str:
+def _verify_token_claims(token: str) -> tuple[str, dict]:
     """Trả mã người dùng (claim `AUTH_USER_CLAIM`) của token hợp lệ.
 
     Mọi lỗi (chữ ký, hết hạn, sai iss/aud, thiếu claim) đều là 401.
@@ -98,17 +98,21 @@ def verify_token(token: str) -> str:
     user_id = claims.get(_user_claim())
     if not isinstance(user_id, str) or not user_id.strip() or len(user_id) > 128:
         raise ApiError("unauthenticated")
-    return user_id.strip()
+    return user_id.strip(), claims
 
 
-def issue_dev_token(user_id: str, ttl_minutes: int = 60) -> str:
+def verify_token(token: str) -> str:
+    return _verify_token_claims(token)[0]
+
+
+def issue_dev_token(user_id: str, ttl_minutes: int = 60, *, token_version: int = 0) -> str:
     """Ký token HS256 cho môi trường phát triển/test. Không dùng khi đã cấu hình AUTH_JWKS_URL."""
     secret = _dev_secret()
     if secret is None or os.getenv("AUTH_JWKS_URL"):
         raise RuntimeError("Chưa cấu hình AUTH_JWT_SECRET (>= 32 ký tự) cho môi trường phát triển")
     now = datetime.now(timezone.utc)
     return jwt.encode({"sub": user_id, "iss": _issuer(), "aud": _audience(), "iat": now,
-                       "exp": now + timedelta(minutes=ttl_minutes)}, secret, algorithm="HS256")
+                       "account_version": token_version, "exp": now + timedelta(minutes=ttl_minutes)}, secret, algorithm="HS256")
 
 
 @dataclass
@@ -143,7 +147,21 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bea
                  db: Session = Depends(get_db)) -> User:
     if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials.strip():
         raise ApiError("unauthenticated")
-    return load_user(db, verify_token(credentials.credentials.strip()))
+    user_id, claims = _verify_token_claims(credentials.credentials.strip())
+    account = db.get(UserAccount, user_id)
+    credential = db.get(UserCredential, user_id)
+    if (account and not account.is_active) or (credential and not credential.is_active):
+        raise ApiError("unauthenticated")
+    if account:
+        if os.getenv("AUTH_JWKS_URL"):
+            # A token minted before account lock/unlock must not become valid again.
+            if account.oidc_invalid_before and (
+                type(claims.get("iat")) is not int or claims["iat"] <= account.oidc_invalid_before
+            ):
+                raise ApiError("unauthenticated")
+        elif claims.get("account_version", 0) != account.token_version:
+            raise ApiError("unauthenticated")
+    return load_user(db, user_id)
 
 
 def require_engagement_assignment(

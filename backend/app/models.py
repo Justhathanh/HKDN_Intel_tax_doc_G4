@@ -147,6 +147,19 @@ class UserCredential(Base):
         DateTime(timezone=True), default=_now, onupdate=_now, nullable=False
     )
 
+class UserAccount(Base):
+    """Application account profile; works with local credentials and external OIDC identities."""
+
+    __tablename__ = "user_accounts"
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    display_name: Mapped[str | None] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    oidc_invalid_before: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
 class Batch(Base):
     __tablename__ = "batches"
     __table_args__ = (

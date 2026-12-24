@@ -262,6 +262,181 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /admin/users:
+    get:
+      tags:
+      - admin
+      summary: List Users
+      operationId: list_users_admin_users_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUsersOut'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
+    post:
+      tags:
+      - admin
+      summary: Create User
+      operationId: create_user_admin_users_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserOut'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
+  /admin/users/{user_id}:
+    patch:
+      tags:
+      - admin
+      summary: Update User
+      operationId: update_user_admin_users__user_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserOut'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
+  /admin/users/{user_id}/status:
+    patch:
+      tags:
+      - admin
+      summary: Change Status
+      operationId: change_status_admin_users__user_id__status_patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserStatus'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserOut'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
+  /admin/system-audit:
+    get:
+      tags:
+      - admin
+      summary: List System Audit
+      operationId: list_system_audit_admin_system_audit_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SystemAuditOut'
+                title: Response List System Audit Admin System Audit Get
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
   /batches/{batch_id}/documents/{document_id}/triage:
     post:
       tags:
@@ -1737,6 +1912,122 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AccountRoleOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        role:
+          type: string
+          title: Role
+        permissions:
+          items:
+            type: string
+          type: array
+          title: Permissions
+      type: object
+      required:
+      - id
+      - client_id
+      - engagement_id
+      - role
+      - permissions
+      title: AccountRoleOut
+    AccountValidationError:
+      properties:
+        error_code:
+          type: string
+          title: Error Code
+        message:
+          type: string
+          title: Message
+      type: object
+      required:
+      - error_code
+      - message
+      title: AccountValidationError
+    AdminUserOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        display_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Display Name
+        is_active:
+          type: boolean
+          title: Is Active
+        login_type:
+          type: string
+          title: Login Type
+        system_roles:
+          items:
+            type: string
+          type: array
+          title: System Roles
+        system_permissions:
+          items:
+            type: string
+          type: array
+          title: System Permissions
+        engagement_roles:
+          items:
+            $ref: '#/components/schemas/AccountRoleOut'
+          type: array
+          title: Engagement Roles
+      type: object
+      required:
+      - user_id
+      - display_name
+      - is_active
+      - login_type
+      - system_roles
+      - system_permissions
+      - engagement_roles
+      title: AdminUserOut
+    AdminUsersOut:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AdminUserOut'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        auth_mode:
+          type: string
+          title: Auth Mode
+        role_permissions:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+          title: Role Permissions
+        system_role_permissions:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+          title: System Role Permissions
+      type: object
+      required:
+      - items
+      - total
+      - auth_mode
+      - role_permissions
+      - system_role_permissions
+      title: AdminUsersOut
     ApprovalSummaryOut:
       properties:
         batch_id:
@@ -3738,6 +4029,45 @@ components:
       required:
       - outcome
       title: SubmitReviewIn
+    SystemAuditOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        actor:
+          type: string
+          title: Actor
+        target_user_id:
+          type: string
+          title: Target User Id
+        action:
+          type: string
+          title: Action
+        outcome:
+          type: string
+          title: Outcome
+        correlation_id:
+          type: string
+          title: Correlation Id
+        details:
+          additionalProperties: true
+          type: object
+          title: Details
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - actor
+      - target_user_id
+      - action
+      - outcome
+      - correlation_id
+      - details
+      - created_at
+      title: SystemAuditOut
     TaxEntityIn:
       properties:
         tax_id:
@@ -3840,6 +4170,67 @@ components:
       required:
       - decision
       title: TriageIn
+    UserCreate:
+      properties:
+        user_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: User Id
+        display_name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Display Name
+        password:
+          anyOf:
+          - type: string
+            format: password
+            writeOnly: true
+          - type: 'null'
+          title: Password
+        role:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Role
+        client_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+        engagement_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Engagement Id
+      additionalProperties: false
+      type: object
+      required:
+      - user_id
+      title: UserCreate
+    UserStatus:
+      properties:
+        is_active:
+          type: boolean
+          title: Is Active
+      additionalProperties: false
+      type: object
+      required:
+      - is_active
+      title: UserStatus
+    UserUpdate:
+      properties:
+        display_name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Display Name
+      additionalProperties: false
+      type: object
+      title: UserUpdate
     ValidationError:
       properties:
         loc:
