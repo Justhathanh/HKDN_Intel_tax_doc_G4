@@ -185,6 +185,45 @@ def test_requester_invalid_extraction_routes_to_reviewer_correction(api, world):
     assert world["doc_req_a"] in {item["document_id"] for item in queue["items"]}
 
 
+def test_requester_field_notes_persist_without_changing_source_or_raw_extraction(api, world):
+    """G4T-100: save notes using triage, reload, and verify the original remains intact."""
+    doc_id = world["doc_req_a"]
+    headers = bearer("req-a")
+    review_url = f"/documents/{doc_id}/review"
+    original_url = f"/documents/{doc_id}/original"
+    before = api.get(review_url, headers=headers)
+    original = api.get(original_url, headers=headers)
+    assert before.status_code == 200 and original.status_code == 200
+    assert before.json()["fields"]
+    assert before.json()["triage_decision"] is None
+
+    saved = api.post(f"/batches/{world['batch_a1']}/documents/{doc_id}/triage", headers=headers,
+                     json={"decision": "INVALID", "field_issues": [
+                         {"field_name": "gross_total", "reason": "Đối chiếu tổng tiền trên file gốc"},
+                     ]})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["review_queue"] == "NEEDS_CORRECTION"
+
+    # New GETs, not the response to POST: verify persisted data for both roles.
+    for user in ("req-a", "rev-a"):
+        response = api.get(review_url, headers=bearer(user))
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["triage_decision"] == "INVALID"
+        assert data["triage_by"] == "req-a" and data["triage_at"]
+        assert data["triage_reason"] == saved.json()["triage_reason"]
+        assert "- gross_total: Đối chiếu tổng tiền trên file gốc" in data["triage_reason"]
+        assert data["extraction_run_id"] == before.json()["extraction_run_id"]
+        assert {field["id"]: field for field in data["fields"]} == {
+            field["id"]: field for field in before.json()["fields"]
+        }
+    assert api.get(review_url, headers=bearer("req-a2")).status_code == 404
+    refreshed_original = api.get(original_url, headers=headers)
+    assert refreshed_original.status_code == 200
+    assert refreshed_original.content == original.content
+    assert _doc(doc_id).triage_reason == saved.json()["triage_reason"]
+
+
 @pytest.mark.parametrize("user, status", [
     ("req-a", 403), ("mgr-a", 403), ("rev-a-e2", 404), ("mgr-b", 404),
 ])

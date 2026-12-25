@@ -110,3 +110,33 @@
 @media (max-width: 650px) {
   .g97-field-issue { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* G4T-100: keep the original preview visible beside field-by-field inspection. */
+.g100-history { margin-top: 1.25rem; border-top: 1px solid #dbe3ee; padding-top: 1rem; }
+.g100-extraction { margin: 1rem 0; }
+.g100-help { color: #52657b; font-size: 0.85rem; }
+.g100-field {
+  min-width: 0; border: 1px solid #dbe3ee; border-radius: 8px;
+  padding: 12px; margin: 9px 0; background: #fff; overflow-wrap: anywhere;
+}
+.g100-field-error { border-left: 4px solid #be123c; }
+.g100-field-warn { border-left: 4px solid #b45309; }
+.g100-field-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px; }
+.g100-field-title > span { font-size: 0.78rem; color: #506278; }
+.g100-field-status { display: flex; flex-wrap: wrap; gap: 8px; font-size: 0.8rem; margin: 5px 0; }
+.g100-flag-error { color: #9f1239; }
+.g100-flag-warn { color: #9a3412; }
+.g97-info .g100-values { grid-template-columns: minmax(84px, 0.75fr) minmax(0, 1.6fr); margin: 10px 0; }
+.g100-values dd { white-space: pre-wrap; }
+.g100-field-rules { margin: 8px 0; padding-left: 1.2rem; font-size: 0.8rem; }
+.g100-field-rules li { margin-bottom: 5px; }
+.g100-note { display: grid; gap: 8px; border-top: 1px solid #e2e8f0; padding-top: 8px; font-size: 0.85rem; }
+.g100-note label { display: block; }
+.g100-note textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; margin: 4px 0; }
+.g100-note small { color: #52657b; }
+.g100-saved-notes { border: 1px solid #a7f3d0; background: #ecfdf5; padding: 12px; border-radius: 8px; margin: 1rem 0; color: #065f46; }
+.g100-saved-notes h4 { margin: 0; }
+.g100-saved-notes p { white-space: pre-wrap; }
+.g100-raw { border: 1px solid #dbe3ee; padding: 10px; margin: 8px 0; border-radius: 8px; font-size: 0.85rem; }
+.g100-raw summary { cursor: pointer; }
+.g100-raw pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
