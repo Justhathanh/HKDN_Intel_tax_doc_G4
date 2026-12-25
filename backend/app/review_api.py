@@ -519,7 +519,7 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     revision = review.revalidate(db, doc, run)
     summary = review.summarize_validation(db, doc, run)
     target_queue = (review.NEEDS_CORRECTION
-                    if summary.blocking or summary.warnings or summary.document_verdict != "passed"
+                    if summary.blocking or summary.warnings or summary.document_verdict not in ("passed", "not_checked")
                     else doc.review_queue)
     cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id, action="field_corrected",
                     actor=user.name, data={"extracted_field_id": field.id, "field_name": field.field_name,
