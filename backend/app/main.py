@@ -16,6 +16,8 @@ from . import audit, integrity, jobs, safety
 from .audit import add_audit, log_audit, reject_unrecorded, reject_with_audit
 from .auth import User, current_user
 from .access_api import router as access_router
+from .admin_api import router as admin_router
+from .settings_api import router as settings_router
 from .review_api import router as review_router
 from .approval_api import router as approval_router
 from .export_api import router as export_router
@@ -88,6 +90,8 @@ app.add_middleware(
 )
 app.add_exception_handler(ApiError, api_error_handler)
 app.include_router(access_router)
+app.include_router(admin_router)
+app.include_router(settings_router)
 app.include_router(review_router)  # G4T-98
 app.include_router(approval_router)  # G4T-33
 app.include_router(export_router)  # G4T-60

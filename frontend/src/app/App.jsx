@@ -1,3 +1,4 @@
+﻿import AdminDashboard from "../pages/Dashboard/AdminDashboard";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate,
@@ -1729,7 +1730,11 @@ function Portal() {
           <Routes>
             <Route
               index
-              element={<Dashboard me={auth.me} menus={menus} />}
+              element={
+  auth.me?.system_roles?.includes("administrator")
+    ? <AdminDashboard />
+    : <Dashboard me={auth.me} menus={menus} />
+}
             />
 
             {menus.map((id) => (
