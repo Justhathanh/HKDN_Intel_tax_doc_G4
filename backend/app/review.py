@@ -173,7 +173,10 @@ def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
     run = latest_run(db, document.id)
     if run is None or run.status == "failed":
         return PROCESSING_ERROR, "extraction_failed"
-    if run.status != "succeeded":
+    if run.status != "succeeded" and not (
+        run.status == "needs_review"
+        and document.triage_decision == INVALID
+    ):
         return PROCESSING_ERROR, f"extraction_{run.status}"
     fields = run_fields(db, run)
     if not any(field.field_name != "page_text" for field in fields):
