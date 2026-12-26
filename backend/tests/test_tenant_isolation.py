@@ -24,6 +24,9 @@ ID_ROUTES = {
     ("POST", "/batches/{batch_id}/documents"): lambda t: ("post", f"/batches/{t['batch']}/documents",
                                                        {"files": {"file": ("kiem_tra.xml", NEUTRAL_XML)},
                                                         "headers": {"Idempotency-Key": str(uuid.uuid4())}}),
+    ("POST", "/batches/{batch_id}/documents/submit"): lambda t: (
+        "post", f"/batches/{t['batch']}/documents/submit",
+        {"json": {"document_ids": [t["document"]], "reason": "Gửi hàng loạt"}}),
     ("GET", "/batches/{batch_id}/manifest"): lambda t: ("get", f"/batches/{t['batch']}/manifest", {}),
     ("DELETE", "/submissions/{submission_id}"): lambda t: ("delete", f"/submissions/{t['document']}", {}),
     ("GET", "/documents/{document_id}"): lambda t: ("get", f"/documents/{t['document']}", {}),
@@ -191,6 +194,7 @@ def test_own_ids_are_allowed(api, world, route):
     _, a = world
     # Upload and triage belong to Requester; Manager is intentionally read/approve/export only.
     user = "req-a" if route in {("POST", "/batches/{batch_id}/documents"),
+                                ("POST", "/batches/{batch_id}/documents/submit"),
                                 ("POST", "/batches/{batch_id}/documents/{document_id}/triage")} else "mgr-a"
     r = _call(api, bearer(user), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
     assert r.status_code in (200, 201), (route, r.status_code, r.text)
