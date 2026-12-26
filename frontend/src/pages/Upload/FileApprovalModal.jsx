@@ -7,7 +7,12 @@ import {
   requesterScope, deleteRejectedSubmission,
 } from "../../services/triageService";
 import "../../styles/fileApprovalModal.css";
-import { canSelectInspection, canAcceptInspection, shouldPollInspection } from "./inspectionEligibility.js";
+import {
+  canSelectInspection,
+  canAcceptInspection,
+  canMarkInvalid,
+  shouldPollInspection,
+} from "./inspectionEligibility.js";
 import { prepareOriginalPreview } from "./originalPreview.js";
 
 const labels = {
