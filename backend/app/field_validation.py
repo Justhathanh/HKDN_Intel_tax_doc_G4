@@ -39,7 +39,7 @@ INVOICE_NUMBER_RE = re.compile(r"^\d{1,8}$")
 INVOICE_SERIES_RE = re.compile(r"^(?P<form>\d)?[CK](?P<year>\d{2})[TDLMNBGHX][A-Z0-9]{2}$")
 
 TAX_ID_FIELDS = ("seller_tax_id", "buyer_tax_id")
-AMOUNT_FIELDS = ("net_total", "tax_total", "gross_total")
+AMOUNT_FIELDS = ("net_total", "tax_total", "gross_total", "taxable_income", "tax_withheld")
 REQUIRED_FIELDS = frozenset({"seller_tax_id", "invoice_number", "invoice_series", "issue_date", "gross_total"})
 REQUIRED_RECEIPT_FIELDS = frozenset({"receipt_number", "issue_date", "seller_name", "gross_total"})
 INVOICE_VALIDATED_FIELDS = frozenset({"invoice_number", "invoice_series", "issue_date"})
