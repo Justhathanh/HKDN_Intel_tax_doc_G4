@@ -80,9 +80,22 @@ def test_preprocess_corrupted_and_oversized_raise_clear_errors(tmp_path: Path):
 
 def test_preprocess_against_synthetic_dataset_samples(tmp_path: Path):
     """Chạy kiểm chứng thực tế trên ảnh nét & ảnh _blur.jpg từ bộ dataset sẵn nếu có trên máy."""
-    dataset_root = Path(__file__).resolve().parents[3] / "HKDN_Intel_tax_doc_G4_Dataset-main" / "datasets" / "samples"
-    if not dataset_root.exists():
-        pytest.skip("Không tìm thấy thư mục dataset mẫu trên môi trường này")
+    # Dataset là repo riêng, không phải dependency bắt buộc của backend. Tìm từ env,
+    # thư mục repo hiện tại và các thư mục cha; chạy trong Docker không có dataset thì skip.
+    import os
+
+    candidates = []
+    configured_root = os.getenv("THTAX_DATASET_SAMPLES")
+    if configured_root:
+        candidates.append(Path(configured_root).expanduser())
+
+    for parent in Path(__file__).resolve().parents:
+        candidates.append(parent / "HKDN_Intel_tax_doc_G4_Dataset-main" / "datasets" / "samples")
+        candidates.append(parent.parent / "HKDN_Intel_tax_doc_G4_Dataset-main" / "datasets" / "samples")
+
+    dataset_root = next((path for path in candidates if path.is_dir()), None)
+    if dataset_root is None:
+        pytest.skip("Không tìm thấy dataset mẫu; đặt THTAX_DATASET_SAMPLES nếu muốn chạy kiểm chứng này")
 
     sharp_samples = list(dataset_root.rglob("page-001.png"))
     blur_samples = list(dataset_root.rglob("page-001_blur.jpg"))
