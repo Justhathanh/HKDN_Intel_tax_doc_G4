@@ -1,0 +1,138 @@
+/* Shared UI polish. Keep alerts and server-side permission logic independent of layout. */
+.loginform form { display: grid; gap: 18px; }
+.loginform form label { display: grid; gap: 8px; margin: 0; }
+.loginform input { width: 100%; min-width: 0; padding: 12px 15px; min-height: 48px; border: 1px solid #cbd5e1; border-radius: 10px; color: #172b45; background: #f8fafc; }
+.loginform input:focus { background: #fff; border-color: #2563eb; outline: 3px solid #dbeafe; outline-offset: 0; }
+.loginform form button { margin-top: 6px; }
+.loginform h1 { margin-top: 0; }
+.loginform .muted { margin-bottom: 24px; }
+button { line-height: 1.35; max-width: 100%; overflow-wrap: anywhere; }
+button svg { flex-shrink: 0; }
+button:not(:disabled):hover { filter: brightness(.97); }
+.workspace input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .workspace textarea, .workspace select, .g97-dialog input:not([type="checkbox"]), .g97-dialog textarea, .g97-dialog select {
+  min-width: 0; max-width: 100%; border: 1px solid #cbd5e1; border-radius: 8px;
+  background: white; color: #172b45; font: inherit; padding: 10px 12px;
+}
+.workspace input[type="checkbox"] { accent-color: #2563eb; }
+.workspace textarea, .g97-dialog textarea { resize: vertical; }
+.workspace label { min-width: 0; overflow-wrap: anywhere; }
+.workspace .field-label select { width: 100%; }
+.notice.error { color: #9f1239; border-color: #fecdd3; background: #fff1f2; }
+.notice.success { color: #065f46; border-color: #a7f3d0; background: #ecfdf5; }
+.notice, .alert { overflow-wrap: anywhere; }
+.ux-menu-toggle.secondary, .ux-sidebar-close, .ux-nav-backdrop { display: none; }
+.ux-header-left { min-width: 0; flex: 1; gap: 12px; }
+.workspace .breadcrumbs { min-width: 0; flex-wrap: wrap; gap: 6px; font-size: 13px; }
+.breadcrumbs a { color: #2455a0; }
+.breadcrumbs a:hover { text-decoration: underline; }
+.breadcrumbs [aria-current="page"] { font-weight: 600; color: #334155; overflow-wrap: anywhere; }
+.workspace header .ux-account { position: relative; display: block; min-width: 0; }
+.ux-account-trigger { display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; min-height: 42px; background: #f1f5f9; border: 1px solid #e2e8f0; }
+.ux-account-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.workspace header .ux-account-panel { position: absolute; display: block; right: 0; top: calc(100% + 10px); width: min(300px, calc(100vw - 28px)); padding: 18px; background: white; border: 1px solid #dbe3ef; border-radius: 12px; box-shadow: 0 14px 35px #142b4924; z-index: 25; }
+.ux-account-panel h2 { margin: 0 0 14px; font-size: 16px; }
+.ux-account-panel dl { margin: 0 0 14px; }
+.ux-account-panel dt { color: #64748b; font-size: 12px; margin-top: 9px; }
+.ux-account-panel dd { color: #172b45; margin: 2px 0; font-weight: 600; overflow-wrap: anywhere; }
+.ux-logout { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; }
+.ux-search-control { flex: 1 1 320px; min-width: 0; max-width: 620px; margin-block: 4px 12px; }
+.client-toolbar .ux-search-control { margin: 0; flex: 0 1 520px; }
+.ux-search { display: flex; align-items: stretch; gap: 8px; min-width: 0; width: 100%; }
+.ux-search input { flex: 1 1 0; min-width: 0 !important; width: auto; }
+.ux-search button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: 0 0 auto; white-space: nowrap; padding: 10px 14px; }
+.ux-search .ux-clear-search { padding-inline: 10px; }
+.ux-search-scope { display: block; margin-top: 4px; font-size: 12px; }
+.workspace .panel, .workspace main > section, .workspace .content-card { min-width: 0; }
+.workspace .scroll, .workspace .client-table-wrapper, .workspace .manager-approval-table-wrap, .workspace .review-table-wrapper, .manager-detail-table-wrap { max-width: 100%; overflow-x: auto; }
+.ux-card-table td { overflow-wrap: anywhere; }
+.ux-card-table td .thtax-status { white-space: normal; }
+
+@media (max-width: 900px) {
+  .shell { display: block; }
+  .shell > aside { display: none; position: fixed; inset: 0 auto 0 0; width: min(300px, 85vw); height: 100dvh; padding: 16px 12px; overflow-y: auto; z-index: 70; }
+  .shell > aside.ux-sidebar-open { display: flex; }
+  .shell > aside nav { display: flex; flex-direction: column; overflow: visible; }
+  .shell > aside footer { display: block; }
+  .shell .brand { gap: 10px; padding-bottom: 20px; }
+  .ux-sidebar-close { display: grid; place-items: center; margin-left: auto; padding: 9px; background: #ffffff18; color: white; }
+  .ux-nav-backdrop { display: block; position: fixed; inset: 0; width: 100%; height: 100%; z-index: 60; background: #10243d80; border: 0; border-radius: 0; padding: 0; }
+  .workspace header { padding: 10px 14px; min-height: 62px; flex-wrap: nowrap; gap: 8px; }
+  .workspace header div { gap: 7px; }
+  .workspace .header-actions { flex: 0 0 auto; flex-wrap: nowrap; }
+  .ux-menu-toggle.secondary { display: grid; place-items: center; padding: 8px; flex: 0 0 auto; min-width: 42px; min-height: 42px; }
+  .workspace main { padding: 16px; }
+  .hero-art { display: none; }
+  .stats, .client-stats { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; }
+  .dashboard-hero { padding: 24px; min-width: 0; }
+  .dashboard-hero p { overflow-wrap: anywhere; }
+  .enterprise-heading, .manager-approval-heading { flex-wrap: wrap; }
+  .manager-approval-filters, .manager-approval-counts, .manager-detail-grid { grid-template-columns: minmax(0,1fr); }
+  .workspace .panel, .review-panel { padding: 16px; }
+  .workspace .file { flex-wrap: wrap; align-items: flex-start; overflow-wrap: anywhere; }
+  .workspace .file > * { min-width: 0; max-width: 100%; }
+  .workspace .thtax-toolbar { gap: 8px; }
+  .workspace .thtax-toolbar select { width: 100%; min-width: 0; }
+  .workspace .ux-search-control { max-width: none; flex-basis: 100%; }
+  .workspace .client-toolbar { gap: 10px; }
+  .workspace .client-toolbar h2 { margin-bottom: 0; }
+  /* Desktop uses its original native table. Mobile uses a labelled card per row.
+     Keep the header in the accessibility tree and all existing controls in one DOM. */
+  table.ux-card-table { display: block; width: 100%; min-width: 0; max-width: 100%; }
+  .ux-card-table > thead { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+  .ux-card-table > tbody { display: grid; gap: 12px; width: 100%; }
+  .ux-card-table > tbody > tr { display: grid; width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #dbe4ef; border-radius: 11px; background: #fff; }
+  .ux-card-table > tbody > tr > td { display: block; width: 100%; min-width: 0; max-width: 100%; padding: 9px 0; border: 0; border-bottom: 1px solid #edf2f7; white-space: normal; overflow-wrap: anywhere; }
+  .ux-card-table > tbody > tr > td:last-child { border-bottom: 0; }
+  .ux-card-table td[data-label]::before { display: block; content: attr(data-label); margin-bottom: 3px; font-size: 11px; font-weight: 600; color: #64748b; }
+  .ux-card-table td[data-label="Chọn"]:has(input[type="checkbox"]) { display: flex; align-items: center; justify-content: space-between; }
+  .ux-card-table td[colspan] { text-align: center; }
+  .ux-card-table td button { white-space: normal; }
+  .ux-card-table td code { white-space: normal; overflow-wrap: anywhere; }
+  .review-tabs { flex-direction: row; }
+  .review-workspace .review-tab { min-width: 0; flex: 1 1 100px; padding: 10px; }
+  .manager-approval-actions { grid-template-columns: minmax(0,1fr); }
+  .manager-approval-actions label:nth-of-type(2) { grid-column: auto; }
+  .manager-approval-actions button { white-space: normal; }
+  .review-heading, .review-detail-header { flex-wrap: wrap; }
+  .thtax-info-grid { grid-template-columns: minmax(0,1fr); }
+  .thtax-validation { overflow-wrap: anywhere; flex-wrap: wrap; }
+}
+@media (max-width: 520px) {
+  .loginbrand { padding: 22px 24px; }
+  .loginbrand .logo { width: 52px; height: 52px; font-size: 21px; border-radius: 13px; margin-bottom: 10px; }
+  .loginbrand h1 { font-size: 34px; margin: 6px 0; }
+  .loginbrand p { font-size: 13px; margin: 3px 0; }
+  .login-features, .loginbrand .hero-label { display: none; }
+  .loginform { margin: 18px auto; padding: 24px; width: calc(100% - 28px); border-radius: 16px; }
+  .loginform h1 { font-size: 24px; }
+  .loginform .muted { margin-bottom: 20px; }
+  .workspace .ux-account-name { display: none; }
+  .ux-account-trigger { padding: 8px; }
+  .workspace .breadcrumbs { font-size: 12px; }
+  .workspace .breadcrumbs > svg { width: 12px; flex-shrink: 0; }
+  .workspace main { padding: 12px; }
+  .workspace h1 { font-size: 24px; }
+  .workspace .panel, .review-panel { padding: 14px; margin-bottom: 14px; }
+  .dashboard-hero h1 { font-size: 25px; }
+  .stats, .client-stats { grid-template-columns: minmax(0,1fr); }
+  .workspace button:not(.ux-menu-toggle):not(.ux-account-trigger), .g97-dialog button { font-size: 13px; padding: 9px 12px; min-height: 40px; }
+  .ux-search { gap: 6px; }
+  .ux-search input { font-size: 13px; }
+  .ux-search button { gap: 4px; }
+  .ux-search .ux-clear-search { padding-inline: 8px !important; }
+  .thtax-pagination { justify-content: flex-start; }
+  .g97-dialog { width: calc(100vw - 12px); }
+  .g97-dialog .g97-head, .g97-body > section { padding: 12px; }
+  .g97-info dl { grid-template-columns: minmax(0,1fr); row-gap: 3px; }
+  .g97-info dd { margin-bottom: 8px; }
+  .g97-file-row { flex-wrap: wrap; }
+  .review-workspace .review-ready-action { min-width: 0; }
+  .review-workspace .review-ready-action label { min-width: 0; width: 100%; }
+  .manager-detail-backdrop { padding: 6px; }
+  .manager-detail { width: calc(100vw - 12px); }
+}
+@media (max-width: 380px) {
+  .ux-search { flex-wrap: wrap; }
+  .ux-search input { flex: 1 0 100%; }
+  .ux-search button[type="submit"] { flex: 1 1 0; }
+}

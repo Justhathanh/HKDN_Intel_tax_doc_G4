@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import SearchForm from "../../components/SearchForm";
+import { matchesSearch } from "../../components/search.js";
 import { apiRequest } from "../../services/api";
 import { createExport, downloadExport, listExports } from "../../services/exportService";
 import "../../styles/managerApproval.css";
@@ -11,6 +13,7 @@ export default function Exports({ me }) {
   const [batchId, setBatchId] = useState("");
   const [format, setFormat] = useState("csv");
   const [jobs, setJobs] = useState([]);
+  const [search, setSearch] = useState("");
   const [loadingJobs, setLoadingJobs] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -83,13 +86,13 @@ export default function Exports({ me }) {
     return () => { active = false; };
   }, [batchId]);
 
+  const visibleJobs = jobs.filter(job => matchesSearch(search, job.id, job.batch_id, job.format, job.status));
   const selected = batches.find((item) => item.id === batchId);
   return <section className="manager-approval">
-    <div className="manager-approval-heading"><div><div className="eyebrow">APPROVED DATA EXPORT</div>
+    <div className="manager-approval-heading"><div>
       <h1>Xuất dữ liệu đã phê duyệt</h1>
       <p className="muted">Requester chỉ xuất chứng từ đã được Engagement Manager phê duyệt. Giá trị xuất là giá trị hiệu lực sau chỉnh sửa của Reviewer.</p>
     </div><span className="tag">{me?.user_id}</span></div>
-    <div className="notice">Tạo Export Job không chạy lại OCR. Backend kiểm tra quyền theo Engagement và chỉ nhận chứng từ có trạng thái APPROVED.</div>
     {error && <div className="notice error" role="alert">{error}</div>}
     {notice && <div className="notice success" role="status">{notice}</div>}
     <div className="panel">
@@ -111,13 +114,14 @@ export default function Exports({ me }) {
         </button>
       </>}
     </div>
-    <div className="panel"><h2>Lịch sử Export Job</h2>
-      {loadingJobs ? <p className="empty">Đang tải lịch sử Export...</p> : !jobs.length ? <p className="empty">Batch này chưa có Export Job.</p> :
-        <div className="manager-approval-table-wrap"><table className="manager-approval-table">
-          <thead><tr><th>Export ID</th><th>Batch</th><th>Định dạng</th><th>Trạng thái</th><th>Số chứng từ</th><th>SHA-256</th><th></th></tr></thead>
-          <tbody>{jobs.map((job) => <tr key={job.id}><td>{job.id}</td><td>{job.batch_id}</td><td>{job.format}</td>
-            <td>{job.status}</td><td>{job.document_ids?.length || 0}</td><td><code>{job.checksum || "—"}</code></td>
-            <td>{job.status === "completed" && <button className="secondary" type="button" onClick={() => download(job)}>Tải xuống</button>}</td>
+    <div className="panel"><h2>Lịch sử xuất dữ liệu</h2>
+      <SearchForm value={search} onSearch={setSearch} disabled={loadingJobs || !batchId} label="Tìm lịch sử xuất" placeholder="Mã lượt xuất, định dạng, trạng thái…" scope="Tìm trong batch được chọn." />
+      {loadingJobs ? <p className="empty">Đang tải lịch sử Export...</p> : !visibleJobs.length ? <p className="empty">Không có lượt xuất phù hợp.</p> :
+        <div className="manager-approval-table-wrap"><table className="manager-approval-table ux-card-table" role="table">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Export ID</th><th role="columnheader" scope="col">Batch</th><th role="columnheader" scope="col">Định dạng</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Số chứng từ</th><th role="columnheader" scope="col">SHA-256</th><th role="columnheader" scope="col"></th></tr></thead>
+          <tbody role="rowgroup">{visibleJobs.map((job) => <tr role="row" key={job.id}><td role="cell" data-label="Export ID">{job.id}</td><td role="cell" data-label="Batch">{job.batch_id}</td><td role="cell" data-label="Định dạng">{job.format}</td>
+            <td role="cell" data-label="Trạng thái">{job.status}</td><td role="cell" data-label="Số chứng từ">{job.document_ids?.length || 0}</td><td role="cell" data-label="SHA-256"><code>{job.checksum || "—"}</code></td>
+            <td role="cell" data-label="Thao tác">{job.status === "completed" && <button className="secondary" type="button" onClick={() => download(job)}>Tải xuống</button>}</td>
           </tr>)}</tbody></table></div>}
     </div>
   </section>;

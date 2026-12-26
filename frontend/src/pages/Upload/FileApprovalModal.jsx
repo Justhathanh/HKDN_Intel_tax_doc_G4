@@ -407,12 +407,12 @@ export default function FileApprovalModal({
         <span>Client <strong>{scope?.client_name || batch.client_id}</strong></span>
         <span>Engagement <strong>{batch.engagement_id}</strong></span>
         <span>Tổng chứng từ <strong>{batch.total}</strong></span>
-        <span>Người tạo batch <strong>{batch.created_by || "API chưa cung cấp"}</strong></span>
-        <span>Thời điểm tạo batch <strong>{batch.created_at ? date(batch.created_at) : "API chưa cung cấp"}</strong></span>
+        <span>Người tạo batch <strong>{batch.created_by || "Chưa có thông tin"}</strong></span>
+        <span>Thời điểm tạo batch <strong>{batch.created_at ? date(batch.created_at) : "Chưa có thông tin"}</strong></span>
       </div>}
       {error && <div role="alert" className="g97-error">{error}</div>}
       {notice && <div role="status" className="g97-notice">{notice}</div>}
-      {loading && <p role="status">Đang tải trạng thái từ Backend...</p>}
+      {loading && <p role="status">Đang tải trạng thái chứng từ...</p>}
       <div className="g97-body">
         <section className="g97-list" aria-label="Danh sách chứng từ">
           <h3>Chứng từ chưa xử lý ({pendingRows.length})</h3>
@@ -488,15 +488,15 @@ export default function FileApprovalModal({
             </dl>
             {!!detail?.fields?.length && (
               <div className="g97-extracted-fields">
-                <h4>Dữ liệu trích xuất (giữ nguyên field_name)</h4>
-                <table>
-                  <thead><tr><th>field_name</th><th>Giá trị trích xuất</th><th>Trạng thái</th><th>Confidence</th></tr></thead>
-                  <tbody>{detail.fields.map((field) => (
-                    <tr key={field.id}>
-                      <td><code>{field.field_name}</code></td>
-                      <td className="g97-wrap">{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</td>
-                      <td>{label(field.field_status)}</td>
-                      <td>{field.confidence == null ? "—" : (field.confidence * 100).toFixed(1) + "%"}</td>
+                <h4>Dữ liệu trích xuất</h4>
+                <table className="ux-card-table" role="table">
+                  <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Trường dữ liệu</th><th role="columnheader" scope="col">Giá trị trích xuất</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Độ tin cậy</th></tr></thead>
+                  <tbody role="rowgroup">{detail.fields.map((field) => (
+                    <tr role="row" key={field.id}>
+                      <td role="cell" data-label="Trường dữ liệu"><code>{field.field_name}</code></td>
+                      <td role="cell" data-label="Giá trị trích xuất" className="g97-wrap">{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</td>
+                      <td role="cell" data-label="Trạng thái">{label(field.field_status)}</td>
+                      <td role="cell" data-label="Độ tin cậy">{field.confidence == null ? "—" : (field.confidence * 100).toFixed(1) + "%"}</td>
                     </tr>
                   ))}</tbody>
                 </table>

@@ -13,11 +13,11 @@ export default function ClassificationPanel({ classification, unavailable = fals
         <p className="g56-classification-message" role="status">
           {unavailable
             ? "Không tải được đầy đủ dữ liệu phân loại. Hãy mở lại chi tiết để thử lại."
-            : "Chưa có kết quả phân loại từ Backend."}
+            : "Chưa có kết quả phân loại."}
         </p>
       ) : result.kind === "invalid" ? (
         <p className="g56-classification-message g56-warning" role="status">
-          Dữ liệu phân loại từ Backend không đúng cấu trúc hỗ trợ.
+          Không thể hiển thị dữ liệu phân loại. Vui lòng thử lại.
         </p>
       ) : (
         <>
