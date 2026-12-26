@@ -72,3 +72,5 @@ def assert_invoice_ownership(
     # Reject only a confirmed mismatch: both parties have one unambiguous ID and neither
     # belongs to the TaxEntity assigned to this document. Missing/one-sided evidence is
     # insufficient to reject and remains subject to normal review/validation.
+    if seller_values and buyer_values:
+        raise JobError("ownership_mismatch")
