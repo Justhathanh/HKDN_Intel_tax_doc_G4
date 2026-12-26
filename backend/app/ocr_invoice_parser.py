@@ -243,16 +243,16 @@ _TAX_TOTAL_RE = re.compile(
     re.IGNORECASE,
 )
 _PIT_TAXABLE_INCOME_RE = re.compile(
-    r"(?:tổng\\s+)?thu\\s+nhập\\s+chịu\\s+thuế\\s*[:\\-]?\\s*([0-9.,\\s]+(?:vnđ|vnd|đ|₫)?)",
+    r"(?:tổng\s+)?thu\s+nhập\s+chịu\s+thuế\s*[:\-]?\s*([0-9.,\s]+(?:vnđ|vnd|đ|₫)?)",
     re.IGNORECASE,
 )
 _PIT_TAX_WITHHELD_RE = re.compile(
-    r"(?:số\\s+tiền\\s+(?:thuế\\s+)?(?:tncn\\s+)?(?:đã\\s+)?khấu\\s+trừ|"
-    r"thuế\\s+(?:tncn\\s+)?(?:đã\\s+)?khấu\\s+trừ)\\s*[:\\-]?\\s*([0-9.,\\s]+(?:vnđ|vnd|đ|₫)?)",
+    r"(?:số\s+tiền\s+(?:thuế\s+)?(?:tncn\s+)?(?:đã\s+)?khấu\s+trừ|"
+    r"thuế\s+(?:tncn\s+)?(?:đã\s+)?khấu\s+trừ)\s*[:\-]?\s*([0-9.,\s]+(?:vnđ|vnd|đ|₫)?)",
     re.IGNORECASE,
 )
 _PIT_INCOME_PERIOD_RE = re.compile(
-    r"(?:kỳ\\s+trả\\s+thu\\s+nhập|kỳ\\s+tính\\s+thuế|thời\\s+gian\\s+chi\\s+trả)\\s*[:\\-]?\\s*(.+)$",
+    r"(?:kỳ\s+trả\s+thu\s+nhập|kỳ\s+tính\s+thuế|thời\s+gian\s+chi\s+trả)\s*[:\-]?\s*(.+)$",
     re.IGNORECASE,
 )
 _GROSS_TOTAL_RE = re.compile(
