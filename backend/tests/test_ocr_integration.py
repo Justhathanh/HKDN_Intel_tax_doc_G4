@@ -15,7 +15,7 @@ from sqlalchemy import select
 
 from app import jobs, main, worker
 from app.db import SessionLocal
-from app.domain_models import ExtractedField, ExtractionRun
+from app.domain_models import DocumentValidation, ExtractedField, ExtractionRun
 from app.extraction import extract_processor
 from app.models import Document, ProcessingJob
 from app.ocr_handler import OcrError, is_ocr_available
@@ -88,6 +88,11 @@ def test_image_ocr_succeeds_and_saves_extracted_field(api):
         assert field.extraction_method == "ocr"
         assert float(field.confidence) == pytest.approx(0.94)
         assert field.normalized_value == "kiem tra ocr"
+        validation_rules = set(db.scalars(
+            select(DocumentValidation.rule_code).where(DocumentValidation.document_id == doc_id)
+        ).all())
+        assert "document_type_identified" in validation_rules
+        assert "whole_document_checks" not in validation_rules
 
 
 def test_digital_pdf_skips_ocr_and_keeps_pdf_text_method(api):
@@ -108,6 +113,11 @@ def test_digital_pdf_skips_ocr_and_keeps_pdf_text_method(api):
         assert run.status == "succeeded"
         field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id, ExtractedField.field_name == "page_text"))
         assert field.extraction_method == "pdf_text"
+        validation_rules = set(db.scalars(
+            select(DocumentValidation.rule_code).where(DocumentValidation.document_id == doc_id)
+        ).all())
+        assert "document_type_identified" in validation_rules
+        assert "whole_document_checks" not in validation_rules
 
 
 def test_mixed_pdf_uses_pdf_text_and_ocr_by_page(api):

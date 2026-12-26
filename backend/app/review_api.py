@@ -352,8 +352,7 @@ def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
                                       created_at=_iso(doc.triage_at)))
     notes += [RequesterNoteOut(source="resubmit", note=c.reason, actor=c.actor, created_at=_iso(c.created_at))
               for c in changes if c.field_name == "__requester_note__"]
-    blocked = (summary is None or bool(summary.blocking) or bool(summary.warnings) or
-               doc.review_queue != review.READY_FOR_REVIEW)
+    # Keep the full eligibility predicate above so the UI matches the API submit gate.
     return ReviewDetailOut(
         **_state(doc),
         requester_notes=notes, flagged_fields=sorted(issues),

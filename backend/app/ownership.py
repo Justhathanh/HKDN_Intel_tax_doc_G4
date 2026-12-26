@@ -1,8 +1,8 @@
 """Strict invoice ownership gate against the TaxEntity assigned to the upload batch.
 
 Only exact tax-ID evidence is accepted. Party names/addresses never establish ownership.
-If both seller and buyer IDs are confidently available and neither matches the assigned
-entity, the document is rejected before any extracted field or page text is persisted.
+A confirmed mismatch is rejected. Conflicting or multi-valued parser evidence is
+ambiguous, not proof of a cross-entity invoice; callers persist it for human review.
 """
 import re
 
@@ -63,11 +63,14 @@ def assert_invoice_ownership(
     seller_values, seller_conflict = _trusted_values(seller_field, ocr_min_confidence)
     buyer_values, buyer_conflict = _trusted_values(buyer_field, ocr_min_confidence)
 
-    # Conflicting IDs for the same party across pages/sources are ambiguous: fail closed.
+    # Parser disagreement is not proof of cross-entity ownership. Preserve the document
+    # and let its conflict/needs_review validations block downstream approval/export.
     if seller_conflict or buyer_conflict or len(seller_values) > 1 or len(buyer_values) > 1:
-        raise JobError("ownership_mismatch")
+        return
     if expected in seller_values or expected in buyer_values:
         return
-    # Reject only when both seller and buyer IDs are available and neither belongs to this entity.
+    # Reject only a confirmed mismatch: both parties have one unambiguous ID and neither
+    # belongs to the TaxEntity assigned to this document. Missing/one-sided evidence is
+    # insufficient to reject and remains subject to normal review/validation.
     if seller_values and buyer_values:
         raise JobError("ownership_mismatch")

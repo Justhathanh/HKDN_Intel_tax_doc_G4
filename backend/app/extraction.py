@@ -51,6 +51,17 @@ from .document_validation import document_findings, not_checked_finding  # G4T-3
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
 IMAGE_MIMES = SUPPORTED_IMAGE_MIMES
+INVOICE_DOCUMENT_TYPES = frozenset({
+    "tax_invoice",
+    "sales_invoice",
+    "adjustment_invoice",
+    "replacement_invoice",
+})
+
+
+def _requires_invoice_ownership(document_type: str | None) -> bool:
+    """Apply TaxEntity ownership checks only to documents classified as invoices."""
+    return document_type in INVOICE_DOCUMENT_TYPES
 
 
 def _now() -> datetime:
@@ -221,8 +232,21 @@ def save_pdf_text_result(
             **(run.metadata_json or {}),
             "document_type": structured_parse.document_type,
         }
-        if structured_parse.document_type == "unknown":
+        if structured_parse.document_type in {"unknown", "MIXED"}:
             run.status = "needs_review"
+
+    if structured_parse is not None:
+        # A parsed PDF/OCR document has real whole-document findings even when
+        # every canonical field is missing. Persist the classification verdict
+        # so record_not_checked() does not incorrectly downgrade it to not_checked.
+        for finding in structured_parse.findings:
+            db.add(DocumentValidation(
+                document_id=document.id,
+                validation_scope="whole_document",
+                rule_code=finding["rule_code"],
+                status=finding["status"],
+                details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id},
+            ))
 
     if structured_parse is not None and any(f.field_status != "missing" for f in structured_parse.fields):
         for field in structured_parse.fields:
@@ -236,21 +260,15 @@ def save_pdf_text_result(
                 confidence=field.confidence,
                 source_anchor=field.source_anchor,
             ))
-        for finding in structured_parse.findings:
-            db.add(DocumentValidation(
-                document_id=document.id,
-                validation_scope="whole_document",
-                rule_code=finding["rule_code"],
-                status=finding["status"],
-                details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id},
-            ))
         is_ocr_parse = structured_parse.fields[0].extraction_method == "ocr"
         failed_rules = [
             f["rule_code"]
             for f in structured_parse.findings
             if f["status"] == "failed" and (is_ocr_parse or f["rule_code"] != "required_fields_present")
         ]
-        if is_ocr_parse and structured_parse.has_fields_needing_review and run.status == "succeeded":
+        if structured_parse.has_fields_needing_review and run.status == "succeeded":
+            # Conflicts from either PDF text-layer or OCR are reviewable evidence,
+            # never a reason to hide/reject the document or permit automatic export.
             run.status = "needs_review"
         if failed_rules or structured_parse.has_fields_needing_review:
             run.metadata_json = {
@@ -305,18 +323,23 @@ def _process_pdf(
             db.flush()
             raise JobError(err.code) from err
 
-    # Ownership must be decided before save_pdf_text_result writes page_text or fields.
-    seller_evidence, buyer_evidence = [], []
-    if any(page.has_text_layer for page in result.pages):
-        text_parse = parse_invoice_pdf_text_results(result.pages)
-        seller_evidence.append(text_parse.field("seller_tax_id"))
-        buyer_evidence.append(text_parse.field("buyer_tax_id"))
-    if ocr_results:
-        ocr_parse = parse_invoice_ocr_results([ocr_results[p] for p in sorted(ocr_results)])
-        seller_evidence.append(ocr_parse.field("seller_tax_id"))
-        buyer_evidence.append(ocr_parse.field("buyer_tax_id"))
-    if seller_evidence or buyer_evidence:
-        assert_invoice_ownership(db, document, seller_evidence, buyer_evidence)
+    # Classify first: receipts/notices are not invoices and must not be rejected by
+    # invoice-party ownership rules. Unknown/MIXED documents remain reviewable.
+    ownership_parse = None
+    if ocr_results and any(page.has_text for page in ocr_results.values()):
+        ownership_parse = parse_invoice_ocr_results(
+            [ocr_results[p] for p in sorted(ocr_results)]
+        )
+    elif any(page.has_text_layer for page in result.pages):
+        ownership_parse = parse_invoice_pdf_text_results(result.pages)
+
+    if ownership_parse is not None and _requires_invoice_ownership(ownership_parse.document_type):
+        assert_invoice_ownership(
+            db,
+            document,
+            ownership_parse.field("seller_tax_id"),
+            ownership_parse.field("buyer_tax_id"),
+        )
 
     save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ocr_results:
@@ -355,14 +378,15 @@ def _process_image(
     is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
     ocr_parse = parse_invoice_ocr_results([ocr_page])
-    assert_invoice_ownership(
-        db, document, ocr_parse.field("seller_tax_id"), ocr_parse.field("buyer_tax_id")
-    )
+    if _requires_invoice_ownership(ocr_parse.document_type):
+        assert_invoice_ownership(
+            db, document, ocr_parse.field("seller_tax_id"), ocr_parse.field("buyer_tax_id")
+        )
     needs_review = (
         (ocr_page.confidence is not None and ocr_page.confidence < threshold)
         or is_blurry
         or ocr_parse.has_fields_needing_review
-        or ocr_parse.document_type == "unknown"
+        or ocr_parse.document_type in {"unknown", "MIXED"}
     )
 
     run = ExtractionRun(
@@ -454,9 +478,28 @@ def _process_image(
 
 
 def record_not_checked(db: Session, job: ProcessingJob, document: Document) -> DocumentValidation:
-    """G4T-30: chứng từ không phải XML chưa được kiểm tra mức tài liệu ở Sprint 4; ghi rõ, không coi là đạt."""
+    """Ghi not_checked chỉ khi PDF không có text/OCR đủ để chạy parser có cấu trúc."""
     run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id)
                     .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc()).limit(1))
+    if run is not None:
+        existing = db.scalars(
+            select(DocumentValidation).where(
+                DocumentValidation.document_id == document.id,
+                DocumentValidation.validation_scope == "whole_document",
+            )
+        ).all()
+        classified = next(
+            (
+                row for row in existing
+                if row.rule_code == "document_type_identified"
+                and (row.details or {}).get("extraction_run_id") == run.id
+            ),
+            None,
+        )
+        if classified is not None:
+            # Classification and its type-specific checks already constitute a
+            # real validation result. Never append a contradictory not_checked.
+            return classified
     finding = not_checked_finding(document.mime_type)
     row = DocumentValidation(document_id=document.id, validation_scope="whole_document",
                              rule_code=finding["rule_code"], status=finding["status"],

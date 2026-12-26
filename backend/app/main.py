@@ -93,6 +93,7 @@ app.add_middleware(
 app.add_exception_handler(ApiError, api_error_handler)
 app.include_router(access_router)
 app.include_router(admin_router)
+app.include_router(admin_users_router)
 app.include_router(settings_router)
 app.include_router(review_router)  # G4T-98
 app.include_router(approval_router)  # G4T-33

@@ -276,6 +276,181 @@ paths:
               schema: {}
       security:
       - HTTPBearer: []
+  /admin/users:
+    get:
+      tags:
+      - admin
+      summary: List Users
+      operationId: list_users_admin_users_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUsersOut'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
+    post:
+      tags:
+      - admin
+      summary: Create User
+      operationId: create_user_admin_users_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserCreate'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserOut'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
+  /admin/users/{user_id}:
+    patch:
+      tags:
+      - admin
+      summary: Update User
+      operationId: update_user_admin_users__user_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserOut'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
+  /admin/users/{user_id}/status:
+    patch:
+      tags:
+      - admin
+      summary: Change Status
+      operationId: change_status_admin_users__user_id__status_patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserStatus'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminUserOut'
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
+  /admin/system-audit:
+    get:
+      tags:
+      - admin
+      summary: List System Audit
+      operationId: list_system_audit_admin_system_audit_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 100
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/SystemAuditOut'
+                title: Response List System Audit Admin System Audit Get
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
   /admin/settings:
     get:
       tags:

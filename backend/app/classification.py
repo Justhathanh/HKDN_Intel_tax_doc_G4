@@ -63,43 +63,57 @@ class ClassificationResult:
 
 
 _KEYWORDS: dict[DocumentType, tuple[str, ...]] = {
-    DocumentType.INVOICE: (
-        "hoa don",
-        "hóa đơn",
-        "invoice",
-        "hoa don gtgt",
-        "hóa đơn gtgt",
-        "hoa don gia tri gia tang",
-        "hóa đơn giá trị gia tăng",
-        "vat invoice",
-        "ky hieu hoa don",
-        "ký hiệu hóa đơn",
+    DocumentType.ADJUSTMENT_INVOICE: (
+        "hoa don dieu chinh", "hóa đơn điều chỉnh", "adjustment invoice",
+    ),
+    DocumentType.REPLACEMENT_INVOICE: (
+        "hoa don thay the", "hóa đơn thay thế", "replacement invoice",
+    ),
+    DocumentType.PIT_WITHHOLDING: (
+        "chung tu khau tru thue thu nhap ca nhan",
+        "chứng từ khấu trừ thuế thu nhập cá nhân",
+        "khau tru thue tncn", "khấu trừ thuế tncn", "pit withholding",
+    ),
+    DocumentType.STATE_BUDGET_PAYMENT: (
+        "giay nop tien vao ngan sach nha nuoc",
+        "giấy nộp tiền vào ngân sách nhà nước",
+        "chung tu nop ngan sach nha nuoc",
+        "chứng từ nộp ngân sách nhà nước",
+        "nop tien vao nsnn", "nộp tiền vào nsnn",
+        "state budget payment",
     ),
     DocumentType.TAX_NOTICE: (
-        "thong bao thue",
-        "thông báo thuế",
+        "thong bao thue", "thông báo thuế",
+        "thong bao nop thue", "thông báo nộp thuế",
+        "thong bao ve viec nop tien thue", "thông báo về việc nộp tiền thuế",
+        "thong bao ve viec nop tien thue va tien cham nop",
+        "thông báo về việc nộp tiền thuế và tiền chậm nộp",
+        "thong bao tien cham nop", "thông báo tiền chậm nộp",
         "tax notice",
-        "quyet dinh xu phat",
-        "quyết định xử phạt",
-        "thong bao nop thue",
-        "thông báo nộp thuế",
     ),
-    DocumentType.TAX_PAYMENT_RECEIPT: (
-        "giay nop tien",
-        "giấy nộp tiền",
-        "bien lai",
-        "biên lai",
-        "tax payment receipt",
-        "nop tien vao ngan sach",
-        "nộp tiền vào ngân sách",
+    DocumentType.FEE_RECEIPT: (
+        "bien lai thu tien phi", "biên lai thu tiền phí",
+        "bien lai thu le phi", "biên lai thu lệ phí",
+        "bien lai thu phi, le phi", "biên lai thu phí, lệ phí",
+        "fee receipt",
+    ),
+    DocumentType.SALES_INVOICE: (
+        "hoa don ban hang", "hóa đơn bán hàng", "sales invoice",
+    ),
+    DocumentType.TAX_INVOICE: (
+        "hoa don gia tri gia tang", "hóa đơn giá trị gia tăng",
+        "hoa don gtgt", "hóa đơn gtgt", "vat invoice",
     ),
 }
 
+_GENERIC_INVOICE_KEYWORDS = ("hoa don", "hóa đơn", "invoice", "ky hieu hoa don", "ký hiệu hóa đơn")
+
 
 def classify_text(raw_text: str | None, min_confidence: float = 0.6) -> ClassificationResult:
-    """Classify extracted/OCR text using deterministic keyword rules.
+    """Classify a tax document into the same eight-type taxonomy as the OCR parser.
 
-    Designed as a swappable adapter so G4T-53 can later plug in ML/LLM logic.
+    Specific document headings take precedence over the generic invoice fallback.
+    UNKNOWN / MIXED and low-confidence results never authorize extraction.
     """
     text = unicodedata.normalize("NFC", raw_text or "").strip().lower()
     if not text:
@@ -114,9 +128,12 @@ def classify_text(raw_text: str | None, min_confidence: float = 0.6) -> Classifi
 
     matched_types: list[tuple[DocumentType, int]] = []
     for doc_type, keywords in _KEYWORDS.items():
-        hits = sum(1 for kw in keywords if kw in text)
-        if hits > 0:
+        hits = sum(1 for keyword in keywords if keyword in text)
+        if hits:
             matched_types.append((doc_type, hits))
+
+    if not matched_types and any(keyword in text for keyword in _GENERIC_INVOICE_KEYWORDS):
+        matched_types = [(DocumentType.TAX_INVOICE, 1)]
 
     if not matched_types:
         return ClassificationResult(
@@ -129,7 +146,7 @@ def classify_text(raw_text: str | None, min_confidence: float = 0.6) -> Classifi
         )
 
     if len(matched_types) > 1:
-        names = ", ".join(dt.value for dt, _ in matched_types)
+        names = ", ".join(doc_type.value for doc_type, _ in matched_types)
         return ClassificationResult(
             document_type=DocumentType.MIXED,
             classification_status=ClassificationStatus.NEEDS_REVIEW,

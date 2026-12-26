@@ -109,6 +109,12 @@ ADMIN_ROUTES = {
     ("PATCH", "/admin/settings/{key}"),
     ("POST", "/clients"), ("POST", "/admin/engagements"), ("GET", "/admin/engagement-roles"),
     ("POST", "/admin/engagement-roles"), ("DELETE", "/admin/engagement-roles/{grant_id}"),
+    # G4T-107: quản lý tài khoản và nhật ký quản trị hệ thống
+    ("GET", "/admin/users"),
+    ("POST", "/admin/users"),
+    ("PATCH", "/admin/users/{user_id}"),
+    ("PATCH", "/admin/users/{user_id}/status"),
+    ("GET", "/admin/system-audit"),
 }
 # API không trả dữ liệu của một khách hàng cụ thể, hoặc tự lọc theo quyền. Lý do ghi bên cạnh.
 NO_TENANT_ROUTES = {
