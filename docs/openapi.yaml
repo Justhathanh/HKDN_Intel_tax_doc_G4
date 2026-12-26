@@ -262,6 +262,81 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /admin/dashboard:
+    get:
+      tags:
+      - Admin
+      summary: Admin Dashboard
+      operationId: admin_dashboard_admin_dashboard_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /admin/settings:
+    get:
+      tags:
+      - System Settings
+      summary: List Settings
+      operationId: list_settings_admin_settings_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /admin/settings/audit:
+    get:
+      tags:
+      - System Settings
+      summary: Settings Audit
+      operationId: settings_audit_admin_settings_audit_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /admin/settings/{key}:
+    patch:
+      tags:
+      - System Settings
+      summary: Update Setting
+      operationId: update_setting_admin_settings__key__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: key
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Key
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SettingUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /batches/{batch_id}/documents/{document_id}/triage:
     post:
       tags:
@@ -3569,6 +3644,15 @@ components:
       - review_queue
       - review_status
       title: ReviewStateOut
+    SettingUpdate:
+      properties:
+        value:
+          title: Value
+      additionalProperties: false
+      type: object
+      required:
+      - value
+      title: SettingUpdate
     StateEventOut:
       properties:
         id:
