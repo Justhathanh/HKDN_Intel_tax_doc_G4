@@ -261,7 +261,9 @@ def save_pdf_text_result(
             for f in structured_parse.findings
             if f["status"] == "failed" and (is_ocr_parse or f["rule_code"] != "required_fields_present")
         ]
-        if is_ocr_parse and structured_parse.has_fields_needing_review and run.status == "succeeded":
+        if structured_parse.has_fields_needing_review and run.status == "succeeded":
+            # Conflicts from either PDF text-layer or OCR are reviewable evidence,
+            # never a reason to hide/reject the document or permit automatic export.
             run.status = "needs_review"
         if failed_rules or structured_parse.has_fields_needing_review:
             run.metadata_json = {
