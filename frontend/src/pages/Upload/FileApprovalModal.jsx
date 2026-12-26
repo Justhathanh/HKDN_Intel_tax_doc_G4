@@ -9,6 +9,8 @@ import {
 import "../../styles/fileApprovalModal.css";
 import { canSelectInspection, canAcceptInspection, shouldPollInspection } from "./inspectionEligibility.js";
 import { prepareOriginalPreview } from "./originalPreview.js";
+import RequesterExtractionFields from "./RequesterExtractionFields.jsx";
+import { inspectionSelection, validateFieldNotes } from "./requesterOcrReview.js";
 
 const labels = {
   tax_invoice: "Hóa đơn GTGT", sales_invoice: "Hóa đơn bán hàng",
@@ -207,6 +209,8 @@ export default function FileApprovalModal({
   batchId, initialDocumentId, initialSubmissionId, me, onClose, onChanged, onSupplement,
 }) {
   const dialogRef = useRef(null);
+  const infoRef = useRef(null);
+  const decisionRef = useRef(null);
   const [manifest, setManifest] = useState(null);
   const [batch, setBatch] = useState(null);
   const [selected, setSelected] = useState("");
@@ -216,7 +220,7 @@ export default function FileApprovalModal({
   const [jobs, setJobs] = useState([]);
   const [decision, setDecision] = useState("ACCEPT");
   const [reason, setReason] = useState("");
-  const [fieldIssues, setFieldIssues] = useState({});
+  const [fieldDrafts, setFieldDrafts] = useState({});
   const [loading, setLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -228,6 +232,9 @@ export default function FileApprovalModal({
   useEffect(() => {
     dialogRef.current?.showModal();
   }, []);
+  useEffect(() => {
+    if (infoRef.current) infoRef.current.scrollTop = 0;
+  }, [selected]);
 
   useEffect(() => {
     let active = true;
@@ -251,14 +258,10 @@ export default function FileApprovalModal({
         }
         if (active) {
           setStates(next);
-          const pendingRows = rows.filter((item) =>
-            !item.document_id || !next[item.document_id]?.triage_decision
-          );
-          setSelected((current) => pendingRows.some((item) => item.submission_id === current)
-            ? current
-            : (pendingRows.find((item) => item.submission_id === initialSubmissionId)
-              || pendingRows.find((item) => item.document_id === initialDocumentId)
-              || pendingRows[0])?.submission_id || "");
+          setFieldDrafts((current) => Object.fromEntries(Object.entries(current)
+            .filter(([id]) => !next[id]?.triage_decision)));
+          setSelected((current) => inspectionSelection(rows, next, current,
+            initialSubmissionId, initialDocumentId));
         }
       } catch (err) {
         if (active) {
@@ -303,8 +306,12 @@ export default function FileApprovalModal({
   const pendingRows = (manifest?.items || []).filter((item) =>
     !item.document_id || !states[item.document_id]?.triage_decision
   );
-  const row = pendingRows.find((item) => item.submission_id === selected);
+  const processedRows = (manifest?.items || []).filter((item) =>
+    item.document_id && states[item.document_id]?.triage_decision
+  );
+  const row = (manifest?.items || []).find((item) => item.submission_id === selected);
   const documentId = row?.document_id;
+  const fieldIssues = fieldDrafts[documentId] || {};
   const selectedState = states[documentId];
   const detail = selectedState?.document_id === documentId && !selectedState?.unavailable
     ? selectedState : null;
@@ -314,10 +321,11 @@ export default function FileApprovalModal({
   useEffect(() => {
     let active = true;
     setDocument(null); setJobs([]); setDetailError("");
-    setDecision("ACCEPT"); setReason(""); setFieldIssues({});
+    setDecision("ACCEPT"); setReason("");
     if (!documentId) { setDetailLoading(false); return; }
     const old = states[documentId]?.triage_decision;
-    const fallback = states[documentId]?.extraction_status === "needs_review" ? "INVALID" : "ACCEPT";
+    const fallback = Object.keys(fieldDrafts[documentId] || {}).length ||
+      states[documentId]?.extraction_status === "needs_review" ? "INVALID" : "ACCEPT";
     setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : fallback);
     setReason(states[documentId]?.triage_reason || "");
     setDetailLoading(true);
@@ -341,22 +349,42 @@ export default function FileApprovalModal({
   const selectableIds = new Set(selectableRows.map((item) => item.document_id));
   const selectedRows = selectedDocuments.filter((id) => selectableIds.has(id))
     .map((id) => selectableRows.find((item) => item.document_id === id)).filter(Boolean);
-  const normalizedFieldIssues = Object.entries(fieldIssues)
-    .filter(([fieldName, issueReason]) => fieldName.trim() && issueReason.trim())
-    .map(([field_name, issueReason]) => ({ field_name, reason: issueReason.trim() }));
-  const acceptSelectionValid = decision !== "ACCEPT" ||
-    selectedRows.every((item) => canAccept(states[item.document_id]));
+  const noteValidation = validateFieldNotes(fieldIssues, detail?.fields || []);
+  const normalizedFieldIssues = noteValidation.items;
   const invalidSelectionValid = decision !== "INVALID" || (
     selectedRows.length === 1 && selectedRows[0]?.document_id === documentId &&
-    canMarkInvalid(states[documentId]) &&
-    normalizedFieldIssues.length > 0 &&
-    normalizedFieldIssues.length === Object.keys(fieldIssues).length
+    noteValidation.valid
   );
+  const selectedHaveDrafts = selectedRows.some((item) =>
+    Object.keys(fieldDrafts[item.document_id] || {}).length > 0);
+  const canEditNotes = Boolean(!loading && !detailLoading && !busy &&
+    canSelectInspection(row, detail, me?.user_id, Boolean(scope)));
+  function toggleFieldNote(name, checked) {
+    if (!canEditNotes) return;
+    setFieldDrafts((current) => {
+      const next = { ...(current[documentId] || {}) };
+      if (checked) next[name] = Object.hasOwn(next, name) ? next[name] : "";
+      else delete next[name];
+      return { ...current, [documentId]: next };
+    });
+    if (checked) {
+      // INVALID is per document. Select only the document whose note is being entered.
+      setSelectedDocuments([documentId]);
+      setDecision("INVALID");
+    }
+  }
+  function updateFieldNote(name, value) {
+    if (!canEditNotes) return;
+    setFieldDrafts((current) => ({
+      ...current, [documentId]: { ...(current[documentId] || {}), [name]: value },
+    }));
+  }
   const canOpenTriage = Boolean(scope && selectedDocuments.length > 0 &&
     selectedRows.length === selectedDocuments.length && !loading && !detailLoading && !busy);
   const canAcceptSelected = selectedRows.length > 0 && selectedRows.every((item) =>
     canAcceptInspection(states[item.document_id]));
   const canTriage = canOpenTriage && invalidSelectionValid &&
+    (!selectedHaveDrafts || decision === "INVALID") &&
     (decision !== "ACCEPT" || canAcceptSelected);
   const returnNote = ["NEEDS_RESUBMISSION", "RETURNED"].includes(detail?.review_status)
     ? [...(detail.changes || [])].reverse().find((change) =>
@@ -387,11 +415,19 @@ export default function FileApprovalModal({
           await saveTriage(batchId, item.document_id, decision, reason,
             decision === "INVALID" ? normalizedFieldIssues : []);
           saved += 1;
+          setFieldDrafts((current) => {
+            const next = { ...current };
+            delete next[item.document_id];
+            return next;
+          });
         } catch (err) {
           failures.push(item.file_name + ": " + (err.message || "API lỗi"));
         }
       }
-      if (saved) setNotice("Đã lưu quyết định cho " + saved + "/" + selectedRows.length + " chứng từ được chọn.");
+      if (saved) {
+        setNotice("Đã lưu quyết định cho " + saved + "/" + selectedRows.length + " chứng từ được chọn.");
+        if (decision === "INVALID" && infoRef.current) infoRef.current.scrollTop = 0;
+      }
       if (failures.length) setError(failures.join(" • "));
       setSelectedDocuments([]);
       setRevision((value) => value + 1);
@@ -401,9 +437,15 @@ export default function FileApprovalModal({
     }
   }
 
+  function closeInspection() {
+    if (busy) return;
+    const hasUnsaved = Object.values(fieldDrafts).some((notes) => Object.keys(notes).length > 0);
+    if (!hasUnsaved || window.confirm("Ghi chú chưa được lưu trên Backend. Bạn có muốn đóng popup và bỏ ghi chú chưa lưu?")) onClose();
+  }
+
   return (
     <dialog className="g97-dialog" ref={dialogRef} aria-labelledby="g97-title"
-      onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}>
+      onCancel={(event) => { event.preventDefault(); closeInspection(); }}>
       <div className="g97-head">
         <div>
           <h2 id="g97-title">Kiểm tra tiếp nhận chứng từ</h2>
@@ -413,7 +455,7 @@ export default function FileApprovalModal({
         <div className="g97-actions">
           <button type="button" className="secondary" disabled={loading || busy}
             onClick={() => setRevision((v) => v + 1)}>Làm mới</button>
-          <button type="button" className="secondary" disabled={busy} onClick={onClose}>Đóng</button>
+          <button type="button" className="secondary" disabled={busy} onClick={closeInspection}>Đóng</button>
         </div>
       </div>
       {batch && <div className="g97-meta">
@@ -450,6 +492,8 @@ export default function FileApprovalModal({
                   <small>Xử lý: {label(state?.status || item.status)}</small>
                   <small>Extraction: {label(state?.extraction_status)}</small>
                   <small>Validation: {label(state?.document_verdict)}</small>
+                  {!!Object.keys(fieldDrafts[item.document_id] || {}).length &&
+                    <small>Ghi chú chưa lưu</small>}
                   <small>{state?.unavailable ? "Không tải được trạng thái review"
                     : state?.review_status ? label(state.review_status)
                       : state?.review_queue ? label(state.review_queue)
@@ -472,6 +516,24 @@ export default function FileApprovalModal({
           {!loading && pendingRows.length === 0 && (
             <p>Tất cả chứng từ trong batch đã được Requester xử lý.</p>
           )}
+          {processedRows.length > 0 && (
+            <div className="g100-history">
+              <h3>Chứng từ đã xử lý ({processedRows.length})</h3>
+              {processedRows.map((item) => {
+                const state = states[item.document_id];
+                return (
+                  <button type="button" key={item.submission_id} className="g97-file"
+                    aria-pressed={selected === item.submission_id} disabled={busy}
+                    onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
+                    <strong>{item.file_name}</strong>
+                    <small>{label(state.triage_decision)}</small>
+                    <small>{label(state.review_queue || state.review_status)}</small>
+                    <small>Đã lưu · Chỉ xem quyết định</small>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </section>
         <section className="g97-preview" aria-label="Bản gốc">
           <h3>File gốc</h3>
@@ -479,7 +541,7 @@ export default function FileApprovalModal({
           {detailLoading ? <p>Đang tải chi tiết...</p>
             : <OriginalPreview key={documentId || "empty"} document={document} />}
         </section>
-        <section className="g97-info" aria-label="Kiểm tra đầu vào">
+        <section className="g97-info" ref={infoRef} aria-label="Kiểm tra đầu vào">
           <h3>Thông tin và quyết định tiếp nhận</h3>
           {row && <>
             <dl>
@@ -489,41 +551,45 @@ export default function FileApprovalModal({
               <dt>Upload</dt><dd>{label(row.outcome)}</dd>
               <dt>Lý do upload</dt><dd>{row.reason || "—"}</dd>
               <dt>Pipeline</dt><dd>{label(detail?.status || row.status)}</dd>
-              <dt>Loại chứng từ</dt><dd>{label(detail?.document_type || "unknown")}</dd>
+              <dt>Loại chứng từ</dt><dd>{detail?.document_type
+                ? <>{label(detail.document_type)} <small>({detail.document_type})</small></>
+                : "Chưa xác định"}</dd>
               <dt>Extraction</dt><dd>{label(detail?.extraction_status)}</dd>
               <dt>Validation</dt><dd>{label(detail?.document_verdict)}</dd>
               <dt>Queue hệ thống</dt><dd>{label(detail?.review_queue)}</dd>
               <dt>Review status</dt><dd>{label(detail?.review_status)}</dd>
               <dt>Quyết định đã lưu</dt><dd>{detail?.triage_decision ? label(detail.triage_decision) : "Chưa ghi nhận triage"}</dd>
-              <dt>Lý do triage</dt><dd>{detail?.triage_reason || "—"}</dd>
+              {detail?.triage_decision !== "INVALID" && <><dt>Lý do triage</dt><dd>{detail?.triage_reason || "—"}</dd></>}
               <dt>Người ghi nhận</dt><dd>{detail?.triage_by || "—"}</dd>
               <dt>Thời điểm</dt><dd>{date(detail?.triage_at)}</dd>
             </dl>
-            {!!detail?.fields?.length && (
-              <div className="g97-extracted-fields">
-                <h4>Dữ liệu trích xuất (giữ nguyên field_name)</h4>
-                <table>
-                  <thead><tr><th>field_name</th><th>Giá trị trích xuất</th><th>Trạng thái</th><th>Confidence</th></tr></thead>
-                  <tbody>{detail.fields.map((field) => (
-                    <tr key={field.id}>
-                      <td><code>{field.field_name}</code></td>
-                      <td className="g97-wrap">{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</td>
-                      <td>{label(field.field_status)}</td>
-                      <td>{field.confidence == null ? "—" : (field.confidence * 100).toFixed(1) + "%"}</td>
-                    </tr>
-                  ))}</tbody>
-                </table>
+            {detail?.triage_decision === "INVALID" && (
+              <div className="g100-saved-notes">
+                <h4>Ghi chú trường sai đã lưu trên Backend</h4>
+                <p>{detail.triage_reason?.replace(/\\n(?=- )/g, "\n") || "Backend chưa cung cấp nội dung ghi chú."}</p>
+                <small>Chỉ xem · {detail.triage_by || "—"} · {date(detail.triage_at)}</small>
               </div>
             )}
+            {detail?.document_type && <p className="g100-help">API review chưa cung cấp confidence phân loại. Confidence bên dưới là độ tin cậy của từng trường OCR.</p>}
+            {canOpenTriage && <button type="button" className="secondary"
+              onClick={() => decisionRef.current?.scrollIntoView({ block: "start", behavior: "smooth" })}>
+              Đến quyết định tiếp nhận
+            </button>}
+            <RequesterExtractionFields detail={detail} editable={canEditNotes}
+              notes={fieldIssues} onNote={updateFieldNote} onToggle={toggleFieldNote} />
             {detailError && <p role="alert" className="g97-error">{detailError}</p>}
             {selectedState?.unavailable && <p role="alert" className="g97-error">{selectedState.unavailable}</p>}
             {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
             {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
-            {!!detail?.validations?.some((item) => ["failed", "warning", "not_checked"].includes(item.status)) && (
+            {!!detail?.validations?.some((item) => ["failed", "warning", "not_checked"].includes(item.status) &&
+              (item.scope !== "field" || !detail.fields?.some((field) =>
+                field.id === item.extracted_field_id && field.field_name !== "page_text"))) && (
               <div className="g97-validation-details">
                 <h4>Chi tiết Validation</h4>
                 <ul>
-                  {detail.validations.filter((item) => ["failed", "warning", "not_checked"].includes(item.status))
+                  {detail.validations.filter((item) => ["failed", "warning", "not_checked"].includes(item.status) &&
+                    (item.scope !== "field" || !detail.fields?.some((field) =>
+                      field.id === item.extracted_field_id && field.field_name !== "page_text")))
                     .map((item) => (
                       <li key={item.scope + ":" + item.id} className={item.status === "failed" ? "g97-error" : "g97-warn"}>
                         <strong>{item.rule_code}</strong> — {item.message || label(item.status)}
@@ -556,10 +622,10 @@ export default function FileApprovalModal({
             )}
             {locked.has(detail?.review_status) && <p>Chứng từ đã chuyển Manager; không được triage lại.</p>}
             {canOpenTriage && (
-              <form onSubmit={submit} className="g97-form">
+              <form ref={decisionRef} onSubmit={submit} className="g97-form">
                 <p>Đã chọn {selectedDocuments.length} chứng từ hợp lệ. Chọn checkbox ở danh sách bên trái để áp dụng hàng loạt.</p>
                 <label>Quyết định tiếp nhận
-                  <select value={decision} onChange={(e) => { setDecision(e.target.value); setFieldIssues({}); setReason(""); }}>
+                  <select value={decision} onChange={(e) => { setDecision(e.target.value); setReason(""); }}>
                     {TRIAGE_OPTIONS.map(([key, name]) => (
                       <option key={key} value={key}
                         disabled={key === "ACCEPT" && !canAcceptSelected}>
@@ -571,35 +637,18 @@ export default function FileApprovalModal({
                 {decision === "ACCEPT" && !canAcceptSelected && (
                   <p className="g97-warn">Chứng từ được chọn phải trích xuất thành công và không còn blocking/cảnh báo để xác nhận tiếp nhận.</p>
                 )}
+                {selectedHaveDrafts && decision !== "INVALID" && (
+                  <p className="g97-warn">Có ghi chú chưa lưu. Chọn Sai dữ liệu để lưu, hoặc bỏ đánh dấu các trường đã ghi chú trước khi chọn quyết định khác.</p>
+                )}
                 {decision === "INVALID" ? (
                   <>
-                    <p>Chọn đúng các trường bị trích xuất sai. Mỗi trường cần có lý do để Reviewer biết nội dung cần sửa.</p>
+                    <p>Ghi chú tại từng trường ở phần Dữ liệu trích xuất phía trên.</p>
                     {selectedRows.length !== 1 || selectedRows[0]?.document_id !== documentId ? (
-                      <p className="g97-warn">Để đánh dấu sai dữ liệu, chỉ chọn một hóa đơn đang mở ở khung chi tiết.</p>
+                      <p className="g97-warn">Để ghi chú sai dữ liệu, chỉ chọn chứng từ đang đối chiếu.</p>
+                    ) : !noteValidation.valid ? (
+                      <p className="g97-warn">{noteValidation.message}</p>
                     ) : (
-                      <div className="g97-field-issues">
-                        {(detail?.fields || []).filter((field) => field.field_name !== "page_text").map((field) => (
-                          <div className="g97-field-issue" key={field.id}>
-                            <label>
-                              <input type="checkbox" checked={Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name)}
-                                onChange={(event) => setFieldIssues((current) => {
-                                  const next = { ...current };
-                                  if (event.target.checked) next[field.field_name] = "";
-                                  else delete next[field.field_name];
-                                  return next;
-                                })} />
-                              <code>{field.field_name}</code>
-                            </label>
-                            {Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name) && (
-                              <input value={fieldIssues[field.field_name]} maxLength={500}
-                                placeholder="Lý do sai của trường này"
-                                onChange={(event) => setFieldIssues((current) => ({
-                                  ...current, [field.field_name]: event.target.value,
-                                }))} />
-                            )}
-                          </div>
-                        ))}
-                      </div>
+                      <p role="status">{normalizedFieldIssues.length} trường có ghi chú, chưa lưu. Khi chuyển Reviewer, Backend lưu quyết định và ghi chú.</p>
                     )}
                   </>
                 ) : (
