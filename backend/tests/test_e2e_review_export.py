@@ -21,6 +21,9 @@ def test_review_to_export(api, returned, scan, monkeypatch):
     field_name = "buyer_name"
     if scan:
         monkeypatch.setenv("OCR_ENABLED", "1")
+        # This E2E covers the successful OCR path; low-confidence handling is tested separately.
+        # Fix the threshold so the result does not vary across CI machines.
+        monkeypatch.setenv("OCR_LOW_CONFIDENCE_THRESHOLD", "0.0")
         name = "invoice_scanned_no_text.pdf"
         original = (Path(__file__).parent / "fixtures" / "pdf" / name).read_bytes()
         response = upload(api, "req-a", batch, name, original)
