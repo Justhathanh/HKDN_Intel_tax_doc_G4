@@ -500,7 +500,7 @@ export default function FileApprovalModal({
                         : item.reason || label(state?.triage_decision)}</small>
                   {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
                   {!state?.unavailable && state?.document_type === "unknown" &&
-                    <small>Chưa xác định loại chứng từ — cần Engagement Manager chạy phân loại lại.</small>}
+                    <small>Chưa xác định loại chứng từ — có thể chọn Không liên quan / Yêu cầu bổ sung, hoặc Engagement Manager chạy phân loại lại.</small>}
                   {!state?.unavailable && !["succeeded", "needs_review"].includes(state?.extraction_status) &&
                     <small>Đang chờ trích xuất hoàn tất — chưa thể quyết định</small>}
                   {state?.extraction_status === "needs_review" && state?.document_type !== "unknown" &&

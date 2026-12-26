@@ -52,12 +52,13 @@ PROCESSING_RETRY = "PROCESSING_RETRY"
 MANUAL_INVESTIGATION = "MANUAL_INVESTIGATION"
 APPROVED = "APPROVED"
 RETURNED = "RETURNED"
+SUPERSEDED = "SUPERSEDED"  # G4T-105: Requester đã thay bằng hồ sơ khác; không review / duyệt / export nữa
 REVIEW_STATUSES = (IN_REVIEW, WAITING_MANAGER_APPROVAL, NEEDS_RESUBMISSION, PROCESSING_RETRY,
-                   MANUAL_INVESTIGATION, APPROVED, RETURNED)
+                   MANUAL_INVESTIGATION, APPROVED, RETURNED, SUPERSEDED)
 SUBMIT_OUTCOMES = (WAITING_MANAGER_APPROVAL, NEEDS_RESUBMISSION, PROCESSING_RETRY, MANUAL_INVESTIGATION)
 
 # Đã qua Reviewer: kết quả xử lý lại không tự đổi queue nữa, phải đi qua Manager (G4T-33) trả về.
-LOCKED_REVIEW_STATUSES = frozenset({WAITING_MANAGER_APPROVAL, APPROVED})
+LOCKED_REVIEW_STATUSES = frozenset({WAITING_MANAGER_APPROVAL, APPROVED, SUPERSEDED})
 NO_QUEUE_TRIAGE = frozenset({DUPLICATE, IRRELEVANT, NEEDS_RESUBMISSION})
 
 # field_status sau khi Reviewer sửa: giá trị đã được người xác nhận
@@ -173,7 +174,10 @@ def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:
     run = latest_run(db, document.id)
     if run is None or run.status == "failed":
         return PROCESSING_ERROR, "extraction_failed"
-    if run.status != "succeeded":
+    if run.status != "succeeded" and not (
+        run.status == "needs_review"
+        and document.triage_decision == INVALID
+    ):
         return PROCESSING_ERROR, f"extraction_{run.status}"
     fields = run_fields(db, run)
     if not any(field.field_name != "page_text" for field in fields):
