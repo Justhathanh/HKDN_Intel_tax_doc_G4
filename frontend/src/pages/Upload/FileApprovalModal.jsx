@@ -344,8 +344,11 @@ export default function FileApprovalModal({
   const normalizedFieldIssues = Object.entries(fieldIssues)
     .filter(([fieldName, issueReason]) => fieldName.trim() && issueReason.trim())
     .map(([field_name, issueReason]) => ({ field_name, reason: issueReason.trim() }));
+  const acceptSelectionValid = decision !== "ACCEPT" ||
+    selectedRows.every((item) => canAccept(states[item.document_id]));
   const invalidSelectionValid = decision !== "INVALID" || (
     selectedRows.length === 1 && selectedRows[0]?.document_id === documentId &&
+    canMarkInvalid(states[documentId]) &&
     normalizedFieldIssues.length > 0 &&
     normalizedFieldIssues.length === Object.keys(fieldIssues).length
   );
@@ -453,7 +456,7 @@ export default function FileApprovalModal({
                         : item.reason || label(state?.triage_decision)}</small>
                   {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
                   {!state?.unavailable && state?.document_type === "unknown" &&
-                    <small>Chưa xác định loại chứng từ — cần Engagement Manager chạy phân loại lại.</small>}
+                    <small>Chưa xác định loại chứng từ — có thể chọn Không liên quan / Yêu cầu bổ sung, hoặc Engagement Manager chạy phân loại lại.</small>}
                   {!state?.unavailable && !["succeeded", "needs_review"].includes(state?.extraction_status) &&
                     <small>Đang chờ trích xuất hoàn tất — chưa thể quyết định</small>}
                   {state?.extraction_status === "needs_review" && state?.document_type !== "unknown" &&
@@ -486,7 +489,7 @@ export default function FileApprovalModal({
               <dt>Upload</dt><dd>{label(row.outcome)}</dd>
               <dt>Lý do upload</dt><dd>{row.reason || "—"}</dd>
               <dt>Pipeline</dt><dd>{label(detail?.status || row.status)}</dd>
-              <dt>Loại chứng từ</dt><dd>{detail?.document_type || "Chưa xác định"}</dd>
+              <dt>Loại chứng từ</dt><dd>{label(detail?.document_type || "unknown")}</dd>
               <dt>Extraction</dt><dd>{label(detail?.extraction_status)}</dd>
               <dt>Validation</dt><dd>{label(detail?.document_verdict)}</dd>
               <dt>Queue hệ thống</dt><dd>{label(detail?.review_queue)}</dd>

@@ -489,7 +489,20 @@ export default function ReviewDetail({
             {" | "}
             Trạng thái: {detail.review_status || "—"}
           </p>
-          {managerReturnNote && (
+          {detail.triage_reason && (
+    <div className="review-warning">
+        <strong>Ghi chú từ Requester:</strong>
+        <p style={{ whiteSpace: "pre-wrap" }}>
+            {detail.triage_reason}
+        </p>
+        <small>
+            Người kiểm tra: {detail.triage_by || "—"}
+            {" | "}
+            {detail.triage_at || "—"}
+        </small>
+    </div>
+)}
+{managerReturnNote && (
             <div className="review-warning">
               <strong>Lý do Manager trả về:</strong> {managerReturnNote}
             </div>

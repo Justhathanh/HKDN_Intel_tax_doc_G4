@@ -114,6 +114,50 @@ def test_requester_triages_own_document_once(api, world):
     assert repeated.status_code == 409
 
 
+def test_batch_submit_documents_mixed_and_dedup(api, world):
+    """Gửi hàng loạt (G4T-102): file đủ điều kiện được accepted, file lỗi bị rejected kèm reason, trùng ID bỏ qua."""
+    batch_id = world["batch_a1"]
+    ready_doc_id = world["doc_req_a"]
+    blocked_doc_id = world["doc_bad"]
+
+    resp = api.post(
+        f"/batches/{batch_id}/documents/submit",
+        headers=bearer("req-a"),
+        json={
+            "document_ids": [ready_doc_id, blocked_doc_id, ready_doc_id, "non-existent-id"],
+            "reason": "Gửi Reviewer kiểm tra theo lô",
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert data["batch_id"] == batch_id
+    assert data["accepted_count"] == 1
+    assert data["rejected_count"] == 2
+
+    by_id = {item["document_id"]: item for item in data["results"]}
+    assert by_id[ready_doc_id]["status"] == "accepted"
+    assert _doc(ready_doc_id).triage_decision == "ACCEPT"
+    assert _doc(ready_doc_id).review_queue == "READY_FOR_REVIEW"
+    assert _audits(ready_doc_id, "document_triaged")[-1].after_data["via"] == "batch_submit"
+
+    assert by_id[blocked_doc_id]["status"] == "rejected"
+    assert by_id[blocked_doc_id]["reason"] == "validation_blocking_or_warning"
+    assert _doc(blocked_doc_id).triage_decision is None
+
+    assert by_id["non-existent-id"]["status"] == "rejected"
+    assert by_id["non-existent-id"]["reason"] == "document_not_found_in_batch"
+
+
+def test_batch_submit_documents_forbidden_without_triage_perm(api, world):
+    """Người dùng không có quyền DOCUMENT_TRIAGE gọi batch submit phải bị chặn 403."""
+    resp = api.post(
+        f"/batches/{world['batch_a1']}/documents/submit",
+        headers=bearer("rev-a"),
+        json={"document_ids": [world["doc_req_a"]]},
+    )
+    assert resp.status_code == 403
+
+
 def test_requester_cannot_decide_before_extraction_finishes(api, world):
     data = invoice(INVOICE_1) + b"\n<!-- pending requester decision -->\n"
     uploaded = upload(api, "req-a", world["batch_a1"], "pending_triage.xml", data)
@@ -192,6 +236,7 @@ def test_only_assigned_reviewer_can_mark_ready(api, world, user, status):
     response = api.post(f"/documents/{world['doc_req_a']}/ready-for-review",
                         json={"reason": "Đã đối chiếu bản gốc"}, headers=bearer(user))
     assert response.status_code == status
+
 
 def test_triage_requires_reason_when_not_accepted(api, world):
     r = api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage",
@@ -422,3 +467,94 @@ def test_original_file_for_reviewer_only_in_scope(api, world):
     assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("req-a2")).status_code == 404
     assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("admin-1")).status_code == 404
     assert api.get(f"/documents/{uuid.uuid4()}/original", headers=bearer("rev-a")).status_code == 404
+
+
+def test_g4t104_unified_verification_queue(api, world):
+    valid = world["doc_req_a"]
+    corrected = world["doc_bad"]
+    batch = world["batch_a1"]
+    headers = bearer("rev-a")
+
+    def queue_ids():
+        response = api.get(
+            "/review-queues/READY_FOR_REVIEW",
+            headers=headers
+        )
+        assert response.status_code == 200
+        return {
+            item["document_id"]
+            for item in response.json()["items"]
+        }
+
+    for doc_id, decision in [
+        (valid, "ACCEPT"),
+        (corrected, "INVALID")
+    ]:
+        body = {"decision": decision}
+        if decision == "INVALID":
+            body["field_issues"] = [{
+                "field_name": "gross_total",
+                "reason": "Incorrect total"
+            }]
+
+        response = api.post(
+            f"/batches/{batch}/documents/{doc_id}/triage",
+            json=body,
+            headers=bearer("req-a")
+        )
+        assert response.status_code == 200, response.text
+
+    assert valid in queue_ids()
+    assert corrected not in queue_ids()
+
+    blocked = api.post(
+        f"/documents/{corrected}/submit-review",
+        json={"outcome": "WAITING_MANAGER_APPROVAL"},
+        headers=headers
+    )
+    assert blocked.status_code == 409
+
+    field_id = _field_id(
+        api, "rev-a", corrected, "gross_total"
+    )
+
+    response = api.patch(
+        f"/documents/{corrected}/fields/{field_id}",
+        json={
+            "value": "49500000",
+            "reason": "Verified against original"
+        },
+        headers=headers
+    )
+    assert response.status_code == 200, response.text
+
+    ready = api.post(
+        f"/documents/{corrected}/ready-for-review",
+        json={"reason": "Verified and corrected"},
+        headers=headers
+    )
+    assert ready.status_code == 200, ready.text
+
+    assert {valid, corrected}.issubset(queue_ids())
+
+    for doc_id in [valid, corrected]:
+        response = api.post(
+            f"/documents/{doc_id}/submit-review",
+            json={"outcome": "WAITING_MANAGER_APPROVAL"},
+            headers=headers
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["review_status"] == (
+            "WAITING_MANAGER_APPROVAL"
+        )
+
+        events = _audits(doc_id, "review_submitted")
+        assert events
+        assert events[-1].after_data["outcome"] == "success"
+        assert events[-1].created_at is not None
+        assert events[-1].correlation_id
+        assert _doc(doc_id).review_status == "WAITING_MANAGER_APPROVAL"
+
+    assert valid not in queue_ids()
+    assert corrected not in queue_ids()
+    

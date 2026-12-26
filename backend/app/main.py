@@ -19,6 +19,7 @@ from .access_api import router as access_router
 from .review_api import router as review_router
 from .approval_api import router as approval_router
 from .export_api import router as export_router
+from .engagement_api import router as engagement_router, require_open as require_open_engagement
 from .authz import (
     BATCH_CREATE,
     CLIENT_CREATE,
@@ -37,7 +38,7 @@ from .authz import (
 )
 from .db import get_db
 from .errors import ApiError, api_error_handler, ERRORS
-from .models import Batch, Client, Document, ProcessingJob, StateEvent, Submission
+from .models import Batch, Client, Document, Engagement, ProcessingJob, StateEvent, Submission
 from .domain_models import (
     TaxEntity,
     ExtractionRun,
@@ -91,6 +92,7 @@ app.include_router(access_router)
 app.include_router(review_router)  # G4T-98
 app.include_router(approval_router)  # G4T-33
 app.include_router(export_router)  # G4T-60
+app.include_router(engagement_router)  # G4T-106
 store = create_store()
 
 # Mô tả viết tường minh để đặc tả không đổi theo phiên bản Python
@@ -384,6 +386,7 @@ def create_batch(
 ):
     # Phải có role được tạo lô trong đúng engagement này (engagement do administrator tạo và phân quyền).
     require_engagement(user, body.client_id, body.engagement_id, BATCH_CREATE)
+    require_open_engagement(db, body.client_id, body.engagement_id)  # G4T-106: engagement đóng không nhận lô mới
 
     if body.entity_id:
         entity = db.get(TaxEntity, body.entity_id)
@@ -443,6 +446,13 @@ def upload_document(
         audit.denied("document_uploaded", cid, exc.code)
         exc.correlation_id = cid
         raise
+    engagement = db.get(Engagement, (batch.client_id, batch.engagement_id))
+    if engagement is not None and engagement.status == "closed":  # G4T-106
+        _upload_event(db, batch, user, cid, "rejected", code="engagement_closed")
+        db.commit()
+        exc = ApiError("engagement_closed")
+        exc.correlation_id = cid
+        raise exc
     code = ("missing_idempotency_key" if not idempotency_key else
             "invalid_idempotency_key" if len(idempotency_key) > 128 else
             "empty_file" if file is None else None)

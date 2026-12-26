@@ -84,6 +84,8 @@ class MeOut(BaseModel):
 class EngagementOut(BaseModel):
     engagement_id: str
     my_roles: list[str]
+    name: str | None = None
+    status: str = "active"  # G4T-106: closed = không nhận lô / chứng từ mới
 
 
 class ClientWithEngagementsOut(BaseModel):
@@ -96,6 +98,9 @@ class ClientWithEngagementsOut(BaseModel):
 class EngagementIn(BaseModel):
     client_id: str
     code: str = Field(min_length=1, max_length=64)
+    name: str | None = Field(default=None, max_length=255)
+    description: str | None = Field(default=None, max_length=2000)
+    fiscal_year: int | None = Field(default=None, ge=2000, le=2100)
 
 
 class EngagementCreatedOut(BaseModel):
@@ -289,13 +294,14 @@ def list_clients(db: Session = Depends(get_db), user: User = Depends(current_use
     if not see_all:
         stmt = stmt.where(Client.id.in_(client_ids_with_access(user)))
     clients = db.scalars(stmt).all()
-    eng_rows = db.execute(select(Engagement.client_id, Engagement.code).where(
+    eng_rows = db.execute(select(Engagement.client_id, Engagement.code, Engagement.name, Engagement.status).where(
         Engagement.client_id.in_([c.id for c in clients])).order_by(Engagement.code)).all() if clients else []
     out = []
     for client in clients:
         engagements = [
-            EngagementOut(engagement_id=code, my_roles=sorted(user.engagement_roles.get((client.id, code), ())))
-            for client_id, code in eng_rows
+            EngagementOut(engagement_id=code, my_roles=sorted(user.engagement_roles.get((client.id, code), ())),
+                          name=name, status=status)
+            for client_id, code, name, status in eng_rows
             if client_id == client.id and (see_all or (client.id, code) in user.engagement_roles)
         ]
         out.append(ClientWithEngagementsOut(id=client.id, name=client.name, tax_id=client.tax_id,
@@ -319,7 +325,9 @@ def create_engagement(body: EngagementIn, response: Response, db: Session = Depe
         raise ApiError("not_found")
     if db.get(Engagement, (body.client_id, code)) is not None:
         reject_with_audit(db, ApiError("engagement_exists"), **audit)
-    db.add(Engagement(client_id=body.client_id, code=code))
+    db.add(Engagement(client_id=body.client_id, code=code, name=(body.name or "").strip() or None,
+                      description=(body.description or "").strip() or None, fiscal_year=body.fiscal_year,
+                      created_by=user.name))
 
     correlation_id = add_audit(db, **audit)
     db.commit()
