@@ -196,7 +196,6 @@
     flex-direction: column;
   }
 }
-docker compose up -d --build --no-deps frontend
 
 /* G4T-32: Review Detail Workspace */
 

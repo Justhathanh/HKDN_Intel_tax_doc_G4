@@ -1,4 +1,6 @@
 
+import SearchForm from "../../components/SearchForm";
+import { matchesSearch } from "../../components/search.js";
 import React, { useEffect, useState } from "react";
 
 import {
@@ -26,6 +28,7 @@ const [batchError, setBatchError] = useState("");
   const [offset, setOffset] = useState(0);
 
   const [items, setItems] = useState([]);
+  const [search, setSearch] = useState("");
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -41,6 +44,12 @@ const [batchError, setBatchError] = useState("");
   const [managerNotice, setManagerNotice] = useState("");
   const [managerError, setManagerError] = useState("");
 
+  const visibleItems = items.filter(item => matchesSearch(search, item.file_name, item.document_id, item.uploaded_by, item.batch_id));
+  function applySearch(query) {
+    setSearch(query);
+    setSelectedForReady([]);
+    setSelectedForManager([]);
+  }
   const engagements = (me?.engagements || []).filter(
     (item) => item.roles?.includes("reviewer")
   );
@@ -148,7 +157,7 @@ useEffect(() => {
         if (!active) return;
       setError(
   err.status === 404
-    ? "API Review chưa khả dụng trên Backend hiện tại."
+    ? "Chức năng kiểm duyệt hiện chưa khả dụng."
     : err.message || "Không thể tải danh sách chứng từ."
 );
       } finally {
@@ -333,7 +342,9 @@ useEffect(() => {
 
       <div className="review-panel">
         <h2>Danh sách chứng từ</h2>
-       <p>Tổng số: {error || loading ? "—" : total}</p>
+       <p>Tổng số: {error || loading ? "—" : total}{search && !loading && !error ? ` · ${visibleItems.length} kết quả trên trang` : ""}</p>
+        <SearchForm value={search} onSearch={applySearch} disabled={loading || readyBusy || managerBusy}
+          label="Tìm chứng từ kiểm duyệt" placeholder="Tên chứng từ, mã chứng từ, người gửi…" scope="Tìm trong trang hiện tại." />
 
         {loading && <p>Đang tải dữ liệu...</p>}
 
@@ -343,48 +354,48 @@ useEffect(() => {
           </div>
         )}
 
-        {!loading && !error && items.length === 0 && (
-          <p>Không có chứng từ trong danh sách này.</p>
+        {!loading && !error && visibleItems.length === 0 && (
+          <p>Không tìm thấy chứng từ phù hợp.</p>
         )}
 
-        {!loading && !error && items.length > 0 && (
+        {!loading && !error && visibleItems.length > 0 && (
           <div className="review-table-wrapper">
-            <table className="review-table">
-              <thead>
-                <tr>
-                  {(queue === "NEEDS_CORRECTION" || queue === "READY_FOR_REVIEW") && <th>Chọn</th>}
-                  <th>Tên chứng từ</th>
-                  <th>Trạng thái xử lý</th>
-                  <th>Trạng thái kiểm duyệt</th>
-                  <th>Người tải lên</th>
-                  <th>Ngày tiếp nhận</th>
-                  <th>Thao tác</th>
+            <table className="review-table ux-card-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  {(queue === "NEEDS_CORRECTION" || queue === "READY_FOR_REVIEW") && <th role="columnheader" scope="col">Chọn</th>}
+                  <th role="columnheader" scope="col">Tên chứng từ</th>
+                  <th role="columnheader" scope="col">Trạng thái xử lý</th>
+                  <th role="columnheader" scope="col">Trạng thái kiểm duyệt</th>
+                  <th role="columnheader" scope="col">Người tải lên</th>
+                  <th role="columnheader" scope="col">Ngày tiếp nhận</th>
+                  <th role="columnheader" scope="col">Thao tác</th>
                 </tr>
               </thead>
 
-              <tbody>
-                {items.map((item) => (
-                  <tr key={item.document_id}>
+              <tbody role="rowgroup">
+                {visibleItems.map((item) => (
+                  <tr role="row" key={item.document_id}>
                     {queue === "NEEDS_CORRECTION" && (
-                      <td><input type="checkbox" checked={selectedForReady.includes(item.document_id)}
+                      <td role="cell" data-label="Chọn"><input type="checkbox" checked={selectedForReady.includes(item.document_id)}
                         disabled={readyBusy}
                         onChange={(event) => setSelectedForReady((current) => event.target.checked
                           ? [...new Set([...current, item.document_id])]
                           : current.filter((id) => id !== item.document_id))} /></td>
                     )}
                     {queue === "READY_FOR_REVIEW" && (
-                      <td><input type="checkbox" checked={selectedForManager.includes(item.document_id)}
+                      <td role="cell" data-label="Chọn"><input type="checkbox" checked={selectedForManager.includes(item.document_id)}
                         disabled={managerBusy}
                         onChange={(event) => setSelectedForManager((current) => event.target.checked
                           ? [...new Set([...current, item.document_id])]
                           : current.filter((id) => id !== item.document_id))} /></td>
                     )}
-                    <td>{item.file_name}</td>
-                    <td>{item.status}</td>
-                    <td>{item.review_status || "—"}</td>
-                    <td>{item.uploaded_by}</td>
+                    <td role="cell" data-label="Tên chứng từ">{item.file_name}</td>
+                    <td role="cell" data-label="Trạng thái xử lý">{item.status}</td>
+                    <td role="cell" data-label="Trạng thái kiểm duyệt">{item.review_status || "—"}</td>
+                    <td role="cell" data-label="Người tải lên">{item.uploaded_by}</td>
 
-<td>
+<td role="cell" data-label="Ngày tiếp nhận">
   {item.received_at
     ? new Date(
         item.received_at
@@ -392,7 +403,7 @@ useEffect(() => {
     : "—"}
 </td>
 
-<td>
+<td role="cell" data-label="Thao tác">
   <button
     className="secondary"
     onClick={() => setSelectedDocument(item)}
@@ -411,7 +422,7 @@ useEffect(() => {
 
         {queue === "READY_FOR_REVIEW" && (
           <div className="review-ready-action">
-            <p>Chọn nhiều chứng từ đã kiểm tra và gửi đồng thời sang Engagement Manager. Backend vẫn kiểm tra validation và quyền trên từng chứng từ.</p>
+            <p>Chọn các chứng từ đã kiểm tra để gửi đồng thời cho Manager.</p>
             <button className="primary" disabled={managerBusy || !selectedForManager.length}
               onClick={submitSelectedToManager}>
               Gửi {selectedForManager.length} chứng từ đã chọn cho Manager

@@ -5,7 +5,7 @@ import {
 } from "react-router-dom";
 import {
   Activity, ArrowUpRight, Building2, ChevronRight, Database,
-  FileCheck, FileDown, Files, History, LayoutDashboard, LogOut, ShieldCheck,
+  FileCheck, FileDown, Files, History, LayoutDashboard, Menu, X, ShieldCheck,
   UploadCloud, UserRound, Users,
 } from "lucide-react";
 import { roleLabels, roleMenus, pages } from "../auth/permissions";
@@ -31,7 +31,11 @@ import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
 import ClassificationPanel from "../pages/DocumentDetail/ClassificationPanel";
 import { getClassification } from "../pages/DocumentDetail/classification.js";
+import SearchForm from "../components/SearchForm";
+import { matchesSearch } from "../components/search.js";
+import AccountMenu from "../components/AccountMenu";
 import "../styles/portal.css";
+import "../styles/responsiveUx.css";
 
 const icons = {
   clients: Building2,
@@ -117,9 +121,7 @@ function LoginPage({ config, error, onLogin, busy }) {
     <div className="login">
       <div className="loginbrand">
         <div className="logo">TH</div>
-        <div className="hero-label">ENTERPRISE PLATFORM</div>
         <h1>THTAX</h1>
-        <p>Intelligent Tax Document Ingestion</p>
         <p>Hệ thống quản lý chứng từ thuế nội bộ.</p>
 
         <div className="login-features">
@@ -130,7 +132,6 @@ function LoginPage({ config, error, onLogin, busy }) {
       </div>
 
       <div className="loginform">
-        <span className="tag">SECURE WORKSPACE</span>
         <h1>Đăng nhập THTAX</h1>
         <p className="muted">
           Sử dụng tài khoản được quản trị viên cấp để truy cập hệ thống.
@@ -180,17 +181,9 @@ function LoginPage({ config, error, onLogin, busy }) {
 
         {config?.mode === "none" && (
           <div className="notice">
-            Backend chưa cấu hình phương thức xác thực.
+            Chưa thể đăng nhập. Vui lòng liên hệ quản trị viên.
           </div>
         )}
-
-        <div className="login-disclaimer">
-          <ShieldCheck size={18} />
-          <span>
-            Quyền truy cập được Backend xác minh tại từng API.
-            Frontend không tự cấp quyền.
-          </span>
-        </div>
       </div>
     </div>
   );
@@ -249,10 +242,9 @@ function Dashboard({ me, menus }) {
     <section>
       <div className="dashboard-hero">
         <div>
-          <div className="hero-label">THTAX ENTERPRISE</div>
           <h1>Không gian làm việc</h1>
           <p>{me.user_id}</p>
-          <span>Dữ liệu và chức năng được giới hạn theo quyền Backend cấp.</span>
+          <span>Quản lý và theo dõi chứng từ thuế.</span>
         </div>
         <div className="hero-art">
           <ShieldCheck size={88} strokeWidth={1} />
@@ -269,11 +261,6 @@ function Dashboard({ me, menus }) {
             </div>
             <p>{label}</p>
             <strong>{value}</strong>
-            <small>
-              {label === "Trạng thái xác thực"
-                ? "JWT / Backend"
-                : "Nguồn: Backend /me"}
-            </small>
           </div>
         ))}
       </div>
@@ -282,11 +269,7 @@ function Dashboard({ me, menus }) {
         <div className="toolbar">
           <div>
             <h2>Quyền đang hiệu lực</h2>
-            <p className="muted">
-              Đọc trực tiếp từ Backend, không chọn role thủ công.
-            </p>
           </div>
-          <span className="tag">RBAC</span>
         </div>
 
         <div className="quick">
@@ -622,7 +605,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
     <section>
       <div className="enterprise-heading">
         <div>
-          <div className="eyebrow">DOCUMENT INTAKE</div>
+
           <h1>Tiếp nhận chứng từ</h1>
           <p className="muted">
             Tiếp nhận nhiều chứng từ trong cùng một batch theo engagement
@@ -683,7 +666,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
               <UploadCloud size={40} />
               <strong>Chọn chứng từ PDF, JPG, PNG hoặc XML</strong>
               <span>
-                Tối đa 20 MiB mỗi file. PDF tối đa 30 trang do Backend kiểm tra.
+                Tối đa 20 MiB mỗi file. PDF tối đa 30 trang.
               </span>
               <input
                 type="file"
@@ -933,7 +916,7 @@ function DocumentDetail({ item, onClose }) {
     <section className="panel thtax-detail">
       <div className="section-heading">
         <div>
-          <div className="eyebrow">DOCUMENT DETAIL</div>
+
           <h2>Chi tiết chứng từ</h2>
           <p className="muted">{item.file_name}</p>
         </div>
@@ -992,28 +975,28 @@ function DocumentDetail({ item, onClose }) {
 
               {fields.length > 0 ? (
                 <div className="scroll">
-                  <table className="thtax-table">
-                    <thead>
-                      <tr>
-                        <th>Trường dữ liệu</th>
-                        <th>Giá trị gốc</th>
-                        <th>Giá trị chuẩn hóa</th>
-                        <th>Độ tin cậy</th>
-                        <th>Trạng thái</th>
+                  <table className="thtax-table ux-card-table" role="table">
+                    <thead role="rowgroup">
+                      <tr role="row">
+                        <th role="columnheader" scope="col">Trường dữ liệu</th>
+                        <th role="columnheader" scope="col">Giá trị gốc</th>
+                        <th role="columnheader" scope="col">Giá trị chuẩn hóa</th>
+                        <th role="columnheader" scope="col">Độ tin cậy</th>
+                        <th role="columnheader" scope="col">Trạng thái</th>
                       </tr>
                     </thead>
-                    <tbody>
+                    <tbody role="rowgroup">
                       {fields.map((field) => (
-                        <tr key={field.id}>
-                          <td>{field.field_name}</td>
-                          <td>{field.raw_value ?? "—"}</td>
-                          <td>{field.normalized_value ?? "—"}</td>
-                          <td>
+                        <tr role="row" key={field.id}>
+                          <td role="cell" data-label="Trường dữ liệu">{field.field_name}</td>
+                          <td role="cell" data-label="Giá trị gốc">{field.raw_value ?? "—"}</td>
+                          <td role="cell" data-label="Giá trị chuẩn hóa">{field.normalized_value ?? "—"}</td>
+                          <td role="cell" data-label="Độ tin cậy">
                             {field.confidence == null
                               ? "—"
                               : `${(Number(field.confidence) * 100).toFixed(1)}%`}
                           </td>
-                          <td><StatusBadge value={field.field_status} /></td>
+                          <td role="cell" data-label="Trạng thái"><StatusBadge value={field.field_status} /></td>
                         </tr>
                       ))}
                     </tbody>
@@ -1052,26 +1035,26 @@ function DocumentDetail({ item, onClose }) {
             <p className="empty">Chưa có Processing Job.</p>
           ) : (
             <div className="scroll">
-              <table className="thtax-table">
-                <thead>
-                  <tr>
-                    <th>Lần chạy</th>
-                    <th>Loại xử lý</th>
-                    <th>Trạng thái</th>
-                    <th>Bắt đầu</th>
-                    <th>Kết thúc</th>
-                    <th>Lỗi</th>
+              <table className="thtax-table ux-card-table" role="table">
+                <thead role="rowgroup">
+                  <tr role="row">
+                    <th role="columnheader" scope="col">Lần chạy</th>
+                    <th role="columnheader" scope="col">Loại xử lý</th>
+                    <th role="columnheader" scope="col">Trạng thái</th>
+                    <th role="columnheader" scope="col">Bắt đầu</th>
+                    <th role="columnheader" scope="col">Kết thúc</th>
+                    <th role="columnheader" scope="col">Lỗi</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody role="rowgroup">
                   {jobs.map((job) => (
-                    <tr key={job.job_id}>
-                      <td>{job.attempt_no}/{job.max_attempts}</td>
-                      <td>{job.job_type}</td>
-                      <td><StatusBadge value={job.display_status || job.status} /></td>
-                      <td>{formatDate(job.started_at)}</td>
-                      <td>{formatDate(job.finished_at)}</td>
-                      <td>{job.error?.message || job.error?.code || "—"}</td>
+                    <tr role="row" key={job.job_id}>
+                      <td role="cell" data-label="Lần chạy">{job.attempt_no}/{job.max_attempts}</td>
+                      <td role="cell" data-label="Loại xử lý">{job.job_type}</td>
+                      <td role="cell" data-label="Trạng thái"><StatusBadge value={job.display_status || job.status} /></td>
+                      <td role="cell" data-label="Bắt đầu">{formatDate(job.started_at)}</td>
+                      <td role="cell" data-label="Kết thúc">{formatDate(job.finished_at)}</td>
+                      <td role="cell" data-label="Lỗi">{job.error?.message || job.error?.code || "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1136,9 +1119,7 @@ function DocumentsPage({ me, setActiveBatch }) {
   }, [offset]);
 
   const visibleItems = items.filter((item) => {
-    const matchesSearch = (item.file_name || "")
-      .toLowerCase()
-      .includes(search.toLowerCase());
+    const matchesKeyword = matchesSearch(search, item.file_name, item.uploaded_by, item.document_id, item.batch_id);
 
     const matchesFilter =
       filter === "all" ||
@@ -1146,14 +1127,14 @@ function DocumentsPage({ me, setActiveBatch }) {
       (filter === "rejected" && item.outcome === "rejected") ||
       (filter === "processing" && ["queued", "running", "processing"].includes(item.status));
 
-    return matchesSearch && matchesFilter;
+    return matchesKeyword && matchesFilter;
   });
 
   return (
     <section>
       <div className="enterprise-heading">
         <div>
-          <div className="eyebrow">DOCUMENT MANAGEMENT</div>
+
           <h1>Danh sách chứng từ</h1>
           <p className="muted">Theo dõi các chứng từ đã gửi và kết quả tiếp nhận từ hệ thống.</p>
         </div>
@@ -1199,12 +1180,10 @@ function DocumentsPage({ me, setActiveBatch }) {
 
       <div className="panel">
         <div className="thtax-toolbar">
-          <input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Tìm theo tên file..."
-          />
-          <select value={filter} onChange={(event) => setFilter(event.target.value)}>
+          <SearchForm value={search} onSearch={setSearch} disabled={loading}
+            label="Tìm chứng từ" placeholder="Tên file, người gửi, mã chứng từ…"
+            scope="Tìm trong trang hiện tại." />
+          <select aria-label="Lọc trạng thái" value={filter} onChange={(event) => setFilter(event.target.value)}>
             <option value="all">Tất cả trạng thái</option>
             <option value="accepted">Đã tiếp nhận</option>
             <option value="processing">Đang xử lý</option>
@@ -1219,31 +1198,31 @@ function DocumentsPage({ me, setActiveBatch }) {
           <p className="empty">Không tìm thấy chứng từ phù hợp.</p>
         ) : (
           <div className="scroll">
-            <table className="thtax-table">
-              <thead>
-                <tr>
-                  <th>Tên file</th>
-                  <th>Kết quả tiếp nhận</th>
-                  <th>Trạng thái xử lý</th>
-                  <th>Trạng thái nghiệp vụ</th>
-                  <th>Người gửi</th>
-                  <th>Thời điểm gửi</th>
-                  <th>Chi tiết</th>
+            <table className="thtax-table ux-card-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">Tên file</th>
+                  <th role="columnheader" scope="col">Kết quả tiếp nhận</th>
+                  <th role="columnheader" scope="col">Trạng thái xử lý</th>
+                  <th role="columnheader" scope="col">Trạng thái nghiệp vụ</th>
+                  <th role="columnheader" scope="col">Người gửi</th>
+                  <th role="columnheader" scope="col">Thời điểm gửi</th>
+                  <th role="columnheader" scope="col">Chi tiết</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {visibleItems.map((item) => (
-                  <tr key={item.submission_id}>
-                    <td>
+                  <tr role="row" key={item.submission_id}>
+                    <td role="cell" data-label="Tên file">
                       <strong>{item.file_name}</strong>
                       <div className="muted">{formatBytes(item.size)}</div>
                     </td>
-                    <td><StatusBadge value={item.outcome} /></td>
-                    <td><StatusBadge value={item.status || item.outcome} /></td>
-                    <td><StatusBadge value={item.review_status || "Chưa chuyển xử lý"} /></td>
-                    <td>{item.uploaded_by || "—"}</td>
-                    <td>{formatDate(item.received_at)}</td>
-                    <td>
+                    <td role="cell" data-label="Kết quả tiếp nhận"><StatusBadge value={item.outcome} /></td>
+                    <td role="cell" data-label="Trạng thái xử lý"><StatusBadge value={item.status || item.outcome} /></td>
+                    <td role="cell" data-label="Trạng thái nghiệp vụ"><StatusBadge value={item.review_status || "Chưa chuyển xử lý"} /></td>
+                    <td role="cell" data-label="Người gửi">{item.uploaded_by || "—"}</td>
+                    <td role="cell" data-label="Thời điểm gửi">{formatDate(item.received_at)}</td>
+                    <td role="cell" data-label="Chi tiết">
                       {(item.document_id || (isRequester && item.batch_id)) ? (
                         <button
                           className="secondary"
@@ -1266,7 +1245,7 @@ function DocumentsPage({ me, setActiveBatch }) {
         )}
 
         <div className="thtax-pagination">
-          <span>{total} bản ghi</span>
+          <span>{search || filter !== "all" ? `${visibleItems.length} kết quả trên trang · ` : ""}{total} bản ghi</span>
           <div>
             <button
               className="secondary"
@@ -1314,6 +1293,7 @@ function DocumentsPage({ me, setActiveBatch }) {
 
 function ProcessingHistoryPage() {
   const [rows, setRows] = useState([]);
+  const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(null);
@@ -1363,11 +1343,12 @@ function ProcessingHistoryPage() {
     load();
   }, []);
 
+  const visibleRows = rows.filter(job => matchesSearch(search, job.file_name, job.document_id, job.status, job.display_status));
   return (
     <section>
       <div className="enterprise-heading">
         <div>
-          <div className="eyebrow">PROCESSING MONITOR</div>
+
           <h1>Lịch sử xử lý</h1>
           <p className="muted">Theo dõi từng lần Worker thực hiện xử lý chứng từ.</p>
         </div>
@@ -1377,35 +1358,37 @@ function ProcessingHistoryPage() {
       </div>
 
       <div className="panel">
+        <SearchForm value={search} onSearch={setSearch} disabled={loading} label="Tìm lịch sử xử lý"
+          placeholder="Tên chứng từ, mã chứng từ, trạng thái…" scope="Tìm trong lịch sử đã tải." />
         {error && <div className="alert error">{error}</div>}
         {loading ? (
           <p className="empty">Đang tải lịch sử xử lý...</p>
-        ) : rows.length === 0 ? (
-          <p className="empty">Chưa có lịch sử Processing Job.</p>
+        ) : visibleRows.length === 0 ? (
+          <p className="empty">Không có lịch sử xử lý phù hợp.</p>
         ) : (
           <div className="scroll">
-            <table className="thtax-table">
-              <thead>
-                <tr>
-                  <th>Tên chứng từ</th>
-                  <th>Lần chạy</th>
-                  <th>Trạng thái Job</th>
-                  <th>Thời điểm tạo</th>
-                  <th>Thời gian xử lý</th>
-                  <th>Lỗi</th>
-                  <th>Chi tiết</th>
+            <table className="thtax-table ux-card-table" role="table">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">Tên chứng từ</th>
+                  <th role="columnheader" scope="col">Lần chạy</th>
+                  <th role="columnheader" scope="col">Trạng thái Job</th>
+                  <th role="columnheader" scope="col">Thời điểm tạo</th>
+                  <th role="columnheader" scope="col">Thời gian xử lý</th>
+                  <th role="columnheader" scope="col">Lỗi</th>
+                  <th role="columnheader" scope="col">Chi tiết</th>
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((job) => (
-                  <tr key={job.job_id}>
-                    <td>{job.file_name}</td>
-                    <td>{job.attempt_no}/{job.max_attempts}</td>
-                    <td><StatusBadge value={job.display_status || job.status} /></td>
-                    <td>{formatDate(job.created_at)}</td>
-                    <td>{job.duration_ms == null ? "—" : `${job.duration_ms} ms`}</td>
-                    <td>{job.error?.message || job.error?.code || "—"}</td>
-                    <td>
+              <tbody role="rowgroup">
+                {visibleRows.map((job) => (
+                  <tr role="row" key={job.job_id}>
+                    <td role="cell" data-label="Tên chứng từ">{job.file_name}</td>
+                    <td role="cell" data-label="Lần chạy">{job.attempt_no}/{job.max_attempts}</td>
+                    <td role="cell" data-label="Trạng thái Job"><StatusBadge value={job.display_status || job.status} /></td>
+                    <td role="cell" data-label="Thời điểm tạo">{formatDate(job.created_at)}</td>
+                    <td role="cell" data-label="Thời gian xử lý">{job.duration_ms == null ? "—" : `${job.duration_ms} ms`}</td>
+                    <td role="cell" data-label="Lỗi">{job.error?.message || job.error?.code || "—"}</td>
+                    <td role="cell" data-label="Chi tiết">
                       <button
                         className="secondary"
                         type="button"
@@ -1439,7 +1422,7 @@ function Placeholder({ title }) {
     <section>
       <div className="enterprise-heading">
         <div>
-          <div className="eyebrow">THTAX WORKSPACE</div>
+
           <h1>{title}</h1>
           <p className="muted">
             API nghiệp vụ này chưa được nối vào màn hình hiện tại.
@@ -1518,6 +1501,20 @@ function Portal() {
 
   const navigate = useNavigate();
   const location = useLocation();
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const menuButton = useRef(null);
+  const sidebarClose = useRef(null);
+  useEffect(() => { setSidebarOpen(false); }, [location.pathname]);
+  useEffect(() => {
+    if (!sidebarOpen) return;
+    sidebarClose.current?.focus();
+    const escape = event => { if (event.key === "Escape") { setSidebarOpen(false); menuButton.current?.focus(); } };
+    const media = window.matchMedia("(min-width: 901px)");
+    const resize = event => { if (event.matches) setSidebarOpen(false); };
+    document.addEventListener("keydown", escape);
+    media.addEventListener("change", resize);
+    return () => { document.removeEventListener("keydown", escape); media.removeEventListener("change", resize); };
+  }, [sidebarOpen]);
 
   useEffect(() => {
     let active = true;
@@ -1645,11 +1642,10 @@ function Portal() {
     return (
       <div className="login">
         <div className="loginform">
-          <span className="tag">AUTHENTICATED</span>
           <h1>Chưa được cấp quyền</h1>
           <p className="muted">
             Tài khoản {auth.me.user_id} đã xác thực nhưng chưa có
-            system role hoặc engagement role.
+            vai trò được cấp. Vui lòng liên hệ quản trị viên.
           </p>
           <button onClick={handleLogout}>Đăng xuất</button>
         </div>
@@ -1664,19 +1660,21 @@ function Portal() {
 
   return (
     <div className="shell">
-      <aside>
+      {sidebarOpen && <button type="button" className="ux-nav-backdrop" aria-label="Đóng menu" onClick={() => { setSidebarOpen(false); menuButton.current?.focus(); }} />}
+      <aside id="workspace-navigation" className={sidebarOpen ? "ux-sidebar-open" : ""}>
         <div className="brand">
           <div className="logo">TH</div>
           <div>
             <b>THTAX</b>
             <small>Enterprise Platform</small>
           </div>
+          <button ref={sidebarClose} type="button" className="ux-sidebar-close" aria-label="Đóng điều hướng" onClick={() => { setSidebarOpen(false); menuButton.current?.focus(); }}><X size={20} /></button>
         </div>
 
         <div className="navlabel">KHÔNG GIAN LÀM VIỆC</div>
 
         <nav>
-          <NavLink to="/" end>
+          <NavLink to="/" end onClick={() => setSidebarOpen(false)}>
             <LayoutDashboard size={19} />
             Dashboard
           </NavLink>
@@ -1685,7 +1683,7 @@ function Portal() {
             const Icon = icons[id] || Files;
 
             return (
-              <NavLink key={id} to={`/${id}`}>
+              <NavLink key={id} to={`/${id}`} onClick={() => setSidebarOpen(false)}>
                 <Icon size={19} />
                 {pages[id]}
               </NavLink>
@@ -1710,31 +1708,21 @@ function Portal() {
 
       <div className="workspace">
         <header>
-          <div className="breadcrumbs">
-            Workspace <ChevronRight size={15} /> {pageName}
-          </div>
-
-          <div className="header-actions">
-            <span className="tag">AUTHENTICATED</span>
-            <UserRound size={19} />
-            <b>{auth.me.user_id}</b>
-            <button
-              className="secondary logout-button"
-              onClick={handleLogout}
-            >
-              <LogOut size={16} />
-              Đăng xuất
+          <div className="ux-header-left">
+            <button ref={menuButton} type="button" className="ux-menu-toggle secondary" aria-label={sidebarOpen ? "Đóng menu" : "Mở menu"}
+              aria-expanded={sidebarOpen} aria-controls="workspace-navigation" onClick={() => setSidebarOpen(value => !value)}>
+              {sidebarOpen ? <X size={22} /> : <Menu size={22} />}
             </button>
+            <div className="breadcrumbs" aria-label="Đường dẫn trang">
+              {currentPage === "dashboard" ? <span aria-current="page">Dashboard</span> : <><NavLink to="/">Dashboard</NavLink><ChevronRight size={15} aria-hidden="true" /><span aria-current="page">{pageName}</span></>}
+            </div>
+          </div>
+          <div className="header-actions">
+            <AccountMenu me={auth.me} roleLabels={roleLabels} roleNames={roleNames} onLogout={handleLogout} locationKey={location.pathname}/>
           </div>
         </header>
 
         <main>
-          <div className="notice">
-            <ShieldCheck size={16} />
-            Quyền được Backend xác minh ở từng API. Giao diện chỉ hiển thị
-            chức năng theo /me.
-          </div>
-
           <Routes>
             <Route
               index

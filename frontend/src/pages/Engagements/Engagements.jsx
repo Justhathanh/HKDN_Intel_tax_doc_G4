@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
+import SearchForm from "../../components/SearchForm";
+import { matchesSearch } from "../../components/search.js";
 import { apiRequest } from "../../services/api";
 import { listClients } from "../../services/clientService";
 import { getManagerEngagementStatus } from "../../services/approvalService";
@@ -9,6 +11,7 @@ const ROLES = [
 
 export default function Engagements({ me }) {
   const [clients, setClients] = useState([]);
+  const [search, setSearch] = useState("");
   const [grants, setGrants] = useState([]);
   const [batchCounts, setBatchCounts] = useState({});
   const [clientId, setClientId] = useState("");
@@ -53,6 +56,7 @@ export default function Engagements({ me }) {
       client_id: client.id, client_name: client.name, engagement_id: engagement.engagement_id,
     }))
   ), [clients]);
+  const visibleEngagements = engagementOptions.filter(item => matchesSearch(search, item.client_name, item.client_id, item.engagement_id));
   const grantEngagements = engagementOptions.filter((item) => item.client_id === grantClientId);
   const names = new Map(clients.map((client) => [client.id, client.name]));
 
@@ -102,7 +106,7 @@ export default function Engagements({ me }) {
   }
 
   return <section>
-    <div className="enterprise-heading"><div><div className="eyebrow">CLIENT & ENGAGEMENT SCOPE</div>
+    <div className="enterprise-heading"><div>
       <h1>Engagement</h1><p className="muted">{canManage
         ? "Quản lý Engagement và phân công vai trò theo từng khách hàng."
         : "Danh sách phạm vi công việc và vai trò được cấp cho tài khoản hiện tại."}</p></div>
@@ -124,16 +128,17 @@ export default function Engagements({ me }) {
       </div>}
       <div className="panel">
         <h2>{canManage ? "Danh sách Engagement" : "Engagement được phân công"}</h2>
-        {!engagementOptions.length ? <p className="empty">Chưa có Engagement trong phạm vi tài khoản.</p> :
-          <div className="manager-approval-table-wrap"><table className="manager-approval-table">
-            <thead><tr><th>Khách hàng</th><th>Client ID</th><th>Engagement ID</th><th>Vai trò</th><th>Batch</th><th>Chứng từ</th></tr></thead>
-            <tbody>{engagementOptions.map((item) => {
+        <SearchForm value={search} onSearch={setSearch} disabled={loading || busy} label="Tìm Engagement" placeholder="Tên khách hàng, mã Engagement…" />
+        {!visibleEngagements.length ? <p className="empty">Không có Engagement phù hợp.</p> :
+          <div className="manager-approval-table-wrap"><table className="manager-approval-table ux-card-table" role="table">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Khách hàng</th><th role="columnheader" scope="col">Client ID</th><th role="columnheader" scope="col">Engagement ID</th><th role="columnheader" scope="col">Vai trò</th><th role="columnheader" scope="col">Batch</th><th role="columnheader" scope="col">Chứng từ</th></tr></thead>
+            <tbody role="rowgroup">{visibleEngagements.map((item) => {
               const scope = (me?.engagements || []).find((entry) => entry.client_id === item.client_id && entry.engagement_id === item.engagement_id);
               const data = batchCounts[`${item.client_id}:${item.engagement_id}`];
-              return <tr key={`${item.client_id}:${item.engagement_id}`}>
-                <td>{item.client_name}</td><td>{item.client_id}</td><td><strong>{item.engagement_id}</strong></td>
-                <td>{canManage ? (scope?.roles || []).join(", ") || "Quản trị" : (scope?.roles || []).join(", ") || "—"}</td>
-                <td>{data?.batches?.length ?? "—"}</td><td>{data?.total ?? "—"}</td>
+              return <tr role="row" key={`${item.client_id}:${item.engagement_id}`}>
+                <td role="cell" data-label="Khách hàng">{item.client_name}</td><td role="cell" data-label="Client ID">{item.client_id}</td><td role="cell" data-label="Engagement ID"><strong>{item.engagement_id}</strong></td>
+                <td role="cell" data-label="Vai trò">{canManage ? (scope?.roles || []).join(", ") || "Quản trị" : (scope?.roles || []).join(", ") || "—"}</td>
+                <td role="cell" data-label="Batch">{data?.batches?.length ?? "—"}</td><td role="cell" data-label="Chứng từ">{data?.total ?? "—"}</td>
               </tr>;
             })}</tbody></table></div>}
       </div>
@@ -155,11 +160,11 @@ export default function Engagements({ me }) {
         </form>
         <h3>Vai trò đang hiệu lực</h3>
         {!grants.length ? <p className="empty">Chưa có phân quyền Engagement.</p> :
-          <div className="manager-approval-table-wrap"><table className="manager-approval-table">
-            <thead><tr><th>User ID</th><th>Khách hàng</th><th>Engagement</th><th>Vai trò</th><th>Người cấp</th><th></th></tr></thead>
-            <tbody>{grants.map((grant) => <tr key={grant.id}><td>{grant.user_id}</td>
-              <td>{names.get(grant.client_id) || grant.client_id}</td><td>{grant.engagement_id}</td><td>{grant.role}</td><td>{grant.granted_by}</td>
-              <td><button className="secondary" type="button" disabled={busy} onClick={() => revokeRole(grant)}>Thu hồi</button></td>
+          <div className="manager-approval-table-wrap"><table className="manager-approval-table ux-card-table" role="table">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">User ID</th><th role="columnheader" scope="col">Khách hàng</th><th role="columnheader" scope="col">Engagement</th><th role="columnheader" scope="col">Vai trò</th><th role="columnheader" scope="col">Người cấp</th><th role="columnheader" scope="col"></th></tr></thead>
+            <tbody role="rowgroup">{grants.map((grant) => <tr role="row" key={grant.id}><td role="cell" data-label="User ID">{grant.user_id}</td>
+              <td role="cell" data-label="Khách hàng">{names.get(grant.client_id) || grant.client_id}</td><td role="cell" data-label="Engagement">{grant.engagement_id}</td><td role="cell" data-label="Vai trò">{grant.role}</td><td role="cell" data-label="Người cấp">{grant.granted_by}</td>
+              <td role="cell" data-label="Thao tác"><button className="secondary" type="button" disabled={busy} onClick={() => revokeRole(grant)}>Thu hồi</button></td>
             </tr>)}</tbody></table></div>}
       </div>}
     </>}
