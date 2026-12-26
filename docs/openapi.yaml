@@ -262,181 +262,81 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /admin/users:
+  /admin/dashboard:
     get:
       tags:
-      - admin
-      summary: List Users
-      operationId: list_users_admin_users_get
-      security:
-      - HTTPBearer: []
-      parameters:
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          maximum: 200
-          minimum: 1
-          default: 100
-          title: Limit
-      - name: offset
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 0
-          default: 0
-          title: Offset
+      - Admin
+      summary: Admin Dashboard
+      operationId: admin_dashboard_admin_dashboard_get
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/AdminUsersOut'
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Entity
-    post:
-      tags:
-      - admin
-      summary: Create User
-      operationId: create_user_admin_users_post
+              schema: {}
       security:
       - HTTPBearer: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UserCreate'
+  /admin/settings:
+    get:
+      tags:
+      - System Settings
+      summary: List Settings
+      operationId: list_settings_admin_settings_get
       responses:
-        '201':
+        '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/AdminUserOut'
-        '422':
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /admin/settings/audit:
+    get:
+      tags:
+      - System Settings
+      summary: Settings Audit
+      operationId: settings_audit_admin_settings_audit_get
+      responses:
+        '200':
+          description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Entity
-  /admin/users/{user_id}:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /admin/settings/{key}:
     patch:
       tags:
-      - admin
-      summary: Update User
-      operationId: update_user_admin_users__user_id__patch
+      - System Settings
+      summary: Update Setting
+      operationId: update_setting_admin_settings__key__patch
       security:
       - HTTPBearer: []
       parameters:
-      - name: user_id
+      - name: key
         in: path
         required: true
         schema:
           type: string
-          title: User Id
+          title: Key
       requestBody:
         required: true
         content:
           application/json:
             schema:
-              $ref: '#/components/schemas/UserUpdate'
+              $ref: '#/components/schemas/SettingUpdate'
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                $ref: '#/components/schemas/AdminUserOut'
+              schema: {}
         '422':
+          description: Validation Error
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Entity
-  /admin/users/{user_id}/status:
-    patch:
-      tags:
-      - admin
-      summary: Change Status
-      operationId: change_status_admin_users__user_id__status_patch
-      security:
-      - HTTPBearer: []
-      parameters:
-      - name: user_id
-        in: path
-        required: true
-        schema:
-          type: string
-          title: User Id
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UserStatus'
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AdminUserOut'
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Entity
-  /admin/system-audit:
-    get:
-      tags:
-      - admin
-      summary: List System Audit
-      operationId: list_system_audit_admin_system_audit_get
-      security:
-      - HTTPBearer: []
-      parameters:
-      - name: limit
-        in: query
-        required: false
-        schema:
-          type: integer
-          maximum: 200
-          minimum: 1
-          default: 100
-          title: Limit
-      - name: offset
-        in: query
-        required: false
-        schema:
-          type: integer
-          minimum: 0
-          default: 0
-          title: Offset
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/SystemAuditOut'
-                title: Response List System Audit Admin System Audit Get
-        '422':
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Entity
+                $ref: '#/components/schemas/HTTPValidationError'
   /batches/{batch_id}/documents/{document_id}/triage:
     post:
       tags:
@@ -4764,6 +4664,15 @@ components:
       - review_queue
       - review_status
       title: ReviewStateOut
+    SettingUpdate:
+      properties:
+        value:
+          title: Value
+      additionalProperties: false
+      type: object
+      required:
+      - value
+      title: SettingUpdate
     StateEventOut:
       properties:
         id:

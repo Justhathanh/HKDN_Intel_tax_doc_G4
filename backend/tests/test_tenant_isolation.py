@@ -102,8 +102,11 @@ BODY_CLIENT_ROUTES = {
 }
 # API quản trị hệ thống: chỉ administrator, người khác 403 (test ở test_role_permissions.py).
 ADMIN_ROUTES = {
-    ("GET", "/admin/users"), ("POST", "/admin/users"), ("PATCH", "/admin/users/{user_id}"),
-    ("PATCH", "/admin/users/{user_id}/status"), ("GET", "/admin/system-audit"),
+    # G4T-108: tested in test_admin_dashboard.py and test_system_settings.py
+    ("GET", "/admin/dashboard"),
+    ("GET", "/admin/settings"),
+    ("GET", "/admin/settings/audit"),
+    ("PATCH", "/admin/settings/{key}"),
     ("POST", "/clients"), ("POST", "/admin/engagements"), ("GET", "/admin/engagement-roles"),
     ("POST", "/admin/engagement-roles"), ("DELETE", "/admin/engagement-roles/{grant_id}"),
 }
@@ -214,7 +217,7 @@ def test_user_without_any_role_sees_nothing(api, world, route):
 def test_requires_login(api, world, route):
     _, a = world
     method, path = route
-    url = path.replace("{grant_id}", "1")
+    url = path.replace("{grant_id}", "1").replace("{key}", "max_attempts")
     for key, value in (("{client_id}", a["client"]), ("{batch_id}", a["batch"]),
                        ("{document_id}", a["document"]), ("{job_id}", a["job"]), ("{engagement_id}", "E1"),
                        ("{queue}", "READY_FOR_REVIEW"), ("{submission_id}", a["document"]), ("{field_id}", a["job"]),
@@ -246,4 +249,3 @@ def test_manifest_only_lists_own_batch(api, world):
     w, _ = world
     items = api.get(f"/batches/{w['batch_b1']}/manifest", headers=bearer("mgr-b")).json()["items"]
     assert {i["document_id"] for i in items} == {w["doc_b"]}
-    
