@@ -235,6 +235,19 @@ def save_pdf_text_result(
         if structured_parse.document_type in {"unknown", "MIXED"}:
             run.status = "needs_review"
 
+    if structured_parse is not None:
+        # A parsed PDF/OCR document has real whole-document findings even when
+        # every canonical field is missing. Persist the classification verdict
+        # so record_not_checked() does not incorrectly downgrade it to not_checked.
+        for finding in structured_parse.findings:
+            db.add(DocumentValidation(
+                document_id=document.id,
+                validation_scope="whole_document",
+                rule_code=finding["rule_code"],
+                status=finding["status"],
+                details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id},
+            ))
+
     if structured_parse is not None and any(f.field_status != "missing" for f in structured_parse.fields):
         for field in structured_parse.fields:
             db.add(ExtractedField(
@@ -246,14 +259,6 @@ def save_pdf_text_result(
                 extraction_method=field.extraction_method,
                 confidence=field.confidence,
                 source_anchor=field.source_anchor,
-            ))
-        for finding in structured_parse.findings:
-            db.add(DocumentValidation(
-                document_id=document.id,
-                validation_scope="whole_document",
-                rule_code=finding["rule_code"],
-                status=finding["status"],
-                details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id},
             ))
         is_ocr_parse = structured_parse.fields[0].extraction_method == "ocr"
         failed_rules = [
@@ -473,9 +478,28 @@ def _process_image(
 
 
 def record_not_checked(db: Session, job: ProcessingJob, document: Document) -> DocumentValidation:
-    """G4T-30: chứng từ không phải XML chưa được kiểm tra mức tài liệu ở Sprint 4; ghi rõ, không coi là đạt."""
+    """Ghi not_checked chỉ khi PDF không có text/OCR đủ để chạy parser có cấu trúc."""
     run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id)
                     .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc()).limit(1))
+    if run is not None:
+        existing = db.scalars(
+            select(DocumentValidation).where(
+                DocumentValidation.document_id == document.id,
+                DocumentValidation.validation_scope == "whole_document",
+            )
+        ).all()
+        classified = next(
+            (
+                row for row in existing
+                if row.rule_code == "document_type_identified"
+                and (row.details or {}).get("extraction_run_id") == run.id
+            ),
+            None,
+        )
+        if classified is not None:
+            # Classification and its type-specific checks already constitute a
+            # real validation result. Never append a contradictory not_checked.
+            return classified
     finding = not_checked_finding(document.mime_type)
     row = DocumentValidation(document_id=document.id, validation_scope="whole_document",
                              rule_code=finding["rule_code"], status=finding["status"],
