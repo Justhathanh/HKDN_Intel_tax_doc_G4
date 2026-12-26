@@ -51,6 +51,17 @@ from .document_validation import document_findings, not_checked_finding  # G4T-3
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
 IMAGE_MIMES = SUPPORTED_IMAGE_MIMES
+INVOICE_DOCUMENT_TYPES = frozenset({
+    "tax_invoice",
+    "sales_invoice",
+    "adjustment_invoice",
+    "replacement_invoice",
+})
+
+
+def _requires_invoice_ownership(document_type: str | None) -> bool:
+    """Apply TaxEntity ownership checks only to documents classified as invoices."""
+    return document_type in INVOICE_DOCUMENT_TYPES
 
 
 def _now() -> datetime:
@@ -221,7 +232,7 @@ def save_pdf_text_result(
             **(run.metadata_json or {}),
             "document_type": structured_parse.document_type,
         }
-        if structured_parse.document_type == "unknown":
+        if structured_parse.document_type in {"unknown", "MIXED"}:
             run.status = "needs_review"
 
     if structured_parse is not None and any(f.field_status != "missing" for f in structured_parse.fields):
@@ -305,18 +316,23 @@ def _process_pdf(
             db.flush()
             raise JobError(err.code) from err
 
-    # Ownership must be decided before save_pdf_text_result writes page_text or fields.
-    seller_evidence, buyer_evidence = [], []
-    if any(page.has_text_layer for page in result.pages):
-        text_parse = parse_invoice_pdf_text_results(result.pages)
-        seller_evidence.append(text_parse.field("seller_tax_id"))
-        buyer_evidence.append(text_parse.field("buyer_tax_id"))
-    if ocr_results:
-        ocr_parse = parse_invoice_ocr_results([ocr_results[p] for p in sorted(ocr_results)])
-        seller_evidence.append(ocr_parse.field("seller_tax_id"))
-        buyer_evidence.append(ocr_parse.field("buyer_tax_id"))
-    if seller_evidence or buyer_evidence:
-        assert_invoice_ownership(db, document, seller_evidence, buyer_evidence)
+    # Classify first: receipts/notices are not invoices and must not be rejected by
+    # invoice-party ownership rules. Unknown/MIXED documents remain reviewable.
+    ownership_parse = None
+    if ocr_results and any(page.has_text for page in ocr_results.values()):
+        ownership_parse = parse_invoice_ocr_results(
+            [ocr_results[p] for p in sorted(ocr_results)]
+        )
+    elif any(page.has_text_layer for page in result.pages):
+        ownership_parse = parse_invoice_pdf_text_results(result.pages)
+
+    if ownership_parse is not None and _requires_invoice_ownership(ownership_parse.document_type):
+        assert_invoice_ownership(
+            db,
+            document,
+            ownership_parse.field("seller_tax_id"),
+            ownership_parse.field("buyer_tax_id"),
+        )
 
     save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ocr_results:
@@ -355,14 +371,15 @@ def _process_image(
     is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
     ocr_parse = parse_invoice_ocr_results([ocr_page])
-    assert_invoice_ownership(
-        db, document, ocr_parse.field("seller_tax_id"), ocr_parse.field("buyer_tax_id")
-    )
+    if _requires_invoice_ownership(ocr_parse.document_type):
+        assert_invoice_ownership(
+            db, document, ocr_parse.field("seller_tax_id"), ocr_parse.field("buyer_tax_id")
+        )
     needs_review = (
         (ocr_page.confidence is not None and ocr_page.confidence < threshold)
         or is_blurry
         or ocr_parse.has_fields_needing_review
-        or ocr_parse.document_type == "unknown"
+        or ocr_parse.document_type in {"unknown", "MIXED"}
     )
 
     run = ExtractionRun(
