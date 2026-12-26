@@ -45,8 +45,8 @@ from .ocr_preprocessing import SUPPORTED_IMAGE_MIMES
 from .pdf_text import EXTRACTOR_NAME as PDF_EXTRACTOR, EXTRACTOR_VERSION as PDF_VERSION
 from .pdf_text import PdfTextError, PdfTextResult, extract_pdf_text
 from .xml_parser import PARSER_NAME, PARSER_VERSION, XmlParseError, XmlParseResult, parse_invoice_xml
+from .classification import classify_text
 from .document_validation import document_findings, not_checked_finding  # G4T-30; giữ tên cũ cho test/script
-from .field_validation import save_field_validations  # G4T-29: áp dụng cho cả PDF/OCR
 
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
@@ -203,6 +203,18 @@ def save_pdf_text_result(
         structured_parse = parse_invoice_ocr_results(ordered_ocr)
     elif not ocr_results and any(p.has_text_layer for p in result.pages):
         structured_parse = parse_invoice_pdf_text_results(result.pages)
+
+    cls_chunks: list[str] = []
+    for page in result.pages:
+        if page.has_text_layer and page.text:
+            cls_chunks.append(page.text)
+        elif page.page_number in ocr_results and ocr_results[page.page_number].has_text:
+            cls_chunks.append(ocr_results[page.page_number].text)
+    if cls_chunks:
+        run.metadata_json = {
+            **(run.metadata_json or {}),
+            "classification": classify_text("\n".join(cls_chunks)).to_dict(),
+        }
 
     if structured_parse is not None:
         run.metadata_json = {
@@ -366,7 +378,19 @@ def _process_image(
             "ocr_pages": [1],
             "needs_review": needs_review,
             "fields_needing_review": ocr_parse.has_fields_needing_review,
-            "document_type": ocr_parse.document_type,
+            "document_type": (
+                "MIXED"
+                if (ocr_parse.document_type or "").lower() == "mixed"
+                else ocr_parse.document_type
+            ),
+            "classification": {
+                **classify_text(ocr_page.text).to_dict(),
+                "document_type": (
+                    "MIXED"
+                    if (ocr_parse.document_type or "").lower() == "mixed"
+                    else ocr_parse.document_type
+                ),
+            },
             "validation_failed_rules": [f["rule_code"] for f in ocr_parse.findings if f["status"] == "failed"],
             "preprocessing": prep_meta,
         },

@@ -75,12 +75,54 @@ _RECEIPT_NUMBER_RE = re.compile(
     r"(?:số\s*(?:tham\s+chiếu|biên\s+lai|chứng\s+từ))\s*[:\-]?\s*([A-Z0-9][A-Z0-9./\-]*(?:\s*[-/]\s*[A-Z0-9]+)?)",
     re.IGNORECASE,
 )
-_REFERENCE_CODE_RE = re.compile(
+_REFERENCE_LABEL_RE = re.compile(
     r"(?:mã\s+(?:thông\s+báo|tham\s+chiếu|chứng\s+từ)|"
-    r"số\s+(?:thông\s+báo|chứng\s+từ|giấy\s+nộp\s+tiền))"
-    r"\s*[:\-]?\s*([A-Z0-9][A-Z0-9./\-]*(?:\s*[-/]\s*[A-Z0-9]+)?)",
+    r"số\s+(?:thông\s+báo|chứng\s+từ|giấy\s+nộp\s+tiền))\s*[:\-]?\s*",
     re.IGNORECASE,
 )
+_REF_STOPWORDS = frozenset({
+    "ngày", "tháng", "năm", "mẫu", "ký", "số", "đơn", "người", "cơ", "kho",
+    "mst", "mã", "công", "bên", "tổng", "qua", "tại", "đã", "và", "vào", "của",
+    "địa", "chi", "thuế", "tiền",
+})
+_REF_TOKEN_CHAR_RE = re.compile(r"^[A-Za-z0-9À-ỹ./\-]+$")
+_REF_DATE_TOKEN_RE = re.compile(r"^\d{1,2}/\d{1,2}/\d{4}$|^\d{4}-\d{1,2}-\d{1,2}$")
+
+
+def _extract_reference_code(line: str) -> str | None:
+    """Bắt mã/số tham chiếu có tiếng Việt và khoảng trắng (vd: GNT-2026-GIẢ LẬP-01)."""
+    text = unicodedata.normalize("NFC", line)
+    m = _REFERENCE_LABEL_RE.search(text)
+    if not m:
+        return None
+    tail = text[m.end():].lstrip()
+    if not tail:
+        return None
+    chunk = re.split(r"[|;,:\n\r]", tail, maxsplit=1)[0].strip()
+    tokens = chunk.split()
+    if not tokens:
+        return None
+    first = tokens[0].strip(" -/")
+    if not first or not re.match(r"^[A-Za-z0-9]", first) or not _REF_TOKEN_CHAR_RE.match(tokens[0]):
+        return None
+    kept = [tokens[0]]
+    for tok in tokens[1:4]:
+        if tok in {"-", "/"}:
+            kept.append(tok)
+            continue
+        if not _REF_TOKEN_CHAR_RE.match(tok) or _REF_DATE_TOKEN_RE.match(tok):
+            break
+        cleaned_tok = tok.strip(".-/")
+        if not cleaned_tok or cleaned_tok.lower() in _REF_STOPWORDS:
+            break
+        if kept[-1] in {"-", "/"} or tok == tok.upper() or any(ch.isdigit() for ch in tok):
+            kept.append(tok)
+        else:
+            break
+    while kept and kept[-1] in {"-", "/"}:
+        kept.pop()
+    val = " ".join(kept).strip(" -/")
+    return val or None
 
 _INVOICE_FORM_RE = re.compile(
     r"(?:mẫu\s+số|ký\s+hiệu\s+mẫu(?:\s+số)?\s+hóa\s+đơn|mẫu\s+hđ)\s*[:\-]?\s*([A-Z0-9/\-]{1,20})",
@@ -196,9 +238,11 @@ _TAX_TOTAL_RE = re.compile(
     re.IGNORECASE,
 )
 _GROSS_TOTAL_RE = re.compile(
-    r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán|tổng\s+thanh\s+toán|"
+    r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+cộng\s+thanh\s+toán|"
+    r"tổng\s+tiền\s+thanh\s+toán|tổng\s+thanh\s+toán|"
     r"tổng\s+số\s+tiền|tổng\s+tiền\s+phải\s+nộp|số\s+tiền\s+phải\s+nộp|"
-    r"tổng\s+tiền\s+nộp|tổng\s+cộng)\s*[:\-]?\s*([0-9.,\s\-]+(?:vnđ|vnd|đ|₫)?)",
+    r"tổng\s+tiền\s+nộp|số\s+tiền\s+nộp(?:\s+nsnn)?|tổng\s+cộng)"
+    r"\s*[:\-]?\s*(-?[0-9][0-9.,\s]*(?:vnđ|vnd|đ|₫)?)",
     re.IGNORECASE,
 )
 # Dòng hàng hóa dịch vụ: "1 | Dịch vụ tư vấn thuế | Gói | 1 | 10.000.000 | 10.000.000" hoặc tách bằng tab / >=2 khoảng trắng
@@ -237,7 +281,7 @@ class OcrExtractedField(BaseModel):
 class OcrInvoiceParseResult(BaseModel):
     parser_name: str = OCR_PARSER_NAME
     parser_version: str = OCR_PARSER_VERSION
-    document_type: Literal["tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice", "state_budget_payment", "tax_notice", "fee_receipt", "pit_withholding", "unknown"] = "unknown"
+    document_type: Literal["tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice", "state_budget_payment", "tax_notice", "fee_receipt", "pit_withholding", "MIXED", "unknown"] = "unknown"
     fields: list[OcrExtractedField]
     findings: list[dict[str, Any]]
 
@@ -576,7 +620,18 @@ def _apply_confidence_gate(
 def ocr_document_findings(
     fields: list[OcrExtractedField],
     extraction_method: Literal["ocr", "pdf_text"] = "ocr",
-    document_type: Literal["invoice", "fee_receipt", "unknown"] = "unknown",
+    document_type: Literal[
+        "tax_invoice",
+        "sales_invoice",
+        "adjustment_invoice",
+        "replacement_invoice",
+        "state_budget_payment",
+        "tax_notice",
+        "fee_receipt",
+        "pit_withholding",
+        "MIXED",
+        "unknown",
+    ] = "unknown",
 ) -> list[dict[str, Any]]:
     """Tạo danh sách kiểm tra chéo theo đúng loại chứng từ."""
     by_name = {f.field_name: f for f in fields}
@@ -589,15 +644,22 @@ def ocr_document_findings(
     low_conf = [f.field_name for f in fields if f.field_status == "needs_review"]
     conflicts = [f.field_name for f in fields if f.field_status == "conflict"]
 
+    is_unidentified = document_type in {"unknown", "MIXED"}
+    unidentified_reason = (
+        "Phát hiện nhiều loại chứng từ trong cùng một tệp; cần tách trang hoặc Reviewer kiểm tra."
+        if document_type == "MIXED"
+        else "Không đủ dấu hiệu nhận diện; Requester cần xác nhận loại chứng từ."
+        if document_type == "unknown"
+        else None
+    )
     findings: list[dict[str, Any]] = [
         {
             "rule_code": "document_type_identified",
-            "status": "failed" if document_type == "unknown" else "passed",
+            "status": "failed" if is_unidentified else "passed",
             "details": {
                 "document_type": document_type,
-                "blocking": document_type == "unknown",
-                "reason": "Không đủ dấu hiệu nhận diện; Requester cần xác nhận loại chứng từ."
-                if document_type == "unknown" else None,
+                "blocking": is_unidentified,
+                "reason": unidentified_reason,
             },
         },
         {
@@ -651,52 +713,65 @@ def ocr_document_findings(
     return findings
 
 
-def _parse_line_stream(
-    page_entries: list[tuple[int, list[tuple[str, float | None]]]],
-    extraction_method: Literal["ocr", "pdf_text"],
-) -> OcrInvoiceParseResult:
-    all_text = "\n".join(raw for _, rows in page_entries for raw, _ in rows)
+def _detect_document_type(text: str) -> str:
     # Dataset Generator taxonomy; only explicit document signals can assign a type.
-    normalized_text = unicodedata.normalize("NFC", all_text).lower()
+    normalized_text = unicodedata.normalize("NFC", text).lower()
     if re.search(r"biên\s+lai\s+(?:thu\s+tiền|thu\s+phí|thu\s+lệ\s+phí)", normalized_text):
-        document_type = "fee_receipt"
-    elif re.search(r"(?:hóa|hoá)\s+đơn\s+điều\s+chỉnh", normalized_text):
-        document_type = "adjustment_invoice"
-    elif re.search(r"(?:hóa|hoá)\s+đơn\s+thay\s+thế", normalized_text):
-        document_type = "replacement_invoice"
-    elif re.search(r"(?:chứng\s+từ\s+khấu\s+trừ\s+thuế\s+(?:thu\s+nhập\s+cá\s+nhân|tncn)|khấu\s+trừ\s+thuế\s+tncn)", normalized_text):
-        document_type = "pit_withholding"
-    elif re.search(r"(?:giấy\s+nộp\s+tiền\s+vào\s+ngân\s+sách\s+nhà\s+nước|chứng\s+từ\s+nộp\s+ngân\s+sách\s+nhà\s+nước|nộp\s+tiền\s+vào\s+nsnn)", normalized_text):
-        document_type = "state_budget_payment"
-    elif re.search(
+        return "fee_receipt"
+    if re.search(r"(?:hóa|hoá)\s+đơn\s+điều\s+chỉnh", normalized_text):
+        return "adjustment_invoice"
+    if re.search(r"(?:hóa|hoá)\s+đơn\s+thay\s+thế", normalized_text):
+        return "replacement_invoice"
+    if re.search(r"(?:chứng\s+từ\s+khấu\s+trừ\s+thuế\s+(?:thu\s+nhập\s+cá\s+nhân|tncn)|khấu\s+trừ\s+thuế\s+tncn)", normalized_text):
+        return "pit_withholding"
+    if re.search(r"(?:giấy\s+nộp\s+tiền\s+vào\s+ngân\s+sách\s+nhà\s+nước|chứng\s+từ\s+nộp\s+ngân\s+sách\s+nhà\s+nước|nộp\s+tiền\s+vào\s+nsnn)", normalized_text):
+        return "state_budget_payment"
+    if re.search(
         r"(?:thông\s+báo[\s\S]{0,160}(?:nộp\s+tiền\s+thuế|tiền\s+chậm\s+nộp|thuế|nghĩa\s+vụ\s+thuế|mã\s+số\s+thuế)|"
         r"(?:thuế|nghĩa\s+vụ\s+thuế)[\s\S]{0,160}thông\s+báo|thông\s+tin\s+nghĩa\s+vụ\s+thuế)",
         normalized_text,
     ):
-        document_type = "tax_notice"
-    elif re.search(r"(?:hóa|hoá)\s+đơn\s+(?:giá\s+trị\s+gia\s+tăng|gtgt)", normalized_text):
-        document_type = "tax_invoice"
-    elif re.search(r"(?:hóa|hoá)\s+đơn\s+bán\s+hàng", normalized_text):
-        document_type = "sales_invoice"
+        return "tax_notice"
+    if re.search(r"(?:hóa|hoá)\s+đơn\s+(?:giá\s+trị\s+gia\s+tăng|gtgt)", normalized_text):
+        return "tax_invoice"
+    if re.search(r"(?:hóa|hoá)\s+đơn\s+bán\s+hàng", normalized_text):
+        return "sales_invoice"
     # Some official invoice templates omit the literal "Hóa đơn GTGT" heading.
     # Require coherent invoice identifiers, seller/tax identity and payment totals.
-    elif (
+    if (
         re.search(r"(?:mẫu\s+số|ký\s+hiệu(?:\s+hóa\s+đơn|\s+hđ)?)", normalized_text)
         and re.search(r"(?:đơn\s+vị\s+bán|người\s+bán)", normalized_text)
         and re.search(r"(?:mã\s+số\s+thuế|\bmst\b)", normalized_text)
         and re.search(r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán)", normalized_text)
     ):
-        document_type = "tax_invoice"
-    elif (
+        return "tax_invoice"
+    if (
         _INVOICE_NUMBER_CANDIDATE_RE.search(normalized_text)
         and re.search(r"ngày\s*(?:lập\s*)?[:\-]?\s*\d{1,2}[/\-]\d{1,2}[/\-]\d{4}|ngày\s*\d{1,2}\s*tháng\s*\d{1,2}\s*năm\s*\d{4}", normalized_text)
         and re.search(r"(?:đơn\s+vị\s+bán|người\s+bán)", normalized_text)
         and re.search(r"(?:mã\s+số\s+thuế|\bmst\b)", normalized_text)
         and re.search(r"(?:tổng\s+cộng|tổng\s+thanh\s+toán)", normalized_text)
     ):
-        document_type = "tax_invoice"
+        return "tax_invoice"
+    return "unknown"
+
+
+def _parse_line_stream(
+    page_entries: list[tuple[int, list[tuple[str, float | None]]]],
+    extraction_method: Literal["ocr", "pdf_text"],
+) -> OcrInvoiceParseResult:
+    all_text = "\n".join(raw for _, rows in page_entries for raw, _ in rows)
+    page_types = {
+        _detect_document_type("\n".join(raw for raw, _ in rows))
+        for _, rows in page_entries
+    }
+    page_types.discard("unknown")
+    if len(page_types) > 1:
+        document_type = "MIXED"
+    elif len(page_types) == 1:
+        document_type = next(iter(page_types))
     else:
-        document_type = "unknown"
+        document_type = _detect_document_type(all_text)
     candidates: dict[str, list[tuple[str, str | None, FieldStatus, float | None, dict[str, Any]]]] = {
         name: [] for name in ALL_OCR_FIELDS
     }
@@ -735,9 +810,8 @@ def _parse_line_stream(
                 continue
 
             if document_type in {"tax_notice", "state_budget_payment", "pit_withholding"}:
-                m_reference = _REFERENCE_CODE_RE.search(line)
-                if m_reference:
-                    raw_reference = m_reference.group(1).strip(" -/")
+                raw_reference = _extract_reference_code(line)
+                if raw_reference:
                     candidates["reference_code"].append(
                         (raw_reference, raw_reference, "present", line_conf,
                          {**anchor_base, "label": "reference_code"})

@@ -25,9 +25,8 @@ const labels = {
   warning: "Cảnh báo", skipped: "Bỏ qua do thiếu dữ liệu",
   accepted: "Đã nhận", duplicate: "Trùng file", rejected: "Không tiếp nhận",
   received: "Đã nhận", queued: "Đang chờ", running: "Đang xử lý",
-  processing: "Đang xử lý", succeeded: "Hoàn tất", failed: "Thất bại",
-  dead_letter: "Lỗi cuối", needs_ocr: "Cần OCR", passed: "Đạt",
-  not_checked: "Chưa kiểm tra", warning: "Cảnh báo", quarantined: "Cách ly",
+  processing: "Đang xử lý", succeeded: "Hoàn tất",
+  dead_letter: "Lỗi cuối", needs_ocr: "Cần OCR", quarantined: "Cách ly",
 };
 const label = (value) => labels[value] || value || "Chưa có";
 const locked = new Set(["WAITING_MANAGER_APPROVAL", "APPROVED"]);
@@ -307,7 +306,13 @@ export default function FileApprovalModal({
       if (review.status === "fulfilled" && review.value.document_id === documentId) {
         setDetail(review.value);
         const old = review.value.triage_decision;
-        const fallback = review.value.extraction_status === "needs_review" ? "INVALID" : "ACCEPT";
+        const fallback = review.value.document_type === "unknown"
+          ? "IRRELEVANT"
+          : (review.value.extraction_status === "needs_review" ||
+             review.value.blocking?.length ||
+             review.value.warnings?.length)
+            ? "INVALID"
+            : "ACCEPT";
         setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : fallback);
         setReason(review.value.triage_reason || "");
       }
@@ -321,14 +326,22 @@ export default function FileApprovalModal({
 
   const scope = requesterScope(me, batch);
   const owned = row?.outcome === "accepted" && row?.uploaded_by === me?.user_id;
+  const hasStructuredFields = (state) =>
+    Boolean(state?.fields?.some((field) => field.field_name !== "page_text"));
+  const canMarkInvalid = (state) =>
+    Boolean(state?.document_type && state.document_type !== "unknown" && hasStructuredFields(state));
+  const canAccept = (state) =>
+    Boolean(
+      state?.extraction_status === "succeeded" &&
+      canMarkInvalid(state) &&
+      !(state?.blocking?.length) &&
+      !(state?.warnings?.length)
+    );
   const selectableRows = (manifest?.items || []).filter((item) => {
     const state = states[item.document_id];
     const extractionReady = ["succeeded", "needs_review"].includes(state?.extraction_status);
-    const classified = Boolean(state?.document_type && state.document_type !== "unknown");
-    const extracted = extractionReady && classified &&
-      state?.fields?.some((field) => field.field_name !== "page_text");
     return Boolean(item.document_id && item.outcome === "accepted" && item.uploaded_by === me?.user_id &&
-      state && !state.unavailable && extracted && !state.triage_decision && !locked.has(state.review_status) &&
+      state && !state.unavailable && extractionReady && !state.triage_decision && !locked.has(state.review_status) &&
       state.status !== "quarantined");
   });
   const selectableIds = new Set(selectableRows.map((item) => item.document_id));
@@ -337,14 +350,17 @@ export default function FileApprovalModal({
   const normalizedFieldIssues = Object.entries(fieldIssues)
     .filter(([fieldName, issueReason]) => fieldName.trim() && issueReason.trim())
     .map(([field_name, issueReason]) => ({ field_name, reason: issueReason.trim() }));
+  const acceptSelectionValid = decision !== "ACCEPT" ||
+    selectedRows.every((item) => canAccept(states[item.document_id]));
   const invalidSelectionValid = decision !== "INVALID" || (
     selectedRows.length === 1 && selectedRows[0]?.document_id === documentId &&
+    canMarkInvalid(states[documentId]) &&
     normalizedFieldIssues.length > 0 &&
     normalizedFieldIssues.length === Object.keys(fieldIssues).length
   );
   const canOpenTriage = Boolean(scope && selectedDocuments.length > 0 &&
     selectedRows.length === selectedDocuments.length && !loading && !detailLoading && !busy);
-  const canTriage = canOpenTriage && invalidSelectionValid;
+  const canTriage = canOpenTriage && acceptSelectionValid && invalidSelectionValid;
   const returnNote = ["NEEDS_RESUBMISSION", "RETURNED"].includes(detail?.review_status)
     ? [...(detail.changes || [])].reverse().find((change) =>
         ["__manager_note__", "__review_note__"].includes(change.field_name))?.reason
@@ -443,7 +459,7 @@ export default function FileApprovalModal({
                         : item.reason || label(state?.triage_decision)}</small>
                   {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
                   {!state?.unavailable && state?.document_type === "unknown" &&
-                    <small>Chưa xác định loại chứng từ — cần Engagement Manager chạy phân loại lại.</small>}
+                    <small>Chưa xác định loại chứng từ — có thể chọn Không liên quan / Yêu cầu bổ sung, hoặc Engagement Manager chạy phân loại lại.</small>}
                   {!state?.unavailable && !["succeeded", "needs_review"].includes(state?.extraction_status) &&
                     <small>Đang chờ trích xuất hoàn tất — chưa thể quyết định</small>}
                   {state?.extraction_status === "needs_review" && state?.document_type !== "unknown" &&
@@ -476,7 +492,7 @@ export default function FileApprovalModal({
               <dt>Upload</dt><dd>{label(row.outcome)}</dd>
               <dt>Lý do upload</dt><dd>{row.reason || "—"}</dd>
               <dt>Pipeline</dt><dd>{label(detail?.status || row.status)}</dd>
-              <dt>Loại chứng từ</dt><dd>{detail?.document_type || "Chưa xác định"}</dd>
+              <dt>Loại chứng từ</dt><dd>{label(detail?.document_type || "unknown")}</dd>
               <dt>Extraction</dt><dd>{label(detail?.extraction_status)}</dd>
               <dt>Validation</dt><dd>{label(detail?.document_verdict)}</dd>
               <dt>Queue hệ thống</dt><dd>{label(detail?.review_queue)}</dd>
@@ -548,7 +564,10 @@ export default function FileApprovalModal({
                   <select value={decision} onChange={(e) => { setDecision(e.target.value); setFieldIssues({}); setReason(""); }}>
                     {TRIAGE_OPTIONS.map(([key, name]) => (
                       <option key={key} value={key}
-                        disabled={key === "ACCEPT" && detail?.extraction_status !== "succeeded"}>
+                        disabled={
+                          (key === "ACCEPT" && !selectedRows.every((item) => canAccept(states[item.document_id]))) ||
+                          (key === "INVALID" && (selectedRows.length !== 1 || !canMarkInvalid(states[selectedRows[0]?.document_id])))
+                        }>
                         {name}
                       </option>
                     ))}

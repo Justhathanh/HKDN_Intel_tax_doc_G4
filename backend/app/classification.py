@@ -1,4 +1,4 @@
-﻿"""Document classification integration (G4T-54 & G4T-55).
+"""Document classification integration (G4T-54 & G4T-55).
 
 Classifies tax documents into:
 - INVOICE
@@ -16,17 +16,26 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
+import unicodedata
 
 from .states import State
 
 
 class DocumentType(StrEnum):
-    INVOICE = "INVOICE"
-    TAX_NOTICE = "TAX_NOTICE"
-    TAX_PAYMENT_RECEIPT = "TAX_PAYMENT_RECEIPT"
-    UNKNOWN = "UNKNOWN"
+    TAX_INVOICE = "tax_invoice"
+    SALES_INVOICE = "sales_invoice"
+    ADJUSTMENT_INVOICE = "adjustment_invoice"
+    REPLACEMENT_INVOICE = "replacement_invoice"
+    STATE_BUDGET_PAYMENT = "state_budget_payment"
+    TAX_NOTICE = "tax_notice"
+    FEE_RECEIPT = "fee_receipt"
+    PIT_WITHHOLDING = "pit_withholding"
+    UNKNOWN = "unknown"
     MIXED = "MIXED"
 
+    # Backward-compatible aliases for legacy code/tests
+    INVOICE = "tax_invoice"
+    TAX_PAYMENT_RECEIPT = "state_budget_payment"
 
 class ClassificationStatus(StrEnum):
     CLASSIFIED = "classified"
@@ -42,13 +51,26 @@ class ClassificationResult:
     target_state: State
     allow_extraction: bool
 
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "document_type": self.document_type.value,
+            "classification_status": self.classification_status.value,
+            "confidence": self.confidence,
+            "reason": self.reason,
+            "target_state": self.target_state.value,
+            "allow_extraction": self.allow_extraction,
+        }
+
 
 _KEYWORDS: dict[DocumentType, tuple[str, ...]] = {
     DocumentType.INVOICE: (
         "hoa don",
         "hóa đơn",
         "invoice",
-        "gtgt",
+        "hoa don gtgt",
+        "hóa đơn gtgt",
+        "hoa don gia tri gia tang",
+        "hóa đơn giá trị gia tăng",
         "vat invoice",
         "ky hieu hoa don",
         "ký hiệu hóa đơn",
@@ -79,7 +101,7 @@ def classify_text(raw_text: str | None, min_confidence: float = 0.6) -> Classifi
 
     Designed as a swappable adapter so G4T-53 can later plug in ML/LLM logic.
     """
-    text = (raw_text or "").strip().lower()
+    text = unicodedata.normalize("NFC", raw_text or "").strip().lower()
     if not text:
         return ClassificationResult(
             document_type=DocumentType.UNKNOWN,
