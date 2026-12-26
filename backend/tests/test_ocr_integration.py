@@ -92,7 +92,7 @@ def test_image_ocr_succeeds_and_saves_extracted_field(api):
             select(DocumentValidation.rule_code).where(DocumentValidation.document_id == doc_id)
         ).all())
         assert "document_type_identified" in validation_rules
-        assert "whole_document_checks" not in validation_rules
+        assert "whole_document_checks" in validation_rules
 
 
 def test_digital_pdf_skips_ocr_and_keeps_pdf_text_method(api):
@@ -117,7 +117,8 @@ def test_digital_pdf_skips_ocr_and_keeps_pdf_text_method(api):
             select(DocumentValidation.rule_code).where(DocumentValidation.document_id == doc_id)
         ).all())
         assert "document_type_identified" in validation_rules
-        assert "whole_document_checks" not in validation_rules
+        assert "pdf_text_layer_available" in validation_rules
+        assert "whole_document_checks" in validation_rules
 
 
 def test_mixed_pdf_uses_pdf_text_and_ocr_by_page(api):

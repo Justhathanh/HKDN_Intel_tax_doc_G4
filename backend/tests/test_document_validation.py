@@ -196,6 +196,14 @@ def test_worker_records_pdf_as_not_checked(api, monkeypatch):
         assert marker is not None
         assert (marker.status, marker.details["extraction_run_id"]) == ("not_checked", run.id)
         assert marker.details["blocking"] is True
+        classification = db.scalar(
+            select(DocumentValidation).where(
+                DocumentValidation.document_id == doc_id,
+                DocumentValidation.rule_code == "document_type_identified",
+            )
+        )
+        assert classification is not None
+        assert classification.details["extraction_run_id"] == run.id
     statuses = {v["rule_code"]: v["status"] for v in
                 api.get(f"/documents/{doc_id}/extraction", headers=head).json()["document_validations"]}
     assert statuses[NOT_CHECKED_RULE] == "not_checked"

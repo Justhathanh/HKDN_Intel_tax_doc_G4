@@ -212,7 +212,16 @@ _ADDRESS_RE = re.compile(
     re.IGNORECASE,
 )
 _BUYER_SECTION_RE = re.compile(
-    r"(?:đơn\s+vị\s+nhận|người\s+nộp(?:\s+thuế)?|người\s+mua|đơn\s+vị\s+mua|khách\s+hàng|người\s+nhận\s+thu\s+nhập|họ\s+tên\s+người\s+mua)",
+    r"^\s*(?:"
+    r"đơn\s+vị\s+nhận|"
+    r"người\s+nộp(?:\s+thuế)?|"
+    r"người\s+mua|"
+    r"đơn\s+vị\s+mua(?:\s+hàng)?|"
+    r"tên\s+đơn\s+vị\s+mua(?:\s+hàng)?|"
+    r"khách\s+hàng|"
+    r"người\s+nhận\s+thu\s+nhập|"
+    r"họ\s+tên\s+người\s+mua"
+    r")",
     re.IGNORECASE,
 )
 _CURRENCY_RE = re.compile(
@@ -635,6 +644,7 @@ def _apply_confidence_gate(
     return "present", enriched_anchor
 
 
+
 def ocr_document_findings(
     fields: list[OcrExtractedField],
     extraction_method: Literal["ocr", "pdf_text"] = "ocr",
@@ -653,16 +663,46 @@ def ocr_document_findings(
 ) -> list[dict[str, Any]]:
     """Tạo danh sách kiểm tra chéo theo đúng loại chứng từ."""
     by_name = {f.field_name: f for f in fields}
+
+    invoice_types = {
+        "tax_invoice",
+        "sales_invoice",
+        "adjustment_invoice",
+        "replacement_invoice",
+    }
+
+    is_invoice = document_type in invoice_types
+
     required_fields = (
-        REQUIRED_RECEIPT_FIELDS if document_type == "fee_receipt"
-        else REQUIRED_OCR_FIELDS if document_type in {"tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"}
+        REQUIRED_RECEIPT_FIELDS
+        if document_type == "fee_receipt"
+        else REQUIRED_OCR_FIELDS
+        if is_invoice
         else ()
     )
-    missing = [name for name in required_fields if by_name[name].field_status == "missing"]
-    low_conf = [f.field_name for f in fields if f.field_status == "needs_review"]
-    conflicts = [f.field_name for f in fields if f.field_status == "conflict"]
+
+    # Không truy cập by_name[name] trực tiếp vì parser có thể không trả
+    # về một trường bắt buộc.
+    missing = [
+        name
+        for name in required_fields
+        if name not in by_name or by_name[name].field_status == "missing"
+    ]
+
+    low_conf = [
+        f.field_name
+        for f in fields
+        if f.field_status == "needs_review"
+    ]
+
+    conflicts = [
+        f.field_name
+        for f in fields
+        if f.field_status == "conflict"
+    ]
 
     is_unidentified = document_type in {"unknown", "MIXED"}
+
     unidentified_reason = (
         "Phát hiện nhiều loại chứng từ trong cùng một tệp; cần tách trang hoặc Reviewer kiểm tra."
         if document_type == "MIXED"
@@ -670,6 +710,7 @@ def ocr_document_findings(
         if document_type == "unknown"
         else None
     )
+
     findings: list[dict[str, Any]] = [
         {
             "rule_code": "document_type_identified",
@@ -683,7 +724,10 @@ def ocr_document_findings(
         {
             "rule_code": "required_fields_present",
             "status": "passed" if not missing else "failed",
-            "details": {"missing": missing, "extraction_method": extraction_method},
+            "details": {
+                "missing": missing,
+                "extraction_method": extraction_method,
+            },
         },
         {
             "rule_code": "ocr_field_confidence_thresholds",
@@ -698,26 +742,62 @@ def ocr_document_findings(
         {
             "rule_code": "no_field_conflicts",
             "status": "passed" if not conflicts else "failed",
-            "details": {"conflicts": conflicts, "extraction_method": extraction_method},
+            "details": {
+                "conflicts": conflicts,
+                "extraction_method": extraction_method,
+            },
         },
     ]
 
+    # Phép đối chiếu net + tax = gross chỉ có ý nghĩa với hóa đơn.
+    if not is_invoice:
+        findings.append(
+            {
+                "rule_code": "totals_consistent",
+                "status": "skipped",
+                "details": {
+                    "reason": (
+                        "Không áp dụng phép kiểm tra tổng tiền hóa đơn "
+                        f"cho loại chứng từ {document_type}."
+                    ),
+                    "document_type": document_type,
+                },
+            }
+        )
+        return findings
+
     def _dec(name: str) -> Decimal | None:
-        f = by_name.get(name)
-        if f is None or f.field_status not in {"present", "needs_review"} or f.normalized_value is None:
+        field = by_name.get(name)
+
+        if (
+            field is None
+            or field.field_status not in {"present", "needs_review"}
+            or field.normalized_value is None
+        ):
             return None
+
         try:
-            return Decimal(f.normalized_value)
+            value = Decimal(field.normalized_value)
         except InvalidOperation:
             return None
 
-    net, tax, gross = _dec("net_total"), _dec("tax_total"), _dec("gross_total")
+        return value if value.is_finite() else None
+
+    net = _dec("net_total")
+    tax = _dec("tax_total")
+    gross = _dec("gross_total")
+
     if None in (net, tax, gross):
         findings.append(
             {
                 "rule_code": "totals_consistent",
                 "status": "skipped",
-                "details": {"reason": "thiếu tổng tiền hoặc thuế; không suy ra giá trị thiếu (EXT 06)"},
+                "details": {
+                    "reason": (
+                        "Thiếu tổng tiền hoặc thuế; "
+                        "không suy ra giá trị thiếu (EXT 06)."
+                    ),
+                },
             }
         )
     else:
@@ -725,11 +805,15 @@ def ocr_document_findings(
             {
                 "rule_code": "totals_consistent",
                 "status": "passed" if net + tax == gross else "failed",
-                "details": {"net_total": str(net), "tax_total": str(tax), "gross_total": str(gross)},
+                "details": {
+                    "net_total": str(net),
+                    "tax_total": str(tax),
+                    "gross_total": str(gross),
+                },
             }
         )
-    return findings
 
+    return findings
 
 def _detect_document_type(text: str) -> str:
     # Dataset Generator taxonomy; only explicit document signals can assign a type.
@@ -763,12 +847,21 @@ def _detect_document_type(text: str) -> str:
         and re.search(r"(?:tổng\s+cộng\s+tiền\s+thanh\s+toán|tổng\s+tiền\s+thanh\s+toán)", normalized_text)
     ):
         return "tax_invoice"
+    # Fallback for invoice templates whose seller label is omitted or OCR-split.
+    # Require invoice number + issue date + tax ID + payment total together.
     if (
         _INVOICE_NUMBER_CANDIDATE_RE.search(normalized_text)
-        and re.search(r"ngày\s*(?:lập\s*)?[:\-]?\s*\d{1,2}[/\-]\d{1,2}[/\-]\d{4}|ngày\s*\d{1,2}\s*tháng\s*\d{1,2}\s*năm\s*\d{4}", normalized_text)
-        and re.search(r"(?:đơn\s+vị\s+bán|người\s+bán)", normalized_text)
-        and re.search(r"(?:mã\s+số\s+thuế|\bmst\b)", normalized_text)
-        and re.search(r"(?:tổng\s+cộng|tổng\s+thanh\s+toán)", normalized_text)
+        and re.search(
+            r"ng\u00e0y\s*(?:l\u1eadp\s*)?[:\-]?\s*\d{1,2}[/\-]\d{1,2}[/\-]\d{4}"
+            r"|ng\u00e0y\s*\d{1,2}\s*th\u00e1ng\s*\d{1,2}\s*n\u0103m\s*\d{4}",
+            normalized_text,
+        )
+        and re.search(r"(?:m\u00e3\s+s\u1ed1\s+thu\u1ebf|\bmst\b)", normalized_text)
+        and re.search(
+            r"(?:t\u1ed5ng\s+c\u1ed9ng|t\u1ed5ng\s+thanh\s+to\u00e1n|"
+            r"t\u1ed5ng\s+ti\u1ec1n\s+thanh\s+to\u00e1n|s\u1ed1\s+ti\u1ec1n\s+ph\u1ea3i\s+n\u1ed9p)",
+            normalized_text,
+        )
     ):
         return "tax_invoice"
     return "unknown"
@@ -1039,6 +1132,55 @@ def _parse_line_stream(
                 source_anchor=final_anchor,
             )
         )
+
+    # Infer invoice type from extracted structure when the document
+    # detector cannot recognize an explicit invoice heading.
+    if document_type == "unknown":
+        field_map = {f.field_name: f for f in resolved_fields}
+
+        def has_value(name: str) -> bool:
+            field = field_map.get(name)
+            return bool(field and field.normalized_value is not None)
+
+        has_complete_totals = all(
+            has_value(name)
+            for name in ("net_total", "tax_total", "gross_total")
+        )
+
+        invoice_number = field_map.get("invoice_number")
+        has_invoice_number = bool(
+            invoice_number
+            and (
+                invoice_number.normalized_value is not None
+                or invoice_number.field_status == "conflict"
+            )
+        )
+
+        has_vat_marker = bool(
+            re.search(r"\bGTGT\b|\bVAT\b|thu[e\u1ebf]", all_text, re.IGNORECASE)
+        )
+
+        has_invoice_structure = (
+            has_complete_totals
+            and (
+                (
+                    has_invoice_number
+                    and has_vat_marker
+                )
+                or (
+                    has_value("seller_tax_id")
+                    and has_value("line_items")
+                )
+                or (
+                    has_invoice_number
+                    and has_value("issue_date")
+                    and has_value("seller_tax_id")
+                )
+            )
+        )
+
+        if has_invoice_structure:
+            document_type = "tax_invoice"
 
     findings = ocr_document_findings(
         resolved_fields, extraction_method=extraction_method, document_type=document_type

@@ -75,6 +75,7 @@ _KEYWORDS: dict[DocumentType, tuple[str, ...]] = {
         "khau tru thue tncn", "khấu trừ thuế tncn", "pit withholding",
     ),
     DocumentType.STATE_BUDGET_PAYMENT: (
+        "gi\u1ea5y n\u1ed9p ti\u1ec1n v\u00e0o ng\u00e2n s\u00e1ch",
         "giay nop tien vao ngan sach nha nuoc",
         "giấy nộp tiền vào ngân sách nhà nước",
         "chung tu nop ngan sach nha nuoc",
