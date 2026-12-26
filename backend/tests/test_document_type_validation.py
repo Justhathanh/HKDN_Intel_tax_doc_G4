@@ -167,3 +167,12 @@ def test_pit_withholding_maps_issuer_and_recipient_and_extracts_pit_fields():
     assert {check.field_name for check in checks if check.rule_code == "amount_valid"} >= {
         "taxable_income", "tax_withheld"
     }
+
+
+def test_pit_tax_withholding_rate_is_not_misread_as_withheld_amount():
+    result = _parse([
+        "CHỨNG TỪ KHẤU TRỪ THUẾ THU NHẬP CÁ NHÂN",
+        "1 Thu nhập từ tiền lương, tiền công (Khấu trừ 10%) Tháng 1 35.000.000 3.500.000 3.500.000",
+    ])
+    fields = {field.field_name: field for field in result.fields}
+    assert fields["tax_withheld"].field_status == "missing"
