@@ -122,6 +122,32 @@ def test_only_administrator_creates_clients_and_engagements(api, world):
     assert _status(api.post("/admin/engagements", json=eng, headers=bearer(ADMIN))) == (409, "engagement_exists")
 
 
+
+def test_admin_account_and_system_audit_routes_are_admin_only(api, world):
+    """G4T-107: mọi API quản lý tài khoản và audit chỉ dành cho administrator."""
+    manager = bearer("mgr-a")
+    admin = bearer(ADMIN)
+
+    assert _status(api.get("/admin/users", headers=manager)) == (403, "forbidden")
+    assert _status(api.get("/admin/system-audit", headers=manager)) == (403, "forbidden")
+    assert _status(api.post("/admin/users", json={"user_id": "managed-user-1",
+        "display_name": "Managed User", "password": "StrongPass123!"}, headers=manager)) == (403, "forbidden")
+    assert _status(api.patch("/admin/users/req-a", json={"display_name": "Nope"}, headers=manager)) == (403, "forbidden")
+    assert _status(api.patch("/admin/users/req-a/status", json={"is_active": False}, headers=manager)) == (403, "forbidden")
+
+    created = api.post("/admin/users", json={"user_id": "managed-user-1",
+        "display_name": "Managed User", "password": "StrongPass123!"}, headers=admin)
+    assert created.status_code == 201, created.text
+    updated = api.patch("/admin/users/managed-user-1", json={"display_name": "Managed User Updated"},
+                        headers=admin)
+    assert updated.status_code == 200, updated.text
+    locked = api.patch("/admin/users/managed-user-1/status", json={"is_active": False}, headers=admin)
+    assert locked.status_code == 200, locked.text
+    users = api.get("/admin/users", headers=admin)
+    assert users.status_code == 200 and any(x["user_id"] == "managed-user-1" for x in users.json()["items"])
+    audit = api.get("/admin/system-audit", headers=admin)
+    assert audit.status_code == 200
+
 def test_administrator_does_not_see_document_content_by_default(api, world):
     w = world
     assert api.get(f"/documents/{w['doc_req_a']}", headers=bearer(ADMIN)).status_code == 404
