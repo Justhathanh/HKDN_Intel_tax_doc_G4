@@ -10,6 +10,7 @@ Không có quyền đọc -> 404; đọc được nhưng thiếu quyền thao t�
 Audit (G4T-95): triage, đổi queue, sửa trường, gửi review. Audit chỉ ghi mã định danh, tên trường và mã lý do,
 không ghi giá trị trường (giá trị cũ/mới nằm trong `review_changes`).
 """
+import json
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -36,6 +37,7 @@ from .authz import (
 from .db import get_db
 from .domain_models import ExtractedField, ReviewCase, ReviewChange
 from .errors import ApiError
+from .field_types import InvalidValue, field_kind, normalize_correction
 from .models import Batch, Document, Submission
 
 router = APIRouter(tags=["review"])
@@ -82,6 +84,25 @@ class TriageIn(BaseModel):
         elif self.decision != review.ACCEPT and not (self.reason or "").strip():
             raise ValueError("Cần ghi lý do cho quyết định này.")
         return self
+
+
+class BatchSubmitIn(BaseModel):
+    document_ids: list[str]
+    reason: str | None = None
+
+
+class BatchSubmitItemOut(BaseModel):
+    document_id: str
+    status: Literal["accepted", "rejected"]
+    reason: str | None = None
+    review_status: str | None = None
+
+
+class BatchSubmitOut(BaseModel):
+    batch_id: str
+    accepted_count: int
+    rejected_count: int
+    results: list[BatchSubmitItemOut]
 
 
 class FieldCorrectionIn(BaseModel):
@@ -155,12 +176,16 @@ class EngagementReviewStatusOut(StatusCountsOut):
 class ReviewFieldOut(BaseModel):
     id: str
     field_name: str
-    raw_value: str | None
+    raw_value: str | None = Field(description="Chuỗi đọc được từ chứng từ (XML / OCR), không bao giờ bị ghi đè")
     normalized_value: str | None
+    original_value: str | None = Field(description="Giá trị trích xuất ban đầu (đã chuẩn hóa), trước mọi lần sửa")
     corrected_value: str | None
     effective_value: str | None
     corrected_by: str | None
     corrected_at: str | None
+    correction_reason: str | None
+    value_kind: str = Field(description="decimal | date | tax_id | code | text: kiểu được kiểm khi Reviewer sửa")
+    requester_issue: str | None = Field(description="Lý do Requester đánh dấu trường này sai lúc tiếp nhận")
     confidence: float | None
     field_status: str
     extraction_method: str
@@ -190,7 +215,16 @@ class ReviewChangeOut(BaseModel):
     created_at: str | None
 
 
+class RequesterNoteOut(BaseModel):
+    source: Literal["triage", "resubmit"]
+    note: str
+    actor: str | None
+    created_at: str | None
+
+
 class ReviewDetailOut(ReviewStateOut):
+    requester_notes: list[RequesterNoteOut] = Field(description="Ghi chú của Requester: lúc tiếp nhận và lúc gửi lại")
+    flagged_fields: list[str] = Field(description="Các trường Requester đánh dấu cần kiểm tra")
     extraction_run_id: str | None
     extraction_status: str | None
     document_type: str | None
@@ -266,6 +300,7 @@ def _require_reviewable(doc: Document) -> None:
     if doc.review_status in review.LOCKED_REVIEW_STATUSES or doc.triage_decision in review.NO_QUEUE_TRIAGE:
         raise ApiError("review_not_allowed", document_id=doc.id)
 
+
 def _require_requester_decision(doc: Document) -> None:
     if doc.triage_decision not in (review.ACCEPT, review.INVALID):
         raise ApiError("review_not_allowed", document_id=doc.id)
@@ -310,8 +345,18 @@ def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
         )
         or not any(f.field_name != "page_text" for f in fields)
     )
+    issues = {i["field_name"]: i["reason"] for i in json.loads(doc.triage_field_issues or "[]")}
+    notes = []
+    if doc.triage_reason:
+        notes.append(RequesterNoteOut(source="triage", note=doc.triage_reason, actor=doc.triage_by,
+                                      created_at=_iso(doc.triage_at)))
+    notes += [RequesterNoteOut(source="resubmit", note=c.reason, actor=c.actor, created_at=_iso(c.created_at))
+              for c in changes if c.field_name == "__requester_note__"]
+    blocked = (summary is None or bool(summary.blocking) or bool(summary.warnings) or
+               doc.review_queue != review.READY_FOR_REVIEW)
     return ReviewDetailOut(
         **_state(doc),
+        requester_notes=notes, flagged_fields=sorted(issues),
         extraction_run_id=run.id if run else None, extraction_status=run.status if run else None,
         document_type=(run.metadata_json or {}).get("document_type") if run else None,
         blocking=summary.blocking if summary else [], warnings=summary.warnings if summary else [],
@@ -319,8 +364,10 @@ def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
         can_submit_to_manager=not blocked and doc.review_status not in review.LOCKED_REVIEW_STATUSES,
         fields=[ReviewFieldOut(
             id=f.id, field_name=f.field_name, raw_value=f.raw_value, normalized_value=f.normalized_value,
+            original_value=f.normalized_value,
             corrected_value=f.corrected_value, effective_value=review.effective_value(f), corrected_by=f.corrected_by,
-            corrected_at=_iso(f.corrected_at), confidence=float(f.confidence) if f.confidence is not None else None,
+            corrected_at=_iso(f.corrected_at), correction_reason=f.correction_reason,
+            value_kind=field_kind(f.field_name), requester_issue=issues.get(f.field_name), confidence=float(f.confidence) if f.confidence is not None else None,
             field_status=f.field_status, extraction_method=f.extraction_method, source_anchor=f.source_anchor)
             for f in fields],
         validations=validations,
@@ -364,8 +411,10 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
             raise ApiError("review_blocked", document_id=doc.id)
 
     doc.triage_decision, doc.triage_by, doc.triage_at = body.decision, user.name, _now()
+    issues = [{"field_name": item.field_name.strip(), "reason": item.reason.strip()} for item in body.field_issues]
+    doc.triage_field_issues = json.dumps(issues, ensure_ascii=False) if issues else None
     if body.decision == review.INVALID:
-        doc.triage_reason = "Sai dữ liệu:\\n" + "\\n".join(
+        doc.triage_reason = "Sai dữ liệu:\n" + "\n".join(
             f"- {item.field_name.strip()}: {item.reason.strip()}" for item in body.field_issues
         )
     else:
@@ -380,6 +429,127 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
     log_audit(action="document_triaged", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
     return ReviewStateOut(**_state(doc))
+
+
+@router.post("/batches/{batch_id}/documents/submit", response_model=BatchSubmitOut)
+def batch_submit_documents(
+    batch_id: str,
+    body: BatchSubmitIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Requester chọn nhiều chứng từ đủ điều kiện trong batch và gửi sang Reviewer hàng loạt."""
+    batch, perms = batch_for(db, user, batch_id)
+    if DOCUMENT_TRIAGE not in perms:
+        raise ApiError("forbidden")
+
+    results: list[BatchSubmitItemOut] = []
+    accepted_count = 0
+    rejected_count = 0
+    seen: set[str] = set()
+
+    for document_id in body.document_ids:
+        if document_id in seen:
+            continue
+        seen.add(document_id)
+
+        try:
+            doc = _doc_in_batch(db, user, batch, perms, document_id)
+        except ApiError:
+            rejected_count += 1
+            results.append(BatchSubmitItemOut(
+                document_id=document_id,
+                status="rejected",
+                reason="document_not_found_in_batch",
+            ))
+            continue
+
+        # 1. Kiểm tra trạng thái khóa hoặc đã triage
+        if doc.triage_decision is not None or doc.review_status in review.LOCKED_REVIEW_STATUSES:
+            rejected_count += 1
+            results.append(BatchSubmitItemOut(
+                document_id=doc.id,
+                status="rejected",
+                reason="review_not_allowed",
+                review_status=doc.review_status,
+            ))
+            continue
+
+        # 2. Kiểm tra điều kiện job, run, fields và validation giống hệt triage ACCEPT
+        job = review.latest_job(db, doc.id)
+        run = review.latest_run(db, doc.id)
+        fields = review.run_fields(db, run) if run is not None else []
+        if (
+            job is None
+            or job.status != review.jobs.JobStatus.SUCCEEDED
+            or run is None
+            or run.status != "succeeded"
+            or not any(field.field_name != "page_text" for field in fields)
+        ):
+            rejected_count += 1
+            results.append(BatchSubmitItemOut(
+                document_id=doc.id,
+                status="rejected",
+                reason="ocr_or_extraction_not_ready",
+                review_status=doc.review_status,
+            ))
+            continue
+
+        summary = review.summarize_validation(db, doc, run)
+        if summary.blocking or summary.warnings:
+            rejected_count += 1
+            results.append(BatchSubmitItemOut(
+                document_id=doc.id,
+                status="rejected",
+                reason="validation_blocking_or_warning",
+                review_status=doc.review_status,
+            ))
+            continue
+
+        # 3. Đủ điều kiện -> chấp nhận và chuyển sang Reviewer
+        before = doc.triage_decision
+        doc.triage_decision = review.ACCEPT
+        doc.triage_by = user.name
+        doc.triage_at = _now()
+        doc.triage_reason = (body.reason or "").strip() or None
+
+        cid = add_audit(
+            db,
+            client_id=doc.client_id,
+            entity_type="document",
+            entity_id=doc.id,
+            action="document_triaged",
+            actor=user.name,
+            data={
+                "batch_id": batch.id,
+                "engagement_id": batch.engagement_id,
+                "before": before,
+                "after": review.ACCEPT,
+                "via": "batch_submit",
+            },
+        )
+        review.apply_routing(db, doc, actor=user.name, correlation_id=cid)
+        log_audit(
+            action="document_triaged",
+            outcome="success",
+            entity_type="document",
+            entity_id=doc.id,
+            correlation_id=cid,
+        )
+        accepted_count += 1
+        results.append(BatchSubmitItemOut(
+            document_id=doc.id,
+            status="accepted",
+            review_status=doc.review_status,
+        ))
+
+    db.commit()
+    return BatchSubmitOut(
+        batch_id=batch.id,
+        accepted_count=accepted_count,
+        rejected_count=rejected_count,
+        results=results,
+    )
 
 
 @router.post("/documents/{document_id}/reprocess")
@@ -525,7 +695,16 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
         _require_requester_decision(doc)
     except ApiError as exc:
         _deny(db, exc, doc, "field_corrected", user)
-    value = body.value.strip() if body.value is not None else None
+    value = None
+    if body.value is not None:
+        try:
+            value = normalize_correction(field.field_name, body.value)
+        except InvalidValue as bad:
+            reject_with_audit(db, ApiError("invalid_field_value", document_id=doc.id,
+                                           details={"field_name": bad.field_name, "expected": bad.expected}),
+                              client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+                              action="field_corrected", actor=user.name, data={"extracted_field_id": field.id,
+                                                                                "field_name": field.field_name})
     case = _open_case(db, doc, user)
     change = ReviewChange(review_case_id=case.id, extracted_field_id=field.id, field_name=field.field_name,
                           old_value=review.effective_value(field), new_value=value if value is not None else
@@ -533,6 +712,7 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     db.add(change)
     field.corrected_value = value
     field.corrected_by, field.corrected_at = (user.name, _now()) if value is not None else (None, None)
+    field.correction_reason = body.reason.strip() if value is not None else None
     db.flush()
     revision = review.revalidate(db, doc, run)
     summary = review.summarize_validation(db, doc, run)
@@ -642,3 +822,4 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
     log_audit(action="review_submitted", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
     return review_detail(db, doc)
+    

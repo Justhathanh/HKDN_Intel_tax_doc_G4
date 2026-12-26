@@ -31,6 +31,8 @@ ERRORS: dict[str, tuple[int, str]] = {
     "quarantined": (422, "File này đang bị cách ly."),
     "no_tax_entity": (409, "Khách hàng chưa có pháp nhân đang hoạt động để tạo batch."),
     "engagement_exists": (409, "Engagement này đã tồn tại trong khách hàng."),
+    "engagement_closed": (409, "Engagement đã đóng; không nhận lô, chứng từ mới hay thay đổi thông tin."),
+    "invalid_engagement_code": (400, "Mã engagement không hợp lệ."),
     "role_already_granted": (409, "Người dùng đã có role này trong engagement."),
     "invalid_credentials": (401, "Tên đăng nhập hoặc mật khẩu không chính xác."),
     "review_not_allowed": (409, "Hồ sơ không ở bước review (đã gửi Manager, đã duyệt hoặc không thuộc queue nào)."),
@@ -39,19 +41,27 @@ ERRORS: dict[str, tuple[int, str]] = {
     "nothing_to_approve": (409, "Không có hồ sơ nào đủ điều kiện duyệt (chưa review xong, còn lỗi chặn hoặc tự duyệt)."),
     "export_not_allowed": (409, "Chỉ export được hồ sơ đã được Manager duyệt (APPROVED)."),
     "nothing_to_export": (409, "Lô chưa có hồ sơ nào được Manager duyệt để export."),
+    "reason_required": (422, "Cần ghi lý do."),
+    "resubmit_not_allowed": (409, "Chỉ gửi lại được hồ sơ do chính bạn gửi và đang bị trả về (NEEDS_RESUBMISSION)."),
+    "invalid_replacement": (409, "Hồ sơ thay thế phải do chính bạn gửi, cùng khách hàng và engagement, chưa bị thay thế hay duyệt."),
+    "invalid_field_value": (422, "Giá trị không đúng kiểu dữ liệu của trường; xem `details`."),
     "invalid_role": (400, "Role không hợp lệ. Chỉ nhận requester, reviewer, engagement_manager."),
 }
 
 
 class ApiError(Exception):
-    def __init__(self, code: str, submission_id: str | None = None, document_id: str | None = None):
+    def __init__(self, code: str, submission_id: str | None = None, document_id: str | None = None,
+                 details: dict | None = None):
         self.code, self.submission_id, self.document_id = code, submission_id, document_id
+        self.details = details  # G4T-103: chỉ có ở lỗi cần chỉ rõ trường (invalid_field_value)
         self.correlation_id: str | None = None  # đặt khi lỗi đã được ghi audit (G4T-95)
 
 
 async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
     status, message = ERRORS[exc.code]
     headers = {"X-Correlation-ID": exc.correlation_id} if exc.correlation_id else None
-    return JSONResponse(status_code=status, headers=headers, content={
-        "error_code": exc.code, "message": message,
-        "submission_id": exc.submission_id, "document_id": exc.document_id})
+    content = {"error_code": exc.code, "message": message,
+               "submission_id": exc.submission_id, "document_id": exc.document_id}
+    if exc.details:
+        content["details"] = exc.details
+    return JSONResponse(status_code=status, headers=headers, content=content)

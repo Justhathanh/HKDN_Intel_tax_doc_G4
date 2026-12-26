@@ -5,7 +5,8 @@ Ma trận quyền theo PO (Mạnh Hùng, 06/12):
   giao; export hồ sơ đã được Manager duyệt trong engagement đó (G4T-60); không duyệt.
 - reviewer: xem hồ sơ trong engagement được giao, sửa field và gửi kết quả review (G4T-98).
 - engagement_manager: quản lý hồ sơ, retry thủ công, duyệt / trả hồ sơ đã review (G4T-33) trong engagement được
-  giao; không duyệt hồ sơ do chính mình gửi hoặc review; export hồ sơ đã duyệt (G4T-60).
+  giao; không duyệt hồ sơ do chính mình gửi hoặc review; export hồ sơ đã duyệt (G4T-60); tạo engagement mới
+  cho khách hàng được giao, sửa / đóng engagement mình quản lý (G4T-106).
 - administrator (cấp hệ thống): quản lý khách hàng, engagement, phân quyền. KHÔNG mặc nhiên xem nội dung
   chứng từ; muốn xem phải được cấp role trong engagement.
 
@@ -39,6 +40,7 @@ DOCUMENT_TRIAGE = "document.triage"      # G4T-98: quyết định tiếp nhận
 DOCUMENT_REVIEW = "document.review"      # G4T-98: sửa trường, lưu nháp, gửi kết quả review
 DOCUMENT_APPROVE = "document.approve"    # G4T-33: Manager duyệt / trả hồ sơ đã review
 EXPORT_CREATE = "export.create"          # G4T-60: tạo và tải export hồ sơ đã duyệt
+ENGAGEMENT_LIFECYCLE = "engagement.lifecycle"  # G4T-106: tạo / sửa / đóng engagement trong khách hàng được giao
 
 # Quyền cấp hệ thống
 CLIENT_CREATE = "client.create"
@@ -50,7 +52,7 @@ ROLE_GRANT = "role.grant"
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "requester": frozenset({BATCH_CREATE, DOCUMENT_UPLOAD, DOCUMENT_READ_OWN, DOCUMENT_TRIAGE, EXPORT_CREATE}),
     "reviewer": frozenset({DOCUMENT_READ, DOCUMENT_REVIEW}),
-    "engagement_manager": frozenset({DOCUMENT_READ, JOB_RETRY, DOCUMENT_APPROVE, EXPORT_CREATE}),
+    "engagement_manager": frozenset({DOCUMENT_READ, JOB_RETRY, DOCUMENT_APPROVE, EXPORT_CREATE, ENGAGEMENT_LIFECYCLE}),
 }
 SYSTEM_PERMISSIONS: dict[str, frozenset[str]] = {
     "administrator": frozenset({CLIENT_CREATE, CLIENT_LIST_ALL, ENTITY_MANAGE, ENGAGEMENT_MANAGE, ROLE_GRANT}),

@@ -317,6 +317,7 @@ class ExtractedField(Base):
     corrected_value: Mapped[str | None] = mapped_column(Text)
     corrected_by: Mapped[str | None] = mapped_column(String(128))
     corrected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    correction_reason: Mapped[str | None] = mapped_column(Text)  # G4T-103: lý do của lần sửa đang có hiệu lực
 
 
 class FieldValidation(Base):
@@ -429,7 +430,7 @@ class BatchApproval(Base):
             ["batches.id", "batches.client_id"],
             name="fk_batch_approvals_batch_client",
         ),
-        CheckConstraint("decision IN ('approved', 'returned')", name="ck_batch_approvals_decision"),
+        CheckConstraint("decision IN ('approved', 'returned', 'rejected')", name="ck_batch_approvals_decision"),
         Index("ix_batch_approvals_batch_created", "batch_id", "created_at"),
     )
 

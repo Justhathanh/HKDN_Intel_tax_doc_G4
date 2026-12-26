@@ -24,6 +24,9 @@ ID_ROUTES = {
     ("POST", "/batches/{batch_id}/documents"): lambda t: ("post", f"/batches/{t['batch']}/documents",
                                                        {"files": {"file": ("kiem_tra.xml", NEUTRAL_XML)},
                                                         "headers": {"Idempotency-Key": str(uuid.uuid4())}}),
+    ("POST", "/batches/{batch_id}/documents/submit"): lambda t: (
+        "post", f"/batches/{t['batch']}/documents/submit",
+        {"json": {"document_ids": [t["document"]], "reason": "Gửi hàng loạt"}}),
     ("GET", "/batches/{batch_id}/manifest"): lambda t: ("get", f"/batches/{t['batch']}/manifest", {}),
     ("DELETE", "/submissions/{submission_id}"): lambda t: ("delete", f"/submissions/{t['document']}", {}),
     ("GET", "/documents/{document_id}"): lambda t: ("get", f"/documents/{t['document']}", {}),
@@ -61,6 +64,22 @@ ID_ROUTES = {
     ("GET", "/exports/{export_id}"): lambda t: ("get", f"/exports/{t['export']}", {}),
     ("GET", "/exports/{export_id}/download"): lambda t: ("get", f"/exports/{t['export']}/download", {}),
     ("POST", "/documents/{document_id}/reprocess"): lambda t: ("post", f"/documents/{t['document']}/reprocess", {}),
+    # G4T-105: EM Reject, Requester xem kết quả và gửi lại
+    ("POST", "/batches/{batch_id}/reject"): lambda t: (
+        "post", f"/batches/{t['batch']}/reject", {"json": {"document_ids": [t["document"]], "reason": "x"}}),
+    ("GET", "/documents/{document_id}/decision"): lambda t: ("get", f"/documents/{t['document']}/decision", {}),
+    ("POST", "/documents/{document_id}/resubmit"): lambda t: (
+        "post", f"/documents/{t['document']}/resubmit", {"json": {"note": "Da bo sung"}}),
+    # G4T-106: vòng đời engagement
+    ("GET", "/clients/{client_id}/engagements"): lambda t: ("get", f"/clients/{t['client']}/engagements", {}),
+    ("POST", "/clients/{client_id}/engagements"): lambda t: (
+        "post", f"/clients/{t['client']}/engagements", {"json": {"code": "E9", "name": "Quyet toan 2026"}}),
+    ("GET", "/clients/{client_id}/engagements/{engagement_id}"): lambda t: (
+        "get", f"/clients/{t['client']}/engagements/E1", {}),
+    ("PATCH", "/clients/{client_id}/engagements/{engagement_id}"): lambda t: (
+        "patch", f"/clients/{t['client']}/engagements/E1", {"json": {"name": "Ho so thue 2026"}}),
+    ("POST", "/clients/{client_id}/engagements/{engagement_id}/close"): lambda t: (
+        "post", f"/clients/{t['client']}/engagements/E1/close", {"json": {"reason": "Hoan tat ky quyet toan"}}),
 }
 # API mà engagement_manager không phải role thực hiện (Reviewer sửa / gửi), hoặc cần dữ liệu chuẩn bị trước:
 # vẫn test cách ly khách hàng ở trên, còn đường thành công nằm ở file test riêng.
@@ -73,6 +92,8 @@ OWN_PATH_TESTED_ELSEWHERE = {
     ("DELETE", "/submissions/{submission_id}"): "chỉ xóa upload technical reject của chính người gửi; test riêng",
     ("POST", "/batches/{batch_id}/approve"): "cần hồ sơ đã review; test ở test_approval.py",
     ("POST", "/batches/{batch_id}/return"): "cần hồ sơ đã review; test ở test_approval.py",
+    ("POST", "/batches/{batch_id}/reject"): "cần hồ sơ đã review; test ở test_reject_resubmit.py",
+    ("POST", "/documents/{document_id}/resubmit"): "role requester, hồ sơ bị trả; test ở test_reject_resubmit.py",
 }
 # API nhận client_id + engagement_id trong body.
 BODY_CLIENT_ROUTES = {
@@ -97,6 +118,7 @@ NO_TENANT_ROUTES = {
     ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
     ("GET", "/exports"): "tự giới hạn theo engagement và người tạo Export Job",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
+    ("GET", "/approvals/pending"): "chỉ engagement người gọi có quyền duyệt; test ở test_reject_resubmit.py",
 }
 NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
                   "submission_id": None, "document_id": None}
@@ -172,6 +194,7 @@ def test_own_ids_are_allowed(api, world, route):
     _, a = world
     # Upload and triage belong to Requester; Manager is intentionally read/approve/export only.
     user = "req-a" if route in {("POST", "/batches/{batch_id}/documents"),
+                                ("POST", "/batches/{batch_id}/documents/submit"),
                                 ("POST", "/batches/{batch_id}/documents/{document_id}/triage")} else "mgr-a"
     r = _call(api, bearer(user), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
     assert r.status_code in (200, 201), (route, r.status_code, r.text)
