@@ -1,6 +1,5 @@
 // These are UI guards, not replacements for the Backend triage authorization.
 const READY_RUNS = new Set(["succeeded", "needs_review"]);
-const TERMINAL_DOCUMENTS = new Set(["quarantined", "rejected", "failed", "approved", "superseded"]);
 const LOCKED_REVIEWS = new Set(["WAITING_MANAGER_APPROVAL", "APPROVED", "SUPERSEDED"]);
 
 export function ownsAcceptedSubmission(item, userId) {
@@ -28,7 +27,7 @@ export function canSelectInspection(item, state, userId, hasScope) {
   return Boolean(hasScope && ownsAcceptedSubmission(item, userId) &&
     state && state.document_id === item.document_id && !state.unavailable &&
     !state.triage_decision && !LOCKED_REVIEWS.has(state.review_status) &&
-    !TERMINAL_DOCUMENTS.has(state.status) && READY_RUNS.has(state.extraction_status) &&
+    state.status !== "quarantined" && READY_RUNS.has(state.extraction_status) &&
     hasInspectableType(state) && hasStructuredFields(state));
 }
 
