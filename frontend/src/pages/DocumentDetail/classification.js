@@ -1,12 +1,21 @@
 // ClassificationResult from G4T-54/55, PR #40.
-// Backend transport is pending agreement: a nullable classification object on
-// document or extraction detail, or the same object under run.metadata.
+// Current pipeline exposes parser-detected document_type under run.metadata.
+// Keep support for a full ClassificationResult where explicitly supplied.
 const TYPE_LABELS = {
   INVOICE: "Hóa đơn",
   TAX_NOTICE: "Thông báo thuế",
   TAX_PAYMENT_RECEIPT: "Giấy nộp tiền / biên lai thuế",
   UNKNOWN: "Không xác định",
   MIXED: "Nhiều loại chứng từ",
+  tax_invoice: "Hóa đơn GTGT",
+  sales_invoice: "Hóa đơn bán hàng",
+  adjustment_invoice: "Hóa đơn điều chỉnh",
+  replacement_invoice: "Hóa đơn thay thế",
+  state_budget_payment: "Chứng từ nộp NSNN",
+  tax_notice: "Thông báo thuế",
+  fee_receipt: "Biên lai phí, lệ phí",
+  pit_withholding: "Chứng từ khấu trừ thuế TNCN",
+  unknown: "Không xác định",
 };
 
 const STATUS_LABELS = {
@@ -24,8 +33,14 @@ export function getClassification(documentId, document, extraction) {
   const doc = document?.document_id === documentId ? document : null;
   const result = extraction?.document_id === documentId ? extraction : null;
   // Prefer the latest document-level classification, if the API exposes it.
-  return doc?.classification ?? result?.classification ??
-    result?.run?.metadata?.classification ?? null;
+  const full = doc?.classification ?? result?.classification ??
+    result?.run?.metadata?.classification;
+  if (full != null) return full;
+  const type = result?.run?.metadata?.document_type;
+  if (typeof type === "string" && type.trim()) {
+    return { document_type: type, metadataOnly: true };
+  }
+  return null;
 }
 
 export function classificationView(value) {
@@ -35,6 +50,12 @@ export function classificationView(value) {
   }
 
   const type = labelFor(TYPE_LABELS, value.document_type);
+  // Parser metadata describes only a type. Never invent confidence,
+  // classifier status, reason or extraction permission from OCR status.
+  if (value.metadataOnly === true) {
+    return type ? { kind: "type_only", type, typeCode: value.document_type } :
+      { kind: "invalid" };
+  }
   const status = labelFor(STATUS_LABELS, value.classification_status);
   const validConfidence = typeof value.confidence === "number" &&
     Number.isFinite(value.confidence) &&

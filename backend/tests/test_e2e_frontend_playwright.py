@@ -265,11 +265,10 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
             dialog = page.get_by_role("dialog")
             dialog.get_by_role("button", name=xml_file.name).click()
             # Chờ Worker hoàn tất extraction; Requester không được quyết định trước bước này.
-            page.wait_for_function(
-                "() => { const input = document.querySelector('.g97-file-checkbox input'); return input && !input.disabled; }",
-                timeout=20000,
-            )
-            dialog.locator(".g97-file-checkbox input").first.check()
+            xml_row = dialog.locator(".g97-file-row").filter(has_text=xml_file.name)
+            xml_checkbox = xml_row.locator(".g97-file-checkbox input")
+            playwright_sync.expect(xml_checkbox).to_be_enabled(timeout=20000)
+            xml_checkbox.check()
             dialog.get_by_role("combobox").select_option("ACCEPT")
             dialog.get_by_role("button", name="Chuyển sang Reviewer · Sẵn sàng xem xét").click()
             dialog.get_by_text("Đã lưu quyết định cho 1/1 chứng từ được chọn.").wait_for(timeout=10000)
@@ -414,7 +413,7 @@ def test_playwright_e2e_manager_and_admin_roles(live_stack):
     with playwright_sync.sync_playwright() as p:
         browser = _launch_browser(p)
 
-        # 1. Role engagement_manager: thấy cả Tiếp nhận chứng từ, Lịch sử xử lý và Engagement
+        # 1. Manager chỉ quản lý, duyệt và xuất; Requester tiếp nhận chứng từ.
         page_mgr = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
         try:
             _ui_login(page_mgr, fe_url, manager_user, PW_PASSWORD)
@@ -422,7 +421,7 @@ def test_playwright_e2e_manager_and_admin_roles(live_stack):
             page_mgr.get_by_text("Quản lý dịch vụ").first.wait_for(timeout=10000)
             _observe(page_mgr, "Manager - dashboard")
             nav_mgr = page_mgr.get_by_role("navigation")
-            assert nav_mgr.get_by_role("link", name="Tiếp nhận chứng từ").count() == 1
+            assert nav_mgr.get_by_role("link", name="Tiếp nhận chứng từ").count() == 0
             assert nav_mgr.get_by_role("link", name="Engagement").count() == 1
             approval_link = nav_mgr.get_by_role("link", name="Phê duyệt chứng từ")
             assert approval_link.count() == 1

@@ -317,6 +317,7 @@ class ExtractedField(Base):
     corrected_value: Mapped[str | None] = mapped_column(Text)
     corrected_by: Mapped[str | None] = mapped_column(String(128))
     corrected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    correction_reason: Mapped[str | None] = mapped_column(Text)  # G4T-103: lý do của lần sửa đang có hiệu lực
 
 
 class FieldValidation(Base):
@@ -429,7 +430,7 @@ class BatchApproval(Base):
             ["batches.id", "batches.client_id"],
             name="fk_batch_approvals_batch_client",
         ),
-        CheckConstraint("decision IN ('approved', 'returned')", name="ck_batch_approvals_decision"),
+        CheckConstraint("decision IN ('approved', 'returned', 'rejected')", name="ck_batch_approvals_decision"),
         Index("ix_batch_approvals_batch_created", "batch_id", "created_at"),
     )
 
@@ -460,6 +461,19 @@ class AuditLog(Base):
     before_data: Mapped[dict | None] = mapped_column(JSON)
     after_data: Mapped[dict | None] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class SystemAuditLog(Base):
+    """Account administration is global, not attributed to an arbitrary tenant."""
+    __tablename__ = "system_audit_logs"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    actor: Mapped[str] = mapped_column(String(128), nullable=False)
+    target_user_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    correlation_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    details: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False, index=True)
 
 
 class ExportJob(Base):

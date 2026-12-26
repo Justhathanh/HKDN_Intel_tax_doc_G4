@@ -26,6 +26,7 @@ import Review from "../pages/Review/Review";
 import ManagerApproval from "../pages/Approval/ManagerApproval";
 import Exports from "../pages/Exports/Exports";
 import Engagements from "../pages/Engagements/Engagements";
+import AdminUsers from "../pages/AdminUsers/AdminUsers";
 import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
 import ClassificationPanel from "../pages/DocumentDetail/ClassificationPanel";
@@ -864,14 +865,16 @@ function DocumentDetail({ item, onClose }) {
 
   useEffect(() => {
     let active = true;
+    let timer;
+    setLoading(true);
+    setError("");
+    setDocument(null);
+    setExtraction(null);
+    setJobs([]);
+    setClassificationUnavailable(false);
 
     async function load() {
-      setLoading(true);
       setError("");
-      setDocument(null);
-      setExtraction(null);
-      setJobs([]);
-      setClassificationUnavailable(false);
 
       const id = encodeURIComponent(item.document_id);
 
@@ -907,12 +910,17 @@ function DocumentDetail({ item, onClose }) {
       }
 
       setLoading(false);
+      const latestJob = results[2].status === "fulfilled" ? results[2].value?.latest : null;
+      if (latestJob && ["queued", "running"].includes(latestJob.status)) {
+        timer = setTimeout(load, 3000);
+      }
     }
 
     load();
 
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [item.document_id]);
 
@@ -1767,6 +1775,8 @@ function Portal() {
                     <Exports me={auth.me} />
                   ) : id === "engagements" ? (
                     <Engagements me={auth.me} />
+                  ) : id === "permissions" ? (
+                    <AdminUsers me={auth.me} />
                   ) : (
                     <Placeholder title={pages[id]} />
                   )

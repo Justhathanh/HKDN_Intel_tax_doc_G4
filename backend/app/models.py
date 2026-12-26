@@ -47,11 +47,27 @@ class Engagement(Base):
     """Hồ sơ trong phạm vi một khách hàng."""
 
     __tablename__ = "engagements"
+    __table_args__ = (
+        CheckConstraint("status IN ('active', 'closed')", name="ck_engagements_status"),
+    )
 
     client_id: Mapped[str] = mapped_column(
         ForeignKey("clients.id"), primary_key=True
     )
     code: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # G4T-106: vòng đời engagement. Engagement đã đóng không nhận batch / chứng từ mới.
+    name: Mapped[str | None] = mapped_column(String(255))
+    description: Mapped[str | None] = mapped_column(Text)
+    fiscal_year: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="active", server_default="active")
+    created_by: Mapped[str | None] = mapped_column(String(128))  # None: engagement có trước G4T-106
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now,
+                                                 server_default=text("CURRENT_TIMESTAMP"))
+    updated_by: Mapped[str | None] = mapped_column(String(128))
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    closed_by: Mapped[str | None] = mapped_column(String(128))
+    closed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    close_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class UserEngagementRole(Base):
@@ -147,6 +163,19 @@ class UserCredential(Base):
         DateTime(timezone=True), default=_now, onupdate=_now, nullable=False
     )
 
+class UserAccount(Base):
+    """Application account profile; works with local credentials and external OIDC identities."""
+
+    __tablename__ = "user_accounts"
+    user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    display_name: Mapped[str | None] = mapped_column(String(255))
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    oidc_invalid_before: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
 class Batch(Base):
     __tablename__ = "batches"
     __table_args__ = (
@@ -227,8 +256,9 @@ class Document(Base):
             name="ck_documents_review_queue",
         ),
         CheckConstraint(
-            "review_status IS NULL OR review_status IN ('IN_REVIEW', 'WAITING_MANAGER_APPROVAL', "
-            "'NEEDS_RESUBMISSION', 'PROCESSING_RETRY', 'MANUAL_INVESTIGATION', 'APPROVED', 'RETURNED')",
+            "review_status IS NULL OR review_status IN ('IN_REVIEW', 'DONE', 'WAITING_MANAGER_APPROVAL', "
+            "'NEEDS_RESUBMISSION', 'PROCESSING_RETRY', 'MANUAL_INVESTIGATION', 'APPROVED', 'RETURNED', "
+            "'SUPERSEDED')",
             name="ck_documents_review_status",
         ),
         Index("ix_documents_review_queue", "review_queue"),
@@ -259,6 +289,11 @@ class Document(Base):
     triage_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     review_queue: Mapped[str | None] = mapped_column(String(24))
     review_status: Mapped[str | None] = mapped_column(String(32))
+    # G4T-105: Requester thay hồ sơ bị trả bằng file mới; hồ sơ cũ SUPERSEDED, trỏ tới hồ sơ thay thế
+    superseded_by: Mapped[str | None] = mapped_column(String(36))
+    # G4T-103: các trường Requester đánh dấu sai lúc tiếp nhận [{field_name, reason}], để Reviewer thấy theo từng trường
+    # Lưu dạng chuỗi JSON (Text): cột json của PostgreSQL không so sánh được nên làm hỏng SELECT DISTINCT documents.
+    triage_field_issues: Mapped[str | None] = mapped_column(Text)
 
 
 class Submission(Base):

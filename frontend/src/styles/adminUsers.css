@@ -1,0 +1,26 @@
+.g107-admin .g107-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
+  gap: 14px;
+  align-items: end;
+  margin: 16px 0;
+}
+.g107-admin .g107-form label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.g107-admin .g107-form input, .g107-admin .g107-form select {
+  width: 100%;
+  min-width: 0;
+}
+.g107-admin .g107-form button { align-self: end; }
+.g107-admin .g107-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.g107-admin .thtax-table td { overflow-wrap: anywhere; }
+.g107-admin .scroll { overflow-x: auto; }

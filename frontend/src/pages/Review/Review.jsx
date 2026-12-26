@@ -183,6 +183,10 @@ useEffect(() => {
       if (submitted.length) setManagerNotice("Đã gửi " + submitted.length + "/" + selected.length + " chứng từ sang Manager.");
       if (failures.length) setManagerError(failures.map((item) => item.documentId + ": " + item.message).join(" • "));
       setSelectedForManager(failures.map((item) => item.documentId));
+
+      if (submitted.includes(selectedDocument?.document_id)) {
+        setSelectedDocument(null);
+      }
       setRefresh((value) => value + 1);
     } finally {
       setManagerBusy(false);

@@ -379,6 +379,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/documents/submit:
+    post:
+      tags:
+      - review
+      summary: Batch Submit Documents
+      description: Requester chọn nhiều chứng từ đủ điều kiện trong batch và gửi sang
+        Reviewer hàng loạt.
+      operationId: batch_submit_documents_batches__batch_id__documents_submit_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchSubmitIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchSubmitOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /documents/{document_id}/reprocess:
     post:
       tags:
@@ -798,6 +834,48 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/reject:
+    post:
+      tags:
+      - approval
+      summary: Reject Documents
+      description: 'G4T-105: EM từ chối hồ sơ đang chờ duyệt. Bắt buộc lý do; hồ sơ
+        về Requester (NEEDS_RESUBMISSION) kèm lý do.
+
+
+        Requester xem kết quả ở `GET /documents/{id}/decision` và xử lý lại qua `POST
+        /documents/{id}/resubmit`.
+
+        Hồ sơ bị từ chối không export được cho tới khi được duyệt lại.'
+      operationId: reject_documents_batches__batch_id__reject_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchDecisionOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /batches/{batch_id}/approvals:
     get:
       tags:
@@ -826,6 +904,133 @@ paths:
                   $ref: '#/components/schemas/BatchDecisionOut'
                 title: Response List Batch Decisions Batches  Batch Id  Approvals
                   Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /approvals/pending:
+    get:
+      tags:
+      - approval
+      summary: Pending Approvals
+      description: Hồ sơ Reviewer đã xác nhận (WAITING_MANAGER_APPROVAL) ở mọi engagement
+        người gọi có quyền duyệt.
+      operationId: pending_approvals_approvals_pending_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+      - name: engagement_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Engagement Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PendingApprovalListOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/decision:
+    get:
+      tags:
+      - approval
+      summary: Document Decision
+      description: Kết quả duyệt / từ chối và lý do trả về của một hồ sơ (Requester
+        chỉ thấy hồ sơ mình gửi).
+      operationId: document_decision_documents__document_id__decision_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentDecisionOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /documents/{document_id}/resubmit:
+    post:
+      tags:
+      - approval
+      summary: Resubmit Document
+      description: "Requester xử lý hồ sơ bị trả về (Reject của EM hoặc Reviewer trả\
+        \ về):\n\n- Không gửi `replacement_document_id`: gửi lại chính hồ sơ này kèm\
+        \ giải thích; hồ sơ về Reviewer\n  (queue NEEDS_CORRECTION) để kiểm tra lại\
+        \ rồi mới tới EM. Không đi thẳng tới EM.\n- Gửi `replacement_document_id`:\
+        \ hồ sơ cũ thành SUPERSEDED (không review / duyệt / export nữa) và trỏ sang\
+        \ hồ\n  sơ mới; hồ sơ mới đi luồng tiếp nhận bình thường."
+      operationId: resubmit_document_documents__document_id__resubmit_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResubmitIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentDecisionOut'
         '422':
           description: Validation Error
           content:
@@ -962,6 +1167,195 @@ paths:
             application/json:
               schema: {}
             text/csv: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /clients/{client_id}/engagements:
+    get:
+      tags:
+      - engagements
+      summary: List Engagements
+      description: Administrator thấy mọi engagement của khách hàng; người khác chỉ
+        thấy engagement mình có role.
+      operationId: list_engagements_clients__client_id__engagements_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EngagementDetailOut'
+                title: Response List Engagements Clients  Client Id  Engagements Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - engagements
+      summary: Create Engagement
+      operationId: create_engagement_clients__client_id__engagements_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngagementCreateIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /clients/{client_id}/engagements/{engagement_id}:
+    get:
+      tags:
+      - engagements
+      summary: Get Engagement
+      operationId: get_engagement_clients__client_id__engagements__engagement_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: engagement_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Engagement Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    patch:
+      tags:
+      - engagements
+      summary: Update Engagement
+      description: Chỉ đổi các trường gửi lên; mã engagement và khách hàng không đổi
+        được.
+      operationId: update_engagement_clients__client_id__engagements__engagement_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: engagement_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Engagement Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngagementUpdateIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /clients/{client_id}/engagements/{engagement_id}/close:
+    post:
+      tags:
+      - engagements
+      summary: Close Engagement
+      operationId: close_engagement_clients__client_id__engagements__engagement_id__close_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: engagement_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Engagement Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngagementCloseIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementDetailOut'
         '422':
           description: Validation Error
           content:
@@ -1812,6 +2206,122 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AccountRoleOut:
+      properties:
+        id:
+          type: integer
+          title: Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        role:
+          type: string
+          title: Role
+        permissions:
+          items:
+            type: string
+          type: array
+          title: Permissions
+      type: object
+      required:
+      - id
+      - client_id
+      - engagement_id
+      - role
+      - permissions
+      title: AccountRoleOut
+    AccountValidationError:
+      properties:
+        error_code:
+          type: string
+          title: Error Code
+        message:
+          type: string
+          title: Message
+      type: object
+      required:
+      - error_code
+      - message
+      title: AccountValidationError
+    AdminUserOut:
+      properties:
+        user_id:
+          type: string
+          title: User Id
+        display_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Display Name
+        is_active:
+          type: boolean
+          title: Is Active
+        login_type:
+          type: string
+          title: Login Type
+        system_roles:
+          items:
+            type: string
+          type: array
+          title: System Roles
+        system_permissions:
+          items:
+            type: string
+          type: array
+          title: System Permissions
+        engagement_roles:
+          items:
+            $ref: '#/components/schemas/AccountRoleOut'
+          type: array
+          title: Engagement Roles
+      type: object
+      required:
+      - user_id
+      - display_name
+      - is_active
+      - login_type
+      - system_roles
+      - system_permissions
+      - engagement_roles
+      title: AdminUserOut
+    AdminUsersOut:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AdminUserOut'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        auth_mode:
+          type: string
+          title: Auth Mode
+        role_permissions:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+          title: Role Permissions
+        system_role_permissions:
+          additionalProperties:
+            items:
+              type: string
+            type: array
+          type: object
+          title: System Role Permissions
+      type: object
+      required:
+      - items
+      - total
+      - auth_mode
+      - role_permissions
+      - system_role_permissions
+      title: AdminUsersOut
     ApprovalSummaryOut:
       properties:
         batch_id:
@@ -2027,6 +2537,71 @@ components:
       - client_id
       - engagement_id
       title: BatchReviewStatusOut
+    BatchSubmitIn:
+      properties:
+        document_ids:
+          items:
+            type: string
+          type: array
+          title: Document Ids
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+      type: object
+      required:
+      - document_ids
+      title: BatchSubmitIn
+    BatchSubmitItemOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        status:
+          type: string
+          enum:
+          - accepted
+          - rejected
+          title: Status
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+      type: object
+      required:
+      - document_id
+      - status
+      title: BatchSubmitItemOut
+    BatchSubmitOut:
+      properties:
+        batch_id:
+          type: string
+          title: Batch Id
+        accepted_count:
+          type: integer
+          title: Accepted Count
+        rejected_count:
+          type: integer
+          title: Rejected Count
+        results:
+          items:
+            $ref: '#/components/schemas/BatchSubmitItemOut'
+          type: array
+          title: Results
+      type: object
+      required:
+      - batch_id
+      - accepted_count
+      - rejected_count
+      - results
+      title: BatchSubmitOut
     Body_upload_document_batches__batch_id__documents_post:
       properties:
         file:
@@ -2106,6 +2681,32 @@ components:
       - total
       - items
       title: DeadLetterListOut
+    DecisionOut:
+      properties:
+        decision:
+          type: string
+          title: Decision
+          description: approved | rejected | returned
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        actor:
+          type: string
+          title: Actor
+        decided_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Decided At
+      type: object
+      required:
+      - decision
+      - reason
+      - actor
+      - decided_at
+      title: DecisionOut
     DevTokenIn:
       properties:
         user_id:
@@ -2117,6 +2718,58 @@ components:
       required:
       - user_id
       title: DevTokenIn
+    DocumentDecisionOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+        review_queue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Queue
+        latest_decision:
+          anyOf:
+          - $ref: '#/components/schemas/DecisionOut'
+          - type: 'null'
+        decisions:
+          items:
+            $ref: '#/components/schemas/DecisionOut'
+          type: array
+          title: Decisions
+        return_note:
+          anyOf:
+          - $ref: '#/components/schemas/ReturnNoteOut'
+          - type: 'null'
+          description: Lý do mới nhất hồ sơ bị trả về Requester
+        superseded_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Superseded By
+        can_resubmit:
+          type: boolean
+          title: Can Resubmit
+        can_replace:
+          type: boolean
+          title: Can Replace
+      type: object
+      required:
+      - document_id
+      - review_status
+      - review_queue
+      - latest_decision
+      - decisions
+      - return_note
+      - superseded_by
+      - can_resubmit
+      - can_replace
+      title: DocumentDecisionOut
     DocumentExtractionOut:
       properties:
         document_id:
@@ -2352,6 +3005,48 @@ components:
       - roles
       - permissions
       title: EngagementAccessOut
+    EngagementCloseIn:
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Reason
+      type: object
+      required:
+      - reason
+      title: EngagementCloseIn
+    EngagementCreateIn:
+      properties:
+        code:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Code
+          description: Mã engagement, duy nhất trong khách hàng
+        name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Description
+        fiscal_year:
+          anyOf:
+          - type: integer
+            maximum: 2100.0
+            minimum: 2000.0
+          - type: 'null'
+          title: Fiscal Year
+      type: object
+      required:
+      - code
+      title: EngagementCreateIn
     EngagementCreatedOut:
       properties:
         client_id:
@@ -2365,6 +3060,93 @@ components:
       - client_id
       - engagement_id
       title: EngagementCreatedOut
+    EngagementDetailOut:
+      properties:
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+        fiscal_year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Fiscal Year
+        status:
+          type: string
+          title: Status
+        created_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created By
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+        updated_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Updated By
+        updated_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Updated At
+        closed_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Closed By
+        closed_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Closed At
+        close_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Close Reason
+        my_roles:
+          items:
+            type: string
+          type: array
+          title: My Roles
+        can_manage:
+          type: boolean
+          title: Can Manage
+      type: object
+      required:
+      - client_id
+      - engagement_id
+      - name
+      - description
+      - fiscal_year
+      - status
+      - created_by
+      - created_at
+      - updated_by
+      - updated_at
+      - closed_by
+      - closed_at
+      - close_reason
+      - my_roles
+      - can_manage
+      title: EngagementDetailOut
     EngagementIn:
       properties:
         client_id:
@@ -2375,6 +3157,25 @@ components:
           maxLength: 64
           minLength: 1
           title: Code
+        name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Description
+        fiscal_year:
+          anyOf:
+          - type: integer
+            maximum: 2100.0
+            minimum: 2000.0
+          - type: 'null'
+          title: Fiscal Year
       type: object
       required:
       - client_id
@@ -2390,6 +3191,15 @@ components:
             type: string
           type: array
           title: My Roles
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        status:
+          type: string
+          title: Status
+          default: active
       type: object
       required:
       - engagement_id
@@ -2442,6 +3252,29 @@ components:
       - engagement_id
       - batches
       title: EngagementReviewStatusOut
+    EngagementUpdateIn:
+      properties:
+        name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Description
+        fiscal_year:
+          anyOf:
+          - type: integer
+            maximum: 2100.0
+            minimum: 2000.0
+          - type: 'null'
+          title: Fiscal Year
+      type: object
+      title: EngagementUpdateIn
     ErrorBody:
       properties:
         error_code:
@@ -3135,6 +3968,60 @@ components:
       - username
       - password
       title: PasswordLoginIn
+    PendingApprovalItemOut:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        batch_id:
+          type: string
+          title: Batch Id
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        file_name:
+          type: string
+          title: File Name
+        uploaded_by:
+          type: string
+          title: Uploaded By
+        review_status:
+          type: string
+          title: Review Status
+        reviewed_by:
+          items:
+            type: string
+          type: array
+          title: Reviewed By
+      type: object
+      required:
+      - document_id
+      - batch_id
+      - client_id
+      - engagement_id
+      - file_name
+      - uploaded_by
+      - review_status
+      - reviewed_by
+      title: PendingApprovalItemOut
+    PendingApprovalListOut:
+      properties:
+        total:
+          type: integer
+          title: Total
+        items:
+          items:
+            $ref: '#/components/schemas/PendingApprovalItemOut'
+          type: array
+          title: Items
+      type: object
+      required:
+      - total
+      - items
+      title: PendingApprovalListOut
     PendingDocumentOut:
       properties:
         document_id:
@@ -3308,6 +4195,73 @@ components:
       required:
       - reason
       title: ReadyForReviewIn
+    RejectIn:
+      properties:
+        document_ids:
+          items:
+            type: string
+          type: array
+          maxItems: 500
+          minItems: 1
+          title: Document Ids
+        reason:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Reason
+          description: Bắt buộc; Requester thấy lý do này
+      type: object
+      required:
+      - document_ids
+      - reason
+      title: RejectIn
+    RequesterNoteOut:
+      properties:
+        source:
+          type: string
+          enum:
+          - triage
+          - resubmit
+          title: Source
+        note:
+          type: string
+          title: Note
+        actor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Actor
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+      type: object
+      required:
+      - source
+      - note
+      - actor
+      - created_at
+      title: RequesterNoteOut
+    ResubmitIn:
+      properties:
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Note
+          description: Requester giải thích đã xử lý gì
+        replacement_document_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Replacement Document Id
+          description: Hồ sơ mới (file đã sửa) do chính Requester upload để thay hồ
+            sơ bị trả
+      type: object
+      required:
+      - note
+      title: ResubmitIn
     RetryPolicyOut:
       properties:
         default_max_attempts:
@@ -3367,6 +4321,30 @@ components:
       - to
       - reason
       title: ReturnIn
+    ReturnNoteOut:
+      properties:
+        source:
+          type: string
+          title: Source
+          description: manager | reviewer
+        reason:
+          type: string
+          title: Reason
+        actor:
+          type: string
+          title: Actor
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+      type: object
+      required:
+      - source
+      - reason
+      - actor
+      - created_at
+      title: ReturnNoteOut
     ReviewChangeOut:
       properties:
         id:
@@ -3455,6 +4433,18 @@ components:
           - type: string
           - type: 'null'
           title: Review Status
+        requester_notes:
+          items:
+            $ref: '#/components/schemas/RequesterNoteOut'
+          type: array
+          title: Requester Notes
+          description: 'Ghi chú của Requester: lúc tiếp nhận và lúc gửi lại'
+        flagged_fields:
+          items:
+            type: string
+          type: array
+          title: Flagged Fields
+          description: Các trường Requester đánh dấu cần kiểm tra
         extraction_run_id:
           anyOf:
           - type: string
@@ -3513,6 +4503,8 @@ components:
       - triage_at
       - review_queue
       - review_status
+      - requester_notes
+      - flagged_fields
       - extraction_run_id
       - extraction_status
       - document_type
@@ -3537,11 +4529,19 @@ components:
           - type: string
           - type: 'null'
           title: Raw Value
+          description: Chuỗi đọc được từ chứng từ (XML / OCR), không bao giờ bị ghi
+            đè
         normalized_value:
           anyOf:
           - type: string
           - type: 'null'
           title: Normalized Value
+        original_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Original Value
+          description: Giá trị trích xuất ban đầu (đã chuẩn hóa), trước mọi lần sửa
         corrected_value:
           anyOf:
           - type: string
@@ -3562,6 +4562,22 @@ components:
           - type: string
           - type: 'null'
           title: Corrected At
+        correction_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Correction Reason
+        value_kind:
+          type: string
+          title: Value Kind
+          description: 'decimal | date | tax_id | code | text: kiểu được kiểm khi
+            Reviewer sửa'
+        requester_issue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Requester Issue
+          description: Lý do Requester đánh dấu trường này sai lúc tiếp nhận
         confidence:
           anyOf:
           - type: number
@@ -3585,10 +4601,14 @@ components:
       - field_name
       - raw_value
       - normalized_value
+      - original_value
       - corrected_value
       - effective_value
       - corrected_by
       - corrected_at
+      - correction_reason
+      - value_kind
+      - requester_issue
       - confidence
       - field_status
       - extraction_method
@@ -3822,6 +4842,45 @@ components:
       required:
       - outcome
       title: SubmitReviewIn
+    SystemAuditOut:
+      properties:
+        id:
+          type: string
+          title: Id
+        actor:
+          type: string
+          title: Actor
+        target_user_id:
+          type: string
+          title: Target User Id
+        action:
+          type: string
+          title: Action
+        outcome:
+          type: string
+          title: Outcome
+        correlation_id:
+          type: string
+          title: Correlation Id
+        details:
+          additionalProperties: true
+          type: object
+          title: Details
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - actor
+      - target_user_id
+      - action
+      - outcome
+      - correlation_id
+      - details
+      - created_at
+      title: SystemAuditOut
     TaxEntityIn:
       properties:
         tax_id:
@@ -3924,6 +4983,67 @@ components:
       required:
       - decision
       title: TriageIn
+    UserCreate:
+      properties:
+        user_id:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: User Id
+        display_name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Display Name
+        password:
+          anyOf:
+          - type: string
+            format: password
+            writeOnly: true
+          - type: 'null'
+          title: Password
+        role:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Role
+        client_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+        engagement_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Engagement Id
+      additionalProperties: false
+      type: object
+      required:
+      - user_id
+      title: UserCreate
+    UserStatus:
+      properties:
+        is_active:
+          type: boolean
+          title: Is Active
+      additionalProperties: false
+      type: object
+      required:
+      - is_active
+      title: UserStatus
+    UserUpdate:
+      properties:
+        display_name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Display Name
+      additionalProperties: false
+      type: object
+      title: UserUpdate
     ValidationError:
       properties:
         loc:

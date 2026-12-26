@@ -12,6 +12,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.models import UserSystemRole
+from app.system_audit import commit_system_audit
 
 
 def main() -> None:
@@ -36,7 +37,9 @@ def main() -> None:
         else:
             db.add(UserSystemRole(user_id=args.user_id, role="administrator", granted_by=args.granted_by))
             print(f"Đã cấp administrator cho {args.user_id}.")
-        db.commit()
+        commit_system_audit(db, actor=args.granted_by, target=args.user_id,
+                            action="system_role_revoked" if args.revoke else "system_role_granted",
+                            role="administrator")
 
 
 if __name__ == "__main__":
