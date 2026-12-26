@@ -61,6 +61,12 @@ ID_ROUTES = {
     ("GET", "/exports/{export_id}"): lambda t: ("get", f"/exports/{t['export']}", {}),
     ("GET", "/exports/{export_id}/download"): lambda t: ("get", f"/exports/{t['export']}/download", {}),
     ("POST", "/documents/{document_id}/reprocess"): lambda t: ("post", f"/documents/{t['document']}/reprocess", {}),
+    # G4T-105: EM Reject, Requester xem kết quả và gửi lại
+    ("POST", "/batches/{batch_id}/reject"): lambda t: (
+        "post", f"/batches/{t['batch']}/reject", {"json": {"document_ids": [t["document"]], "reason": "x"}}),
+    ("GET", "/documents/{document_id}/decision"): lambda t: ("get", f"/documents/{t['document']}/decision", {}),
+    ("POST", "/documents/{document_id}/resubmit"): lambda t: (
+        "post", f"/documents/{t['document']}/resubmit", {"json": {"note": "Da bo sung"}}),
     # G4T-106: vòng đời engagement
     ("GET", "/clients/{client_id}/engagements"): lambda t: ("get", f"/clients/{t['client']}/engagements", {}),
     ("POST", "/clients/{client_id}/engagements"): lambda t: (
@@ -83,6 +89,8 @@ OWN_PATH_TESTED_ELSEWHERE = {
     ("DELETE", "/submissions/{submission_id}"): "chỉ xóa upload technical reject của chính người gửi; test riêng",
     ("POST", "/batches/{batch_id}/approve"): "cần hồ sơ đã review; test ở test_approval.py",
     ("POST", "/batches/{batch_id}/return"): "cần hồ sơ đã review; test ở test_approval.py",
+    ("POST", "/batches/{batch_id}/reject"): "cần hồ sơ đã review; test ở test_reject_resubmit.py",
+    ("POST", "/documents/{document_id}/resubmit"): "role requester, hồ sơ bị trả; test ở test_reject_resubmit.py",
 }
 # API nhận client_id + engagement_id trong body.
 BODY_CLIENT_ROUTES = {
@@ -107,6 +115,7 @@ NO_TENANT_ROUTES = {
     ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
     ("GET", "/exports"): "tự giới hạn theo engagement và người tạo Export Job",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
+    ("GET", "/approvals/pending"): "chỉ engagement người gọi có quyền duyệt; test ở test_reject_resubmit.py",
 }
 NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
                   "submission_id": None, "document_id": None}

@@ -8,18 +8,23 @@
 - Trả hồ sơ bắt buộc có lý do: về Reviewer (`RETURNED`, queue NEEDS_CORRECTION) hoặc về Requester
   (`NEEDS_RESUBMISSION`).
 - Mỗi hồ sơ được duyệt / trả có một `approval_records`; audit cho lô và cho từng lần đổi trạng thái hồ sơ.
+- G4T-105: EM Reject (`POST /batches/{id}/reject`, bắt buộc lý do) trả hồ sơ về Requester; Requester xem kết quả
+  và lý do (`GET /documents/{id}/decision`) rồi gửi lại hoặc thay bằng file mới (`POST /documents/{id}/resubmit`).
+  Hồ sơ gửi lại luôn quay về Reviewer trước, không đi thẳng tới EM. Chỉ hồ sơ APPROVED mới export được (G4T-60).
 """
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from . import review
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
-from .authz import DOCUMENT_APPROVE, DOCUMENT_READ, batch_for
+from .authz import DOCUMENT_APPROVE, DOCUMENT_READ, DOCUMENT_TRIAGE, batch_for, document_for, engagement_permissions
 from .db import get_db
 from .domain_models import ApprovalRecord, BatchApproval, ReviewCase, ReviewChange
 from .errors import ApiError
@@ -28,8 +33,13 @@ from .review_api import StatusCountsOut, _batch_scope, _iso, _scoped_counts
 
 router = APIRouter(tags=["approval"])
 
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
+
 # Hồ sơ ngoại lệ: không nằm trong phạm vi duyệt / export, hiển thị cho Manager kèm lý do
-EXCEPTION_STATUSES = (review.NEEDS_RESUBMISSION, review.MANUAL_INVESTIGATION, review.PROCESSING_RETRY)
+EXCEPTION_STATUSES = (review.NEEDS_RESUBMISSION, review.MANUAL_INVESTIGATION, review.PROCESSING_RETRY,
+                      review.SUPERSEDED)
 
 
 class ApproveIn(BaseModel):
@@ -235,51 +245,78 @@ def approve_batch(batch_id: str, body: ApproveIn, db: Session = Depends(get_db),
     return _decision_out(row)
 
 
-@router.post("/batches/{batch_id}/return", response_model=BatchDecisionOut)
-def return_documents(batch_id: str, body: ReturnIn, db: Session = Depends(get_db),
-                     user: User = Depends(current_user)):
-    """Trả hồ sơ đang chờ duyệt về Reviewer (sửa lại) hoặc Requester (gửi lại file). Bắt buộc có lý do."""
-    batch, _ = _approver_batch(db, user, batch_id, "batch_returned")
+class RejectIn(BaseModel):
+    document_ids: list[str] = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=1, max_length=2000, description="Bắt buộc; Requester thấy lý do này")
+
+
+def _send_back(db: Session, user: User, batch: Batch, document_ids: list[str], *, to: str, reason: str,
+               decision: str, action: str) -> BatchDecisionOut:
+    """Trả hồ sơ đang chờ duyệt: `returned` (về Reviewer / Requester) hoặc `rejected` (Reject, về Requester)."""
     docs = _batch_documents(db, batch)
-    ids = list(dict.fromkeys(body.document_ids))
+    ids = list(dict.fromkeys(document_ids))
     for doc_id in ids:
         if doc_id not in docs:
             raise ApiError("not_found", document_id=doc_id)
         if docs[doc_id].review_status != review.WAITING_MANAGER_APPROVAL:
             reject_with_audit(db, ApiError("review_not_allowed", document_id=doc_id), client_id=batch.client_id,
-                              entity_type="batch", entity_id=batch.id, action="batch_returned", actor=user.name,
+                              entity_type="batch", entity_id=batch.id, action=action, actor=user.name,
                               data={"document_id": doc_id})
-    reason = body.reason.strip()
-    if body.to == "reviewer":
+    reason = reason.strip()
+    if not reason:
+        raise ApiError("reason_required")
+    if to == "reviewer":
         queue, status = review.NEEDS_CORRECTION, review.RETURNED
     else:
         queue, status = None, review.NEEDS_RESUBMISSION
-    cid = add_audit(db, client_id=batch.client_id, entity_type="batch", entity_id=batch.id, action="batch_returned",
+    cid = add_audit(db, client_id=batch.client_id, entity_type="batch", entity_id=batch.id, action=action,
                     actor=user.name, data={"engagement_id": batch.engagement_id, "document_ids": ids,
-                                           "to": body.to})
+                                           "to": to, "decision": decision})
     for doc_id in ids:
         doc = docs[doc_id]
-        db.add(ApprovalRecord(client_id=doc.client_id, document_id=doc.id, decision="returned", actor=user.name,
+        db.add(ApprovalRecord(client_id=doc.client_id, document_id=doc.id, decision=decision, actor=user.name,
                               reason=reason))
-        # Expose Manager's return reason in the document review history so Requester / Reviewer
-        # can see why the document was sent back without granting access to the batch approval log.
+        # Lý do của Manager nằm trong lịch sử review của hồ sơ để Requester / Reviewer thấy được, không cần
+        # quyền xem nhật ký duyệt của cả lô.
         case = ReviewCase(client_id=doc.client_id, document_id=doc.id,
-                          status="manager_returned", assigned_to=None)
+                          status="manager_rejected" if decision == "rejected" else "manager_returned",
+                          assigned_to=None)
         db.add(case)
         db.flush()
         db.add(ReviewChange(review_case_id=case.id, extracted_field_id=None, field_name="__manager_note__",
                             old_value=None, new_value=None, reason=reason, actor=user.name))
         review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=queue,
-                                status=status, reason=f"manager_returned_to_{body.to}", correlation_id=cid,
-                                data={"batch_id": batch.id})
+                                status=status, reason=f"manager_{decision}_to_{to}", correlation_id=cid,
+                                data={"batch_id": batch.id, "decision": decision})
     row = BatchApproval(client_id=batch.client_id, batch_id=batch.id, engagement_id=batch.engagement_id,
-                        decision="returned", document_ids=ids, excluded=[], returned_to=body.to, note=reason,
+                        decision=decision, document_ids=ids, excluded=[], returned_to=to, note=reason,
                         actor=user.name, correlation_id=cid)
     db.add(row)
     db.commit()
-    log_audit(action="batch_returned", outcome="success", entity_type="batch", entity_id=batch.id,
-              correlation_id=cid)
+    log_audit(action=action, outcome="success", entity_type="batch", entity_id=batch.id, correlation_id=cid)
     return _decision_out(row)
+
+
+@router.post("/batches/{batch_id}/return", response_model=BatchDecisionOut)
+def return_documents(batch_id: str, body: ReturnIn, db: Session = Depends(get_db),
+                     user: User = Depends(current_user)):
+    """Trả hồ sơ đang chờ duyệt về Reviewer (sửa lại) hoặc Requester (gửi lại file). Bắt buộc có lý do."""
+    batch, _ = _approver_batch(db, user, batch_id, "batch_returned")
+    return _send_back(db, user, batch, body.document_ids, to=body.to, reason=body.reason, decision="returned",
+                      action="batch_returned")
+
+
+@router.post("/batches/{batch_id}/reject", response_model=BatchDecisionOut)
+def reject_documents(batch_id: str, body: RejectIn, db: Session = Depends(get_db),
+                     user: User = Depends(current_user)):
+    """G4T-105: EM từ chối hồ sơ đang chờ duyệt. Bắt buộc lý do; hồ sơ về Requester (NEEDS_RESUBMISSION) kèm lý do.
+
+    Requester xem kết quả ở `GET /documents/{id}/decision` và xử lý lại qua `POST /documents/{id}/resubmit`.
+    Hồ sơ bị từ chối không export được cho tới khi được duyệt lại.
+    """
+    batch, _ = _approver_batch(db, user, batch_id, "batch_rejected")
+    return _send_back(db, user, batch, body.document_ids, to="requester", reason=body.reason,
+                      decision="rejected", action="batch_rejected")
 
 
 @router.get("/batches/{batch_id}/approvals", response_model=list[BatchDecisionOut])
@@ -291,3 +328,201 @@ def list_batch_decisions(batch_id: str, db: Session = Depends(get_db), user: Use
     rows = db.scalars(select(BatchApproval).where(BatchApproval.batch_id == batch.id)
                       .order_by(BatchApproval.created_at, BatchApproval.id)).all()
     return [_decision_out(r) for r in rows]
+
+
+# ---------------------------------------------------------------- G4T-105: EM xem hồ sơ chờ duyệt
+
+class PendingApprovalItemOut(BaseModel):
+    document_id: str
+    batch_id: str
+    client_id: str
+    engagement_id: str
+    file_name: str
+    uploaded_by: str
+    review_status: str
+    reviewed_by: list[str]
+
+
+class PendingApprovalListOut(BaseModel):
+    total: int
+    items: list[PendingApprovalItemOut]
+
+
+@router.get("/approvals/pending", response_model=PendingApprovalListOut)
+def pending_approvals(client_id: str | None = None, engagement_id: str | None = None,
+                      limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+                      db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Hồ sơ Reviewer đã xác nhận (WAITING_MANAGER_APPROVAL) ở mọi engagement người gọi có quyền duyệt."""
+    scopes = [(c, e) for (c, e) in user.engagement_roles
+              if DOCUMENT_APPROVE in engagement_permissions(user, c, e)
+              and (client_id is None or c == client_id) and (engagement_id is None or e == engagement_id)]
+    if not scopes:
+        return PendingApprovalListOut(total=0, items=[])
+    scope = or_(*[and_(Batch.client_id == c, Batch.engagement_id == e) for c, e in scopes])
+    rows_q = (select(Document, Submission.batch_id, Batch.client_id, Batch.engagement_id)
+              .join(Submission, Submission.document_id == Document.id).join(Batch, Batch.id == Submission.batch_id)
+              .where(scope, Document.review_status == review.WAITING_MANAGER_APPROVAL).distinct())
+    total = db.scalar(select(func.count()).select_from(rows_q.subquery())) or 0
+    rows = db.execute(rows_q.order_by(Document.received_at, Document.id, Submission.batch_id)
+                      .limit(limit).offset(offset)).all()
+    items = []
+    for doc, b_id, c_id, e_id in rows:
+        _, reviewers = _people(db, doc.id)
+        items.append(PendingApprovalItemOut(document_id=doc.id, batch_id=b_id, client_id=c_id, engagement_id=e_id,
+                                            file_name=doc.original_name, uploaded_by=doc.uploaded_by,
+                                            review_status=doc.review_status, reviewed_by=sorted(reviewers)))
+    return PendingApprovalListOut(total=total, items=items)
+
+
+# ---------------------------------------------------------------- G4T-105: Requester nhận kết quả và xử lý lại
+
+class DecisionOut(BaseModel):
+    decision: str = Field(description="approved | rejected | returned")
+    reason: str | None
+    actor: str
+    decided_at: str | None
+
+
+class ReturnNoteOut(BaseModel):
+    source: str = Field(description="manager | reviewer")
+    reason: str
+    actor: str
+    created_at: str | None
+
+
+class DocumentDecisionOut(BaseModel):
+    document_id: str
+    review_status: str | None
+    review_queue: str | None
+    latest_decision: DecisionOut | None
+    decisions: list[DecisionOut]
+    return_note: ReturnNoteOut | None = Field(description="Lý do mới nhất hồ sơ bị trả về Requester")
+    superseded_by: str | None
+    can_resubmit: bool
+    can_replace: bool
+
+
+class ResubmitIn(BaseModel):
+    note: str = Field(min_length=1, max_length=2000, description="Requester giải thích đã xử lý gì")
+    replacement_document_id: str | None = Field(
+        default=None, description="Hồ sơ mới (file đã sửa) do chính Requester upload để thay hồ sơ bị trả")
+
+
+def _submitters(db: Session, document_id: str) -> set[str]:
+    return set(db.scalars(select(Submission.actor).where(Submission.document_id == document_id)))
+
+
+def _resubmit_options(db: Session, user: User, doc: Document) -> tuple[bool, bool]:
+    """(gửi lại chính hồ sơ này, thay bằng hồ sơ khác) cho người gọi."""
+    try:
+        document_for(db, user, doc.id, DOCUMENT_TRIAGE)
+    except ApiError:
+        return False, False
+    if user.name not in _submitters(db, doc.id) or doc.review_status != review.NEEDS_RESUBMISSION:
+        return False, False
+    # Requester tự chọn NEEDS_RESUBMISSION lúc tiếp nhận: chỉ thay bằng file mới, không gửi lại chính file cũ.
+    return doc.triage_decision in (review.ACCEPT, review.INVALID), True
+
+
+def _return_note(db: Session, doc: Document) -> ReturnNoteOut | None:
+    row = db.execute(select(ReviewChange, ReviewCase.status).join(ReviewCase, ReviewCase.id == ReviewChange.review_case_id)
+                     .where(ReviewCase.document_id == doc.id, ReviewChange.extracted_field_id.is_(None),
+                            or_(ReviewChange.field_name == "__manager_note__",
+                                and_(ReviewChange.field_name == "__review_note__",
+                                     ReviewCase.status == review.NEEDS_RESUBMISSION.lower())))
+                     .order_by(ReviewChange.created_at.desc(), ReviewChange.id.desc()).limit(1)).first()
+    if row is None:
+        return None
+    change, _ = row
+    return ReturnNoteOut(source="manager" if change.field_name == "__manager_note__" else "reviewer",
+                         reason=change.reason, actor=change.actor, created_at=_iso(change.created_at))
+
+
+def _decision_view(db: Session, user: User, doc: Document) -> DocumentDecisionOut:
+    records = db.scalars(select(ApprovalRecord).where(ApprovalRecord.document_id == doc.id)
+                         .order_by(ApprovalRecord.decided_at, ApprovalRecord.id)).all()
+    decisions = [DecisionOut(decision=r.decision, reason=r.reason, actor=r.actor, decided_at=_iso(r.decided_at))
+                 for r in records]
+    can_resubmit, can_replace = _resubmit_options(db, user, doc)
+    return DocumentDecisionOut(
+        document_id=doc.id, review_status=doc.review_status, review_queue=doc.review_queue,
+        latest_decision=decisions[-1] if decisions else None, decisions=decisions,
+        return_note=_return_note(db, doc) if doc.review_status in (review.NEEDS_RESUBMISSION, review.SUPERSEDED)
+        else None, superseded_by=doc.superseded_by, can_resubmit=can_resubmit, can_replace=can_replace)
+
+
+@router.get("/documents/{document_id}/decision", response_model=DocumentDecisionOut)
+def document_decision(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Kết quả duyệt / từ chối và lý do trả về của một hồ sơ (Requester chỉ thấy hồ sơ mình gửi)."""
+    doc = document_for(db, user, document_id)
+    return _decision_view(db, user, doc)
+
+
+@router.post("/documents/{document_id}/resubmit", response_model=DocumentDecisionOut)
+def resubmit_document(document_id: str, body: ResubmitIn, db: Session = Depends(get_db),
+                      user: User = Depends(current_user)):
+    """Requester xử lý hồ sơ bị trả về (Reject của EM hoặc Reviewer trả về):
+
+    - Không gửi `replacement_document_id`: gửi lại chính hồ sơ này kèm giải thích; hồ sơ về Reviewer
+      (queue NEEDS_CORRECTION) để kiểm tra lại rồi mới tới EM. Không đi thẳng tới EM.
+    - Gửi `replacement_document_id`: hồ sơ cũ thành SUPERSEDED (không review / duyệt / export nữa) và trỏ sang hồ
+      sơ mới; hồ sơ mới đi luồng tiếp nhận bình thường.
+    """
+    doc = document_for(db, user, document_id)
+    action = "document_resubmitted"
+    try:
+        document_for(db, user, document_id, DOCUMENT_TRIAGE)
+        if user.name not in _submitters(db, doc.id) or doc.review_status != review.NEEDS_RESUBMISSION:
+            raise ApiError("resubmit_not_allowed", document_id=doc.id)
+        if body.replacement_document_id is None and doc.triage_decision not in (review.ACCEPT, review.INVALID):
+            raise ApiError("resubmit_not_allowed", document_id=doc.id)
+        replacement = None
+        if body.replacement_document_id is not None:
+            replacement = _replacement_for(db, user, doc, body.replacement_document_id)
+    except ApiError as exc:
+        if exc.code in ("forbidden", "resubmit_not_allowed", "invalid_replacement"):
+            reject_with_audit(db, exc, client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+                              action=action, actor=user.name)
+        raise
+    note = body.note.strip()
+    if not note:
+        raise ApiError("reason_required")
+    cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id, action=action,
+                    actor=user.name, data={"mode": "replace" if replacement else "resubmit",
+                                           "replacement_document_id": replacement.id if replacement else None})
+    case = ReviewCase(client_id=doc.client_id, document_id=doc.id, status="requester_resubmitted", assigned_to=None,
+                      closed_at=_now())
+    db.add(case)
+    db.flush()
+    db.add(ReviewChange(review_case_id=case.id, extracted_field_id=None, field_name="__requester_note__",
+                        old_value=None, new_value=replacement.id if replacement else None, reason=note,
+                        actor=user.name))
+    if replacement is not None:
+        doc.superseded_by = replacement.id
+        review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=None,
+                                status=review.SUPERSEDED, reason="requester_replaced", correlation_id=cid,
+                                data={"replacement_document_id": replacement.id})
+    else:
+        review.set_review_state(db, doc, actor=user.name, action="review_status_changed",
+                                queue=review.NEEDS_CORRECTION, status=review.IN_REVIEW,
+                                reason="requester_resubmitted", correlation_id=cid)
+    db.commit()
+    log_audit(action=action, outcome="success", entity_type="document", entity_id=doc.id, correlation_id=cid)
+    return _decision_view(db, user, doc)
+
+
+def _replacement_for(db: Session, user: User, old: Document, replacement_id: str) -> Document:
+    if replacement_id == old.id:
+        raise ApiError("invalid_replacement", document_id=old.id)
+    try:
+        new = document_for(db, user, replacement_id)
+    except ApiError:
+        raise ApiError("invalid_replacement", document_id=old.id) from None
+    old_scopes = set(db.execute(select(Batch.client_id, Batch.engagement_id).join(Submission, Submission.batch_id == Batch.id)
+                                .where(Submission.document_id == old.id, Submission.actor == user.name)).all())
+    new_scopes = set(db.execute(select(Batch.client_id, Batch.engagement_id).join(Submission, Submission.batch_id == Batch.id)
+                                .where(Submission.document_id == new.id, Submission.actor == user.name)).all())
+    if (not old_scopes & new_scopes or new.review_status in review.LOCKED_REVIEW_STATUSES
+            or new.superseded_by is not None):
+        raise ApiError("invalid_replacement", document_id=old.id)
+    return new

@@ -429,7 +429,7 @@ class BatchApproval(Base):
             ["batches.id", "batches.client_id"],
             name="fk_batch_approvals_batch_client",
         ),
-        CheckConstraint("decision IN ('approved', 'returned')", name="ck_batch_approvals_decision"),
+        CheckConstraint("decision IN ('approved', 'returned', 'rejected')", name="ck_batch_approvals_decision"),
         Index("ix_batch_approvals_batch_created", "batch_id", "created_at"),
     )
 
