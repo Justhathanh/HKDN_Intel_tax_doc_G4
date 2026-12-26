@@ -247,7 +247,8 @@ _PIT_TAXABLE_INCOME_RE = re.compile(
     re.IGNORECASE,
 )
 _PIT_TAX_WITHHELD_RE = re.compile(
-    r"(?:số\\s+)?(?:thuế\\s+(?:tncn\\s+)?)?(?:đã\\s+)?khấu\\s+trừ\\s*(?:thuế\\s+tncn)?\\s*[:\\-]?\\s*([0-9.,\\s]+(?:vnđ|vnd|đ|₫)?)",
+    r"(?:số\\s+tiền\\s+(?:thuế\\s+)?(?:tncn\\s+)?(?:đã\\s+)?khấu\\s+trừ|"
+    r"thuế\\s+(?:tncn\\s+)?(?:đã\\s+)?khấu\\s+trừ)\\s*[:\\-]?\\s*([0-9.,\\s]+(?:vnđ|vnd|đ|₫)?)",
     re.IGNORECASE,
 )
 _PIT_INCOME_PERIOD_RE = re.compile(
