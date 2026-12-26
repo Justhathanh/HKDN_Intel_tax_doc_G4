@@ -325,6 +325,26 @@ def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
     changes = db.execute(select(ReviewChange).join(ReviewCase, ReviewCase.id == ReviewChange.review_case_id)
                          .where(ReviewCase.document_id == doc.id)
                          .order_by(ReviewChange.created_at, ReviewChange.id)).scalars().all()
+    job = review.latest_job(db, doc.id)
+    blocked = (
+        summary is None
+        or bool(summary.blocking)
+        or bool(summary.warnings)
+        or summary.document_verdict not in ("passed", "not_checked")
+        or doc.review_queue != review.READY_FOR_REVIEW
+        or doc.triage_decision not in (review.ACCEPT, review.INVALID)
+        or job is None
+        or job.status != review.jobs.JobStatus.SUCCEEDED
+        or run is None
+        or not (
+            run.status == "succeeded"
+            or (
+                run.status == "needs_review"
+                and doc.triage_decision == review.INVALID
+            )
+        )
+        or not any(f.field_name != "page_text" for f in fields)
+    )
     issues = {i["field_name"]: i["reason"] for i in json.loads(doc.triage_field_issues or "[]")}
     notes = []
     if doc.triage_reason:
@@ -723,7 +743,10 @@ def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session 
         job = review.latest_job(db, doc.id)
         fields = review.run_fields(db, run) if run is not None else []
         if (job is None or job.status != review.jobs.JobStatus.SUCCEEDED or run is None
-                or run.status != "succeeded"
+                or (run.status != "succeeded" and not (
+                    run.status == "needs_review"
+                    and doc.triage_decision == review.INVALID
+                ))
                 or not any(field.field_name != "page_text" for field in fields)):
             raise ApiError("review_blocked", document_id=doc.id)
         summary = review.summarize_validation(db, doc, run) if run is not None else None
@@ -758,7 +781,27 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
             _require_requester_decision(doc)
         if body.outcome == review.WAITING_MANAGER_APPROVAL:
             summary = review.summarize_validation(db, doc, run) if run is not None else None
-            if summary is None or summary.blocking or summary.warnings or doc.review_queue != review.READY_FOR_REVIEW:
+            if (
+                summary is None
+                or summary.blocking
+                or summary.warnings
+                or summary.document_verdict not in ("passed", "not_checked")
+                or doc.review_queue != review.READY_FOR_REVIEW
+                or review.latest_job(db, doc.id) is None
+                or review.latest_job(db, doc.id).status != review.jobs.JobStatus.SUCCEEDED
+                or run is None
+                or not (
+                    run.status == "succeeded"
+                    or (
+                        run.status == "needs_review"
+                        and doc.triage_decision == review.INVALID
+                    )
+                )
+                or not any(
+                    field.field_name != "page_text"
+                    for field in review.run_fields(db, run)
+                )
+            ):
                 raise ApiError("review_blocked", document_id=doc.id)
     except ApiError as exc:
         _deny(db, exc, doc, "review_submitted", user)

@@ -467,4 +467,94 @@ def test_original_file_for_reviewer_only_in_scope(api, world):
     assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("req-a2")).status_code == 404
     assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("admin-1")).status_code == 404
     assert api.get(f"/documents/{uuid.uuid4()}/original", headers=bearer("rev-a")).status_code == 404
+
+
+def test_g4t104_unified_verification_queue(api, world):
+    valid = world["doc_req_a"]
+    corrected = world["doc_bad"]
+    batch = world["batch_a1"]
+    headers = bearer("rev-a")
+
+    def queue_ids():
+        response = api.get(
+            "/review-queues/READY_FOR_REVIEW",
+            headers=headers
+        )
+        assert response.status_code == 200
+        return {
+            item["document_id"]
+            for item in response.json()["items"]
+        }
+
+    for doc_id, decision in [
+        (valid, "ACCEPT"),
+        (corrected, "INVALID")
+    ]:
+        body = {"decision": decision}
+        if decision == "INVALID":
+            body["field_issues"] = [{
+                "field_name": "gross_total",
+                "reason": "Incorrect total"
+            }]
+
+        response = api.post(
+            f"/batches/{batch}/documents/{doc_id}/triage",
+            json=body,
+            headers=bearer("req-a")
+        )
+        assert response.status_code == 200, response.text
+
+    assert valid in queue_ids()
+    assert corrected not in queue_ids()
+
+    blocked = api.post(
+        f"/documents/{corrected}/submit-review",
+        json={"outcome": "WAITING_MANAGER_APPROVAL"},
+        headers=headers
+    )
+    assert blocked.status_code == 409
+
+    field_id = _field_id(
+        api, "rev-a", corrected, "gross_total"
+    )
+
+    response = api.patch(
+        f"/documents/{corrected}/fields/{field_id}",
+        json={
+            "value": "49500000",
+            "reason": "Verified against original"
+        },
+        headers=headers
+    )
+    assert response.status_code == 200, response.text
+
+    ready = api.post(
+        f"/documents/{corrected}/ready-for-review",
+        json={"reason": "Verified and corrected"},
+        headers=headers
+    )
+    assert ready.status_code == 200, ready.text
+
+    assert {valid, corrected}.issubset(queue_ids())
+
+    for doc_id in [valid, corrected]:
+        response = api.post(
+            f"/documents/{doc_id}/submit-review",
+            json={"outcome": "WAITING_MANAGER_APPROVAL"},
+            headers=headers
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["review_status"] == (
+            "WAITING_MANAGER_APPROVAL"
+        )
+
+        events = _audits(doc_id, "review_submitted")
+        assert events
+        assert events[-1].after_data["outcome"] == "success"
+        assert events[-1].created_at is not None
+        assert events[-1].correlation_id
+        assert _doc(doc_id).review_status == "WAITING_MANAGER_APPROVAL"
+
+    assert valid not in queue_ids()
+    assert corrected not in queue_ids()
     
