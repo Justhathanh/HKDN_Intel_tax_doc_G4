@@ -85,6 +85,9 @@ _KEYWORDS: dict[DocumentType, tuple[str, ...]] = {
     DocumentType.TAX_NOTICE: (
         "thong bao thue", "thông báo thuế",
         "thong bao nop thue", "thông báo nộp thuế",
+        "thong bao ve viec nop tien thue", "thông báo về việc nộp tiền thuế",
+        "thong bao ve viec nop tien thue va tien cham nop",
+        "thông báo về việc nộp tiền thuế và tiền chậm nộp",
         "thong bao tien cham nop", "thông báo tiền chậm nộp",
         "tax notice",
     ),
