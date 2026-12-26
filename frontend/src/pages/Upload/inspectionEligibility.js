@@ -38,6 +38,14 @@ export function canAcceptInspection(state) {
     Array.isArray(state.warnings) && state.warnings.length === 0);
 }
 
+// INVALID is the Requester's explicit route for extracted data that needs
+// human correction. Backend permits succeeded/needs_review runs with fields;
+// unlike ACCEPT, validation blockers/warnings must not disable this route.
+export function canMarkInvalid(state) {
+  return Boolean(READY_RUNS.has(state?.extraction_status) &&
+    hasStructuredFields(state));
+}
+
 export function shouldPollInspection(item, state, userId) {
   if (!ownsAcceptedSubmission(item, userId)) return false;
   if ([401, 403, 404].includes(state?.unavailableStatus) ||
