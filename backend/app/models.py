@@ -278,6 +278,9 @@ class Document(Base):
     review_status: Mapped[str | None] = mapped_column(String(32))
     # G4T-105: Requester thay hồ sơ bị trả bằng file mới; hồ sơ cũ SUPERSEDED, trỏ tới hồ sơ thay thế
     superseded_by: Mapped[str | None] = mapped_column(String(36))
+    # G4T-103: các trường Requester đánh dấu sai lúc tiếp nhận [{field_name, reason}], để Reviewer thấy theo từng trường
+    # Lưu dạng chuỗi JSON (Text): cột json của PostgreSQL không so sánh được nên làm hỏng SELECT DISTINCT documents.
+    triage_field_issues: Mapped[str | None] = mapped_column(Text)
 
 
 class Submission(Base):

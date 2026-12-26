@@ -44,19 +44,24 @@ ERRORS: dict[str, tuple[int, str]] = {
     "reason_required": (422, "Cần ghi lý do."),
     "resubmit_not_allowed": (409, "Chỉ gửi lại được hồ sơ do chính bạn gửi và đang bị trả về (NEEDS_RESUBMISSION)."),
     "invalid_replacement": (409, "Hồ sơ thay thế phải do chính bạn gửi, cùng khách hàng và engagement, chưa bị thay thế hay duyệt."),
+    "invalid_field_value": (422, "Giá trị không đúng kiểu dữ liệu của trường; xem `details`."),
     "invalid_role": (400, "Role không hợp lệ. Chỉ nhận requester, reviewer, engagement_manager."),
 }
 
 
 class ApiError(Exception):
-    def __init__(self, code: str, submission_id: str | None = None, document_id: str | None = None):
+    def __init__(self, code: str, submission_id: str | None = None, document_id: str | None = None,
+                 details: dict | None = None):
         self.code, self.submission_id, self.document_id = code, submission_id, document_id
+        self.details = details  # G4T-103: chỉ có ở lỗi cần chỉ rõ trường (invalid_field_value)
         self.correlation_id: str | None = None  # đặt khi lỗi đã được ghi audit (G4T-95)
 
 
 async def api_error_handler(_: Request, exc: ApiError) -> JSONResponse:
     status, message = ERRORS[exc.code]
     headers = {"X-Correlation-ID": exc.correlation_id} if exc.correlation_id else None
-    return JSONResponse(status_code=status, headers=headers, content={
-        "error_code": exc.code, "message": message,
-        "submission_id": exc.submission_id, "document_id": exc.document_id})
+    content = {"error_code": exc.code, "message": message,
+               "submission_id": exc.submission_id, "document_id": exc.document_id}
+    if exc.details:
+        content["details"] = exc.details
+    return JSONResponse(status_code=status, headers=headers, content=content)

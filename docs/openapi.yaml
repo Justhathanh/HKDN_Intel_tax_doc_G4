@@ -3923,6 +3923,34 @@ components:
       - document_ids
       - reason
       title: RejectIn
+    RequesterNoteOut:
+      properties:
+        source:
+          type: string
+          enum:
+          - triage
+          - resubmit
+          title: Source
+        note:
+          type: string
+          title: Note
+        actor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Actor
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+      type: object
+      required:
+      - source
+      - note
+      - actor
+      - created_at
+      title: RequesterNoteOut
     ResubmitIn:
       properties:
         note:
@@ -4113,6 +4141,18 @@ components:
           - type: string
           - type: 'null'
           title: Review Status
+        requester_notes:
+          items:
+            $ref: '#/components/schemas/RequesterNoteOut'
+          type: array
+          title: Requester Notes
+          description: 'Ghi chú của Requester: lúc tiếp nhận và lúc gửi lại'
+        flagged_fields:
+          items:
+            type: string
+          type: array
+          title: Flagged Fields
+          description: Các trường Requester đánh dấu cần kiểm tra
         extraction_run_id:
           anyOf:
           - type: string
@@ -4171,6 +4211,8 @@ components:
       - triage_at
       - review_queue
       - review_status
+      - requester_notes
+      - flagged_fields
       - extraction_run_id
       - extraction_status
       - document_type
@@ -4195,11 +4237,19 @@ components:
           - type: string
           - type: 'null'
           title: Raw Value
+          description: Chuỗi đọc được từ chứng từ (XML / OCR), không bao giờ bị ghi
+            đè
         normalized_value:
           anyOf:
           - type: string
           - type: 'null'
           title: Normalized Value
+        original_value:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Original Value
+          description: Giá trị trích xuất ban đầu (đã chuẩn hóa), trước mọi lần sửa
         corrected_value:
           anyOf:
           - type: string
@@ -4220,6 +4270,22 @@ components:
           - type: string
           - type: 'null'
           title: Corrected At
+        correction_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Correction Reason
+        value_kind:
+          type: string
+          title: Value Kind
+          description: 'decimal | date | tax_id | code | text: kiểu được kiểm khi
+            Reviewer sửa'
+        requester_issue:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Requester Issue
+          description: Lý do Requester đánh dấu trường này sai lúc tiếp nhận
         confidence:
           anyOf:
           - type: number
@@ -4243,10 +4309,14 @@ components:
       - field_name
       - raw_value
       - normalized_value
+      - original_value
       - corrected_value
       - effective_value
       - corrected_by
       - corrected_at
+      - correction_reason
+      - value_kind
+      - requester_issue
       - confidence
       - field_status
       - extraction_method
