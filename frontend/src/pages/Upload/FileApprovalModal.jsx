@@ -7,6 +7,8 @@ import {
   requesterScope, deleteRejectedSubmission,
 } from "../../services/triageService";
 import "../../styles/fileApprovalModal.css";
+import { canSelectInspection, canAcceptInspection, shouldPollInspection } from "./inspectionEligibility.js";
+import { prepareOriginalPreview } from "./originalPreview.js";
 
 const labels = {
   tax_invoice: "Hóa đơn GTGT", sales_invoice: "Hóa đơn bán hàng",
@@ -167,28 +169,13 @@ function OriginalPreview({ document }) {
       try {
         const blob = await fetchOriginal(document.document_id, controller.signal);
         if (controller.signal.aborted) return;
-        let previewBlob = blob;
-        const responseMime = blob.type.split(";")[0].toLowerCase();
-        if (responseMime !== mime) {
-          // Original endpoint intentionally serves application/octet-stream as an attachment.
-          // Re-type only after verifying the PDF signature; never trust the filename alone.
-          if (mime === "application/pdf" && responseMime === "application/octet-stream") {
-            const bytes = new Uint8Array(await blob.arrayBuffer());
-            const header = new TextDecoder("ascii").decode(bytes.subarray(0, Math.min(bytes.length, 1024)));
-            if (!header.includes("%PDF-")) {
-              throw new Error("Nội dung file không có chữ ký PDF hợp lệ. Không hiển thị bản xem trước.");
-            }
-            previewBlob = new Blob([bytes], { type: "application/pdf" });
-          } else {
-            throw new Error("Kiểu dữ liệu file gốc không khớp. Không hiển thị bản xem trước.");
-          }
-        }
-        if (mime.endsWith("/xml")) {
-          const content = await previewBlob.text();
-          if (!controller.signal.aborted) setPreview({ mime, content });
+        const prepared = await prepareOriginalPreview(blob, mime);
+        if (controller.signal.aborted) return;
+        if (prepared.content != null) {
+          setPreview({ mime: prepared.mime, content: prepared.content });
         } else {
-          url = URL.createObjectURL(previewBlob);
-          setPreview({ mime, url });
+          url = URL.createObjectURL(prepared.blob);
+          setPreview({ mime: prepared.mime, url });
         }
       } catch (err) {
         if (!controller.signal.aborted) setError(err.message);
@@ -225,7 +212,6 @@ export default function FileApprovalModal({
   const [selected, setSelected] = useState("");
   const [selectedDocuments, setSelectedDocuments] = useState([]);
   const [states, setStates] = useState({});
-  const [detail, setDetail] = useState(null);
   const [document, setDocument] = useState(null);
   const [jobs, setJobs] = useState([]);
   const [decision, setDecision] = useState("ACCEPT");
@@ -260,7 +246,7 @@ export default function FileApprovalModal({
         for (let i = 0; i < ids.length && active; i += 6) {
           await Promise.all(ids.slice(i, i + 6).map(async (id) => {
             try { next[id] = await getInspectionState(id); }
-            catch (err) { next[id] = { unavailable: err.message }; }
+            catch (err) { next[id] = { unavailable: err.message, unavailableStatus: err.status }; }
           }));
         }
         if (active) {
@@ -287,37 +273,61 @@ export default function FileApprovalModal({
     return () => { active = false; };
   }, [batchId, initialDocumentId, initialSubmissionId, revision]);
 
+  // Poll only pending, owned, accepted submissions. Do not reload the
+  // modal/preview or reset a Requester's in-progress decision during polling.
+  useEffect(() => {
+    if (loading || busy || !manifest) return;
+    const ids = [...new Set((manifest.items || [])
+      .filter((item) => shouldPollInspection(item, states[item.document_id], me?.user_id))
+      .map((item) => item.document_id))];
+    if (!ids.length) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      const next = {};
+      for (let i = 0; i < ids.length && active; i += 6) {
+        await Promise.all(ids.slice(i, i + 6).map(async (id) => {
+          try {
+            const state = await getInspectionState(id);
+            if (state?.document_id === id) next[id] = state;
+          } catch (err) {
+            // Fail closed on read denial and retry transient errors next poll.
+            next[id] = { unavailable: err.message, unavailableStatus: err.status };
+          }
+        }));
+      }
+      if (active) setStates((current) => ({ ...current, ...next }));
+    }, 3000);
+    return () => { active = false; clearTimeout(timer); };
+  }, [manifest, states, me?.user_id, loading, busy]);
+
   const pendingRows = (manifest?.items || []).filter((item) =>
     !item.document_id || !states[item.document_id]?.triage_decision
   );
   const row = pendingRows.find((item) => item.submission_id === selected);
   const documentId = row?.document_id;
+  const selectedState = states[documentId];
+  const detail = selectedState?.document_id === documentId && !selectedState?.unavailable
+    ? selectedState : null;
+
+  // Preview and job history have a separate lifecycle; the review data is
+  // always derived from the same live state used for checkbox eligibility.
   useEffect(() => {
     let active = true;
-    setDocument(null); setDetail(null); setJobs([]); setDetailError("");
+    setDocument(null); setJobs([]); setDetailError("");
     setDecision("ACCEPT"); setReason(""); setFieldIssues({});
     if (!documentId) { setDetailLoading(false); return; }
+    const old = states[documentId]?.triage_decision;
+    const fallback = states[documentId]?.extraction_status === "needs_review" ? "INVALID" : "ACCEPT";
+    setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : fallback);
+    setReason(states[documentId]?.triage_reason || "");
     setDetailLoading(true);
     Promise.allSettled([
-      getInspectionDocument(documentId), getInspectionState(documentId), getInspectionJobs(documentId),
-    ]).then(([doc, review, history]) => {
+      getInspectionDocument(documentId), getInspectionJobs(documentId),
+    ]).then(([doc, history]) => {
       if (!active) return;
       if (doc.status === "fulfilled" && doc.value.document_id === documentId) setDocument(doc.value);
-      if (review.status === "fulfilled" && review.value.document_id === documentId) {
-        setDetail(review.value);
-        const old = review.value.triage_decision;
-        const fallback = review.value.document_type === "unknown"
-          ? "IRRELEVANT"
-          : (review.value.extraction_status === "needs_review" ||
-             review.value.blocking?.length ||
-             review.value.warnings?.length)
-            ? "INVALID"
-            : "ACCEPT";
-        setDecision(TRIAGE_OPTIONS.some(([key]) => key === old) ? old : fallback);
-        setReason(review.value.triage_reason || "");
-      }
       if (history.status === "fulfilled") setJobs(history.value?.items || []);
-      const failed = [doc, review, history].filter((r) => r.status === "rejected");
+      const failed = [doc, history].filter((r) => r.status === "rejected");
       if (failed.length) setDetailError(failed.map((r) => r.reason?.message || "API lỗi").join(" • "));
       setDetailLoading(false);
     });
@@ -326,24 +336,8 @@ export default function FileApprovalModal({
 
   const scope = requesterScope(me, batch);
   const owned = row?.outcome === "accepted" && row?.uploaded_by === me?.user_id;
-  const hasStructuredFields = (state) =>
-    Boolean(state?.fields?.some((field) => field.field_name !== "page_text"));
-  const canMarkInvalid = (state) =>
-    Boolean(state?.document_type && state.document_type !== "unknown" && hasStructuredFields(state));
-  const canAccept = (state) =>
-    Boolean(
-      state?.extraction_status === "succeeded" &&
-      canMarkInvalid(state) &&
-      !(state?.blocking?.length) &&
-      !(state?.warnings?.length)
-    );
-  const selectableRows = (manifest?.items || []).filter((item) => {
-    const state = states[item.document_id];
-    const extractionReady = ["succeeded", "needs_review"].includes(state?.extraction_status);
-    return Boolean(item.document_id && item.outcome === "accepted" && item.uploaded_by === me?.user_id &&
-      state && !state.unavailable && extractionReady && !state.triage_decision && !locked.has(state.review_status) &&
-      state.status !== "quarantined");
-  });
+  const selectableRows = (manifest?.items || []).filter((item) =>
+    canSelectInspection(item, states[item.document_id], me?.user_id, Boolean(scope)));
   const selectableIds = new Set(selectableRows.map((item) => item.document_id));
   const selectedRows = selectedDocuments.filter((id) => selectableIds.has(id))
     .map((id) => selectableRows.find((item) => item.document_id === id)).filter(Boolean);
@@ -360,7 +354,10 @@ export default function FileApprovalModal({
   );
   const canOpenTriage = Boolean(scope && selectedDocuments.length > 0 &&
     selectedRows.length === selectedDocuments.length && !loading && !detailLoading && !busy);
-  const canTriage = canOpenTriage && acceptSelectionValid && invalidSelectionValid;
+  const canAcceptSelected = selectedRows.length > 0 && selectedRows.every((item) =>
+    canAcceptInspection(states[item.document_id]));
+  const canTriage = canOpenTriage && invalidSelectionValid &&
+    (decision !== "ACCEPT" || canAcceptSelected);
   const returnNote = ["NEEDS_RESUBMISSION", "RETURNED"].includes(detail?.review_status)
     ? [...(detail.changes || [])].reverse().find((change) =>
         ["__manager_note__", "__review_note__"].includes(change.field_name))?.reason
@@ -434,11 +431,11 @@ export default function FileApprovalModal({
           <h3>Chứng từ chưa xử lý ({pendingRows.length})</h3>
           {pendingRows.map((item) => {
             const state = states[item.document_id];
-            const selectable = selectableIds.has(item.document_id);
+            const selectable = canSelectInspection(item, state, me?.user_id, Boolean(scope));
             return (
               <div key={item.submission_id} className="g97-file-row">
                 <label className="g97-file-checkbox" title="Chọn chứng từ để áp dụng quyết định">
-                  <input type="checkbox" checked={selectedDocuments.includes(item.document_id)}
+                  <input type="checkbox" checked={selectable && selectedDocuments.includes(item.document_id)}
                     disabled={!selectable || busy}
                     onChange={(event) => setSelectedDocuments((current) => event.target.checked
                       ? [...new Set([...current, item.document_id])]
@@ -519,6 +516,7 @@ export default function FileApprovalModal({
               </div>
             )}
             {detailError && <p role="alert" className="g97-error">{detailError}</p>}
+            {selectedState?.unavailable && <p role="alert" className="g97-error">{selectedState.unavailable}</p>}
             {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
             {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
             {!!detail?.validations?.some((item) => ["failed", "warning", "not_checked"].includes(item.status)) && (
@@ -527,7 +525,7 @@ export default function FileApprovalModal({
                 <ul>
                   {detail.validations.filter((item) => ["failed", "warning", "not_checked"].includes(item.status))
                     .map((item) => (
-                      <li key={item.id} className={item.status === "failed" ? "g97-error" : "g97-warn"}>
+                      <li key={item.scope + ":" + item.id} className={item.status === "failed" ? "g97-error" : "g97-warn"}>
                         <strong>{item.rule_code}</strong> — {item.message || label(item.status)}
                         {item.details?.expected_value && <span> · Expected: {item.details.expected_value}</span>}
                         {item.details?.actual_value && <span> · Actual: {item.details.actual_value}</span>}
@@ -564,15 +562,15 @@ export default function FileApprovalModal({
                   <select value={decision} onChange={(e) => { setDecision(e.target.value); setFieldIssues({}); setReason(""); }}>
                     {TRIAGE_OPTIONS.map(([key, name]) => (
                       <option key={key} value={key}
-                        disabled={
-                          (key === "ACCEPT" && !selectedRows.every((item) => canAccept(states[item.document_id]))) ||
-                          (key === "INVALID" && (selectedRows.length !== 1 || !canMarkInvalid(states[selectedRows[0]?.document_id])))
-                        }>
+                        disabled={key === "ACCEPT" && !canAcceptSelected}>
                         {name}
                       </option>
                     ))}
                   </select>
                 </label>
+                {decision === "ACCEPT" && !canAcceptSelected && (
+                  <p className="g97-warn">Chứng từ được chọn phải trích xuất thành công và không còn blocking/cảnh báo để xác nhận tiếp nhận.</p>
+                )}
                 {decision === "INVALID" ? (
                   <>
                     <p>Chọn đúng các trường bị trích xuất sai. Mỗi trường cần có lý do để Reviewer biết nội dung cần sửa.</p>
