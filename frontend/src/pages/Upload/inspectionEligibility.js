@@ -1,6 +1,7 @@
 // These are UI guards, not replacements for the Backend triage authorization.
 const READY_RUNS = new Set(["succeeded", "needs_review"]);
 const LOCKED_REVIEWS = new Set(["WAITING_MANAGER_APPROVAL", "APPROVED", "SUPERSEDED"]);
+const STOP_POLLING_DOCUMENTS = new Set(["quarantined", "rejected", "failed", "approved", "superseded"]);
 
 export function ownsAcceptedSubmission(item, userId) {
   return Boolean(userId && item?.document_id && item.outcome === "accepted" &&
@@ -49,7 +50,7 @@ export function shouldPollInspection(item, state, userId) {
   if (!ownsAcceptedSubmission(item, userId)) return false;
   if ([401, 403, 404].includes(state?.unavailableStatus) ||
       state?.triage_decision || LOCKED_REVIEWS.has(state?.review_status) ||
-      TERMINAL_DOCUMENTS.has(state?.status)) return false;
+      STOP_POLLING_DOCUMENTS.has(state?.status)) return false;
   return !state?.extraction_status ||
     ["received", "queued", "running", "processing", "needs_ocr"].includes(state.extraction_status);
 }
