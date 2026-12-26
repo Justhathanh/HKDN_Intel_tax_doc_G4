@@ -25,6 +25,7 @@ import Review from "../pages/Review/Review";
 import ManagerApproval from "../pages/Approval/ManagerApproval";
 import Exports from "../pages/Exports/Exports";
 import Engagements from "../pages/Engagements/Engagements";
+import AdminUsers from "../pages/AdminUsers/AdminUsers";
 import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
 import ClassificationPanel from "../pages/DocumentDetail/ClassificationPanel";
@@ -1769,6 +1770,8 @@ function Portal() {
                     <Exports me={auth.me} />
                   ) : id === "engagements" ? (
                     <Engagements me={auth.me} />
+                  ) : id === "permissions" ? (
+                    <AdminUsers me={auth.me} />
                   ) : (
                     <Placeholder title={pages[id]} />
                   )

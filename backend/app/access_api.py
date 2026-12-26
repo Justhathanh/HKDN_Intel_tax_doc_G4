@@ -39,6 +39,7 @@ from .models import (
     UserEngagementRole,
     UserSystemRole,
     UserCredential,
+    UserAccount,
 )
 from .passwords import verify_password, verify_dummy_password
 router = APIRouter()
@@ -175,6 +176,7 @@ def password_login(
         verify_dummy_password(body.password)
         raise ApiError("invalid_credentials")
 
+    account = db.get(UserAccount, username)
     now = datetime.now(timezone.utc)
 
     locked_until = credential.locked_until
@@ -186,6 +188,7 @@ def password_login(
 
     if (
         not credential.is_active
+        or (account is not None and not account.is_active)
         or (locked_until is not None and locked_until > now)
         or not password_ok
     ):
@@ -225,7 +228,7 @@ def password_login(
     db.commit()
 
     return TokenOut(
-        access_token=issue_dev_token(username, DEV_TOKEN_TTL_MINUTES),
+        access_token=issue_dev_token(username, DEV_TOKEN_TTL_MINUTES, token_version=account.token_version if account else 0),
         expires_in=DEV_TOKEN_TTL_MINUTES * 60,
     )
 
@@ -268,8 +271,12 @@ def dev_token(
     if not (has_system_role or has_engagement_role):
         raise ApiError("forbidden")
 
+    account = db.get(UserAccount, user_id)
+    credential = db.get(UserCredential, user_id)
+    if (account and not account.is_active) or (credential and not credential.is_active):
+        raise ApiError("forbidden")
     return TokenOut(
-        access_token=issue_dev_token(user_id, DEV_TOKEN_TTL_MINUTES),
+        access_token=issue_dev_token(user_id, DEV_TOKEN_TTL_MINUTES, token_version=account.token_version if account else 0),
         expires_in=DEV_TOKEN_TTL_MINUTES * 60,
     )
 
@@ -385,6 +392,13 @@ def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db),
         raise ApiError("invalid_role")
     if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
         raise ApiError("not_found")
+    # System administrators must not assign business permissions to themselves.
+    if user_id == user.name:
+        reject_with_audit(db, ApiError("forbidden"), **audit)
+    account = db.get(UserAccount, user_id)
+    credential = db.get(UserCredential, user_id)
+    if (account and not account.is_active) or (credential and not credential.is_active):
+        reject_with_audit(db, ApiError("forbidden"), **audit)
     grant = UserEngagementRole(user_id=user_id, client_id=body.client_id,
                                engagement_id=body.engagement_id, role=body.role, granted_by=user.name)
     db.add(grant)
