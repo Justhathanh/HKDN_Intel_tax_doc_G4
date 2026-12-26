@@ -60,6 +60,7 @@ def test_classify_all_eight_dataset_document_types():
         ("HÓA ĐƠN THAY THẾ", DocumentType.REPLACEMENT_INVOICE),
         ("GIẤY NỘP TIỀN VÀO NGÂN SÁCH NHÀ NƯỚC", DocumentType.STATE_BUDGET_PAYMENT),
         ("THÔNG BÁO THUẾ", DocumentType.TAX_NOTICE),
+        ("THÔNG BÁO VỀ VIỆC NỘP TIỀN THUẾ VÀ TIỀN CHẬM NỘP", DocumentType.TAX_NOTICE),
         ("BIÊN LAI THU PHÍ, LỆ PHÍ", DocumentType.FEE_RECEIPT),
         ("CHỨNG TỪ KHẤU TRỪ THUẾ THU NHẬP CÁ NHÂN", DocumentType.PIT_WITHHOLDING),
     ]
