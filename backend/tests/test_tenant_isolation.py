@@ -61,6 +61,16 @@ ID_ROUTES = {
     ("GET", "/exports/{export_id}"): lambda t: ("get", f"/exports/{t['export']}", {}),
     ("GET", "/exports/{export_id}/download"): lambda t: ("get", f"/exports/{t['export']}/download", {}),
     ("POST", "/documents/{document_id}/reprocess"): lambda t: ("post", f"/documents/{t['document']}/reprocess", {}),
+    # G4T-106: vòng đời engagement
+    ("GET", "/clients/{client_id}/engagements"): lambda t: ("get", f"/clients/{t['client']}/engagements", {}),
+    ("POST", "/clients/{client_id}/engagements"): lambda t: (
+        "post", f"/clients/{t['client']}/engagements", {"json": {"code": "E9", "name": "Quyet toan 2026"}}),
+    ("GET", "/clients/{client_id}/engagements/{engagement_id}"): lambda t: (
+        "get", f"/clients/{t['client']}/engagements/E1", {}),
+    ("PATCH", "/clients/{client_id}/engagements/{engagement_id}"): lambda t: (
+        "patch", f"/clients/{t['client']}/engagements/E1", {"json": {"name": "Ho so thue 2026"}}),
+    ("POST", "/clients/{client_id}/engagements/{engagement_id}/close"): lambda t: (
+        "post", f"/clients/{t['client']}/engagements/E1/close", {"json": {"reason": "Hoan tat ky quyet toan"}}),
 }
 # API mà engagement_manager không phải role thực hiện (Reviewer sửa / gửi), hoặc cần dữ liệu chuẩn bị trước:
 # vẫn test cách ly khách hàng ở trên, còn đường thành công nằm ở file test riêng.

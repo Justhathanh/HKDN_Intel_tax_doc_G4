@@ -34,6 +34,7 @@ _ERROR_OUTCOMES = {
     "forbidden": OUTCOME_DENIED,
     "role_already_granted": OUTCOME_CONFLICT,
     "engagement_exists": OUTCOME_CONFLICT,
+    "engagement_closed": OUTCOME_CONFLICT,
     "job_not_retryable": OUTCOME_CONFLICT,
     "review_not_allowed": OUTCOME_CONFLICT,
     "review_blocked": OUTCOME_CONFLICT,

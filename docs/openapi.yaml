@@ -893,6 +893,195 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /clients/{client_id}/engagements:
+    get:
+      tags:
+      - engagements
+      summary: List Engagements
+      description: Administrator thấy mọi engagement của khách hàng; người khác chỉ
+        thấy engagement mình có role.
+      operationId: list_engagements_clients__client_id__engagements_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Status
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/EngagementDetailOut'
+                title: Response List Engagements Clients  Client Id  Engagements Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - engagements
+      summary: Create Engagement
+      operationId: create_engagement_clients__client_id__engagements_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngagementCreateIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /clients/{client_id}/engagements/{engagement_id}:
+    get:
+      tags:
+      - engagements
+      summary: Get Engagement
+      operationId: get_engagement_clients__client_id__engagements__engagement_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: engagement_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Engagement Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    patch:
+      tags:
+      - engagements
+      summary: Update Engagement
+      description: Chỉ đổi các trường gửi lên; mã engagement và khách hàng không đổi
+        được.
+      operationId: update_engagement_clients__client_id__engagements__engagement_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: engagement_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Engagement Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngagementUpdateIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /clients/{client_id}/engagements/{engagement_id}/close:
+    post:
+      tags:
+      - engagements
+      summary: Close Engagement
+      operationId: close_engagement_clients__client_id__engagements__engagement_id__close_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: client_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Client Id
+      - name: engagement_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Engagement Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EngagementCloseIn'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EngagementDetailOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /health:
     get:
       summary: Health
@@ -2277,6 +2466,48 @@ components:
       - roles
       - permissions
       title: EngagementAccessOut
+    EngagementCloseIn:
+      properties:
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Reason
+      type: object
+      required:
+      - reason
+      title: EngagementCloseIn
+    EngagementCreateIn:
+      properties:
+        code:
+          type: string
+          maxLength: 64
+          minLength: 1
+          title: Code
+          description: Mã engagement, duy nhất trong khách hàng
+        name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Description
+        fiscal_year:
+          anyOf:
+          - type: integer
+            maximum: 2100.0
+            minimum: 2000.0
+          - type: 'null'
+          title: Fiscal Year
+      type: object
+      required:
+      - code
+      title: EngagementCreateIn
     EngagementCreatedOut:
       properties:
         client_id:
@@ -2290,6 +2521,93 @@ components:
       - client_id
       - engagement_id
       title: EngagementCreatedOut
+    EngagementDetailOut:
+      properties:
+        client_id:
+          type: string
+          title: Client Id
+        engagement_id:
+          type: string
+          title: Engagement Id
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Description
+        fiscal_year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Fiscal Year
+        status:
+          type: string
+          title: Status
+        created_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created By
+        created_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Created At
+        updated_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Updated By
+        updated_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Updated At
+        closed_by:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Closed By
+        closed_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Closed At
+        close_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Close Reason
+        my_roles:
+          items:
+            type: string
+          type: array
+          title: My Roles
+        can_manage:
+          type: boolean
+          title: Can Manage
+      type: object
+      required:
+      - client_id
+      - engagement_id
+      - name
+      - description
+      - fiscal_year
+      - status
+      - created_by
+      - created_at
+      - updated_by
+      - updated_at
+      - closed_by
+      - closed_at
+      - close_reason
+      - my_roles
+      - can_manage
+      title: EngagementDetailOut
     EngagementIn:
       properties:
         client_id:
@@ -2300,6 +2618,25 @@ components:
           maxLength: 64
           minLength: 1
           title: Code
+        name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Description
+        fiscal_year:
+          anyOf:
+          - type: integer
+            maximum: 2100.0
+            minimum: 2000.0
+          - type: 'null'
+          title: Fiscal Year
       type: object
       required:
       - client_id
@@ -2315,6 +2652,15 @@ components:
             type: string
           type: array
           title: My Roles
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        status:
+          type: string
+          title: Status
+          default: active
       type: object
       required:
       - engagement_id
@@ -2367,6 +2713,29 @@ components:
       - engagement_id
       - batches
       title: EngagementReviewStatusOut
+    EngagementUpdateIn:
+      properties:
+        name:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          title: Name
+        description:
+          anyOf:
+          - type: string
+            maxLength: 2000
+          - type: 'null'
+          title: Description
+        fiscal_year:
+          anyOf:
+          - type: integer
+            maximum: 2100.0
+            minimum: 2000.0
+          - type: 'null'
+          title: Fiscal Year
+      type: object
+      title: EngagementUpdateIn
     ErrorBody:
       properties:
         error_code:
