@@ -569,3 +569,29 @@ def test_workflow_history_is_scoped_to_the_actor_and_role(api, world):
     assert api.get("/workflow-history", headers=bearer("rev-a-e2")).json()["items"] == []
     assert api.get("/workflow-history", headers=bearer("mgr-a-e2")).json()["items"] == []
     assert api.get("/workflow-history", headers=bearer(ADMIN)).json()["items"] == []
+
+
+@pytest.mark.parametrize("tax_id", [
+    "123456789", "12345678901", "1234567890-000", "1234567890-1000",
+    "12A4567890", "1234567890  ",
+])
+def test_admin_rejects_invalid_client_tax_ids(api, world, tax_id):
+    response = api.post("/clients", json={"name": "Invalid Tax ID", "tax_id": tax_id},
+                        headers=bearer(ADMIN))
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("tax_id", ["0312345678", "0312345678-001", "0000000001"])
+def test_admin_accepts_current_client_tax_id_formats(api, world, tax_id):
+    response = api.post("/clients", json={"name": "Valid Tax ID", "tax_id": tax_id},
+                        headers=bearer(ADMIN))
+    assert response.status_code == 201, response.text
+    assert response.json()["tax_id"] == tax_id
+
+
+def test_admin_rejects_invalid_tax_entity_tax_id(api, world):
+    client_id = world["client"]["A"]
+    response = api.post(f"/clients/{client_id}/entities",
+                        json={"tax_id": "0312345678-000", "legal_name": "Chi nhanh"},
+                        headers=bearer(ADMIN))
+    assert response.status_code == 422, response.text
