@@ -1312,7 +1312,7 @@ function DocumentsPage({ me, setActiveBatch }) {
   );
 }
 
-function ProcessingHistoryPage({ me }) {
+function ProcessingHistoryPage() {
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -1778,7 +1778,7 @@ function Portal() {
                       setActiveBatch={setActiveBatch}
                     />
                   ) : id === "jobs" ? (
-                    <ProcessingHistoryPage me={auth.me} />
+                    <ProcessingHistoryPage />
                   ) : id === "review" ? (
                     <Review me={auth.me} />
                   ) : id === "approval" ? (
