@@ -132,11 +132,10 @@ export default function AdminUsers({ me }) {
           <label>Tên đăng nhập<input value={form.user_id} maxLength={128} required autoComplete="off" onChange={e => setForm({ ...form, user_id: e.target.value })}/></label>
           <label>Tên hiển thị<input value={form.display_name} maxLength={255} onChange={e => setForm({ ...form, display_name: e.target.value })}/></label>
           {data.auth_mode === "password" && <label>Mật khẩu ban đầu<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={form.password} onChange={e => setForm({ ...form, password: e.target.value })}/></label>}
-          <label>Vai trò ban đầu<select value={form.role} onChange={e => setForm({ ...form, role: e.target.value, client_id:"", engagement_id:"" })}>
-            {roles.map(r => <option key={r} value={r}>{label(r)}</option>)}
-            <option value="">Chưa cấp vai trò</option>
+          <label>Vai trò ban đầu<select required value={form.role} onChange={e => setForm({ ...form, role: e.target.value, client_id:"", engagement_id:"" })}>
+            {roles.filter(r => r !== "administrator").map(r => <option key={r} value={r}>{label(r)}</option>)}
           </select></label>
-          {form.role && <Scope value={form} onChange={setForm} clients={clients}/>}
+          <Scope value={form} onChange={setForm} clients={clients}/>}
           <button type="submit" disabled={busy || loading}>Tạo tài khoản</button>
         </form>
         <p className="muted">Tài khoản nghiệp vụ phải được gán Role và Engagement ngay khi tạo. Administrator hệ thống chỉ được cấp bởi người vận hành qua công cụ được phê duyệt.</p>
