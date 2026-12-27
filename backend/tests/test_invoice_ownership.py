@@ -46,6 +46,22 @@ def test_invoice_for_another_tax_entity_is_rejected_but_visible_to_requester(api
     assert "ownership_mismatch" in manifest.text
     assert api.get(f"/documents/{document_id}", headers=bearer("req-a")).status_code == 200
 
+def test_fee_receipt_ownership_checks_payer_not_public_service_issuer(api):
+    world = build_world(api)
+    with SessionLocal() as db:
+        document = db.get(Document, world["doc_req_a"])
+        entity = db.get(TaxEntity, document.entity_id)
+        issuer = SimpleNamespace(field_status="present", normalized_value="9900000003", confidence=None)
+        wrong_payer = SimpleNamespace(field_status="present", normalized_value="9922223333", confidence=None)
+        matching_payer = SimpleNamespace(field_status="present", normalized_value=entity.tax_id, confidence=None)
+
+        with pytest.raises(JobError, match="ownership_mismatch"):
+            assert_document_ownership(db, document, "fee_receipt", issuer, wrong_payer)
+
+        # The public-service issuer is not the assigned company; the payer is.
+        assert_document_ownership(db, document, "fee_receipt", issuer, matching_payer)
+
+
 def test_conflicting_mst_evidence_is_preserved_for_review_not_rejected(api):
     world = build_world(api)
     with SessionLocal() as db:
