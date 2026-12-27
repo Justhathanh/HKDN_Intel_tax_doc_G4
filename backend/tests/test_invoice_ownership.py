@@ -9,14 +9,14 @@ from app.db import SessionLocal
 from app.domain_models import ExtractedField, ExtractionRun, TaxEntity
 from app.jobs import JobError
 from app.models import Document, Submission
-from app.ownership import assert_invoice_ownership
+from app.ownership import assert_document_ownership, assert_invoice_ownership
 from app import extraction
 from app.extraction import _requires_invoice_ownership
 from app.worker import process_one
 from tests.authz_world import INVOICE_2, bearer, build_world, invoice, upload
 
 
-def test_invoice_for_another_tax_entity_leaves_no_tenant_visible_record(api):
+def test_invoice_for_another_tax_entity_is_rejected_but_visible_to_requester(api):
     world = build_world(api)
     response = upload(api, "req-a", world["batch_a1"], INVOICE_2, invoice(INVOICE_2))
     assert response.status_code == 201, response.text
@@ -27,17 +27,24 @@ def test_invoice_for_another_tax_entity_leaves_no_tenant_visible_record(api):
     with SessionLocal() as db:
         document = db.get(Document, document_id)
         assert document.status == "rejected"
-        assert db.scalar(select(Submission.id).where(Submission.document_id == document_id)) is None
-        assert db.scalar(select(ExtractionRun.id).where(ExtractionRun.document_id == document_id)) is None
+        assert document.triage_decision == "IRRELEVANT"
+        assert document.triage_reason == "ownership_mismatch"
+        submission = db.scalar(select(Submission).where(Submission.document_id == document_id))
+        assert submission is not None
+        assert (submission.outcome, submission.reason) == ("rejected", "ownership_mismatch")
+        assert db.scalar(select(ExtractionRun.id).where(ExtractionRun.document_id == document_id)) is not None
         assert db.scalar(select(ExtractedField.id).where(ExtractedField.extraction_run_id.in_(
             select(ExtractionRun.id).where(ExtractionRun.document_id == document_id)
-        ))) is None
+        ))) is not None
+        assert document.review_queue is None
+        assert document.review_status is None
 
-    # Manifest/history APIs cannot reveal the filename or document after the ownership rejection.
+    # Requester retains the rejected receipt and can see why it was not accepted.
     manifest = api.get(f"/batches/{world['batch_a1']}/manifest", headers=bearer("req-a"))
     assert manifest.status_code == 200
-    assert document_id not in manifest.text and INVOICE_2 not in manifest.text
-    assert api.get(f"/documents/{document_id}", headers=bearer("req-a")).status_code == 404
+    assert document_id in manifest.text and INVOICE_2 in manifest.text
+    assert "ownership_mismatch" in manifest.text
+    assert api.get(f"/documents/{document_id}", headers=bearer("req-a")).status_code == 200
 
 def test_conflicting_mst_evidence_is_preserved_for_review_not_rejected(api):
     world = build_world(api)
@@ -79,10 +86,10 @@ def test_invoice_document_types_run_invoice_ownership_gate(document_type):
 @pytest.mark.parametrize(
     ("document_type", "ownership_expected"),
     [
-        ("fee_receipt", False),
-        ("state_budget_payment", False),
-        ("tax_notice", False),
-        ("pit_withholding", False),
+        ("fee_receipt", True),
+        ("state_budget_payment", True),
+        ("tax_notice", True),
+        ("pit_withholding", True),
         ("unknown", False),
         ("MIXED", False),
         ("tax_invoice", True),
@@ -91,7 +98,7 @@ def test_invoice_document_types_run_invoice_ownership_gate(document_type):
         ("replacement_invoice", True),
     ],
 )
-def test_pdf_applies_ownership_gate_only_after_invoice_classification(
+def test_pdf_applies_ownership_gate_to_supported_tax_document_types(
     monkeypatch, document_type, ownership_expected
 ):
     page = SimpleNamespace(has_text_layer=True, text="sample", page_number=1)
@@ -107,7 +114,7 @@ def test_pdf_applies_ownership_gate_only_after_invoice_classification(
     monkeypatch.setattr(extraction, "save_pdf_text_result", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(
         extraction,
-        "assert_invoice_ownership",
+        "assert_document_ownership",
         lambda *_args, **_kwargs: ownership_calls.append(True),
     )
 
