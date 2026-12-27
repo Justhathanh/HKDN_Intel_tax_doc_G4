@@ -666,7 +666,7 @@ def list_workflow_history(
                     "received_at": _iso(submission.received_at),
                     "status": document.status,
                     "review_status": document.review_status,
-                    "reason": (record.reason if record else None) or approval.note,
+                    "reason": approval.note or (record.reason if record else None),
                     "returned_to": approval.returned_to,
                     "actor": approval.actor,
                 })
