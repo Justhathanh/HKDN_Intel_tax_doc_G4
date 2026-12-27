@@ -31,6 +31,11 @@ const labels = {
   passed: "Đạt", failed: "Thất bại", not_checked: "Chưa kiểm tra (không phải thất bại)",
   warning: "Cảnh báo", skipped: "Bỏ qua do thiếu dữ liệu",
   accepted: "Đã nhận", duplicate: "Trùng file", rejected: "Không tiếp nhận",
+  unsupported_format: "Định dạng file không được hỗ trợ",
+  extension_content_mismatch: "Phần mở rộng không khớp nội dung file",
+  file_too_large: "File vượt quá dung lượng cho phép",
+  unrelated_document: "Tài liệu không thuộc danh mục chứng từ thuế hỗ trợ",
+  ownership_mismatch: "Mã số thuế không khớp pháp nhân được phân cho batch",
   received: "Đã nhận", queued: "Đang chờ", running: "Đang xử lý",
   processing: "Đang xử lý", succeeded: "Hoàn tất",
   dead_letter: "Lỗi cuối", needs_ocr: "Cần OCR", quarantined: "Cách ly",
@@ -257,6 +262,7 @@ export default function FileApprovalModal({
         if (active) {
           setStates(next);
           const pendingRows = rows.filter((item) =>
+            item.outcome === "rejected" ||
             !item.document_id || !next[item.document_id]?.triage_decision
           );
           setSelected((current) => pendingRows.some((item) => item.submission_id === current)
@@ -306,6 +312,7 @@ export default function FileApprovalModal({
   }, [manifest, states, me?.user_id, loading, busy]);
 
   const pendingRows = (manifest?.items || []).filter((item) =>
+    item.outcome === "rejected" ||
     !item.document_id || !states[item.document_id]?.triage_decision
   );
   const row = pendingRows.find((item) => item.submission_id === selected);
@@ -452,6 +459,11 @@ export default function FileApprovalModal({
                   onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
                   <strong>{item.file_name}</strong>
                   <small>Upload: {label(item.outcome)}</small>
+                  {item.outcome === "rejected" && (
+                    <small className="g97-error" role="alert">
+                      Không tiếp nhận: {label(item.reason)}
+                    </small>
+                  )}
                   <small>Xử lý: {label(state?.status || item.status)}</small>
                   <small>Extraction: {label(state?.extraction_status)}</small>
                   <small>Validation: {label(state?.document_verdict)}</small>
