@@ -1233,7 +1233,7 @@ function DocumentsPage({ me, setActiveBatch }) {
                       {item.history_role ? ({
                         field_corrected: "Reviewer chỉnh sửa dữ liệu",
                         review_marked_ready: "Reviewer xác nhận hồ sơ",
-                        review_submitted: "Reviewer chuyển kết quả cho EM",
+                        review_submitted: "Reviewer gửi kết quả xử lý",
                         approved: "EM phê duyệt",
                         rejected: "EM từ chối",
                         returned: item.returned_to === "reviewer" ? "EM trả Reviewer" : "EM trả Requester",
