@@ -39,6 +39,7 @@ const labels = {
   extension_content_mismatch: "Phần mở rộng không khớp nội dung file",
   file_too_large: "File vượt quá dung lượng cho phép",
   unrelated_document: "Tài liệu không thuộc danh mục chứng từ thuế hỗ trợ",
+  invalid_document_content: "Nội dung file không hợp lệ hoặc không đúng chuẩn hỗ trợ",
   ownership_mismatch: "Mã số thuế không khớp pháp nhân được phân cho batch",
   received: "Đã nhận", queued: "Đang chờ", running: "Đang xử lý",
   processing: "Đang xử lý", succeeded: "Hoàn tất",
