@@ -3,7 +3,7 @@ import re
 from pydantic import BaseModel, Field, field_validator
 
 
-TAX_ID_PATTERN = re.compile(r"^\\d{10}(?:-\\d{3})?$")
+TAX_ID_PATTERN = re.compile(r"^\d{10}(?:-\d{3})?$")
 
 
 def normalize_tax_id(value: str) -> str:
