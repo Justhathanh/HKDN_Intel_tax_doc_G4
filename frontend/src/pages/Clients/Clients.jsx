@@ -3,7 +3,7 @@ import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
 import { createClient, listClients } from "../../services/clientService";
 
-const TAX_ID_PATTERN = /^\\d{10}(?:-\\d{3})?$/;
+const TAX_ID_PATTERN = /^\d{10}(?:-\d{3})?$/;
 const validateTaxId = (value) => {
   const taxId = value.trim();
   if (!TAX_ID_PATTERN.test(taxId)) return "MST phải gồm 10 chữ số hoặc 10 chữ số-3 chữ số.";
