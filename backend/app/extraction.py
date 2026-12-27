@@ -354,12 +354,12 @@ def _process_pdf(
 
     run = save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
 
-    classification = (run.metadata_json or {}).get("classification") or {}
+    classification = (getattr(run, "metadata_json", None) or {}).get("classification") or {}
     if classification.get("reason") == "No supported tax document keywords matched":
         _mark_requester_rejection(db, document, "unrelated_document")
         return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}" if ocr_results else f"{PDF_EXTRACTOR} {PDF_VERSION}"
 
-    if ownership_parse is not None:
+    if ownership_parse is not None and ownership_parse.document_type not in {"unknown", "MIXED"}:
         try:
             assert_document_ownership(
                 db,
