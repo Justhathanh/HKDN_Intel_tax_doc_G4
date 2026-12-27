@@ -128,6 +128,7 @@ NO_TENANT_ROUTES = {
     ("GET", "/documents"): "tự lọc theo quyền trước phân trang; test ở test_security_sprint4.py",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
     ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
+    ("GET", "/workflow-history"): "engagement and actor scoped; tested in test_role_permissions.py",
     ("GET", "/exports"): "tự giới hạn theo engagement và người tạo Export Job",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
     ("GET", "/approvals/pending"): "chỉ engagement người gọi có quyền duyệt; test ở test_reject_resubmit.py",
