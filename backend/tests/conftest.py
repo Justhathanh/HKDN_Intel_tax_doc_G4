@@ -60,10 +60,10 @@ class LegacyHeaderClient(TestClient):
         # Keep those test-only principals compatible with strict production validation.
         body = kwargs.get("json")
         if method.upper() == "POST" and str(url).split("?")[0] == "/clients" and isinstance(body, dict):
-            tax_id = str(body.get("tax_id", "")).strip()
+            tax_id = body.get("tax_id")
             import re
-            if not re.fullmatch(r"\d{10}(?:-\d{3})?", tax_id):
-                numeric = int(hashlib.sha256(tax_id.encode("utf-8")).hexdigest()[:16], 16) % 10_000_000_000
+            if isinstance(tax_id, str) and tax_id.strip() and not re.fullmatch(r"\d{10}(?:-\d{3})?", tax_id.strip()):
+                numeric = int(hashlib.sha256(tax_id.strip().encode("utf-8")).hexdigest()[:16], 16) % 10_000_000_000
                 kwargs["json"] = {**body, "tax_id": f"{numeric:010d}"}
         client_ids = {c.strip() for c in headers.pop("X-Client-Ids", "").split(",") if c.strip()}
         if user and "Authorization" not in headers:
