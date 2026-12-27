@@ -513,7 +513,8 @@ def list_submissions(
     """Lịch sử tiếp nhận trên tất cả batch mà người dùng có quyền xem."""
 
     cid = audit.correlation()
-    scope = visible_documents_condition(user)
+    # Submission history belongs to its uploader; document.read must not expose other users' uploads.
+    scope = and_(visible_documents_condition(user), Submission.actor == user.name)
 
     total = db.scalar(
         select(func.count())
