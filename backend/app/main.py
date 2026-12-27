@@ -510,7 +510,7 @@ def list_submissions(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    """Lịch sử tiếp nhận trên tất cả batch mà người dùng có quyền xem."""
+    """Lịch sử các lần gửi do chính người dùng thực hiện trong phạm vi được cấp quyền."""
 
     cid = audit.correlation()
     # Submission history belongs to its uploader; document.read must not expose other users' uploads.
@@ -592,6 +592,8 @@ def list_workflow_history(
             .join(Batch, Batch.id == Submission.batch_id)
             .where(
                 AuditLog.entity_type == "document",
+                AuditLog.client_id == Batch.client_id,
+                Document.client_id == Batch.client_id,
                 AuditLog.actor == user.name,
                 AuditLog.action.in_(("field_corrected", "review_marked_ready", "review_submitted")),
                 AuditLog.after_data["outcome"].as_string() == "success",
@@ -617,7 +619,8 @@ def list_workflow_history(
                 "received_at": _iso(submission.received_at),
                 "status": document.status,
                 "review_status": document.review_status,
-                "reason": data.get("reason") or data.get("outcome") or data.get("field_name"),
+                "reason": data.get("reason") or data.get("field_name"),
+                "returned_to": None,
                 "actor": event.actor,
             })
 
@@ -644,6 +647,7 @@ def list_workflow_history(
                     select(ApprovalRecord)
                     .where(
                         ApprovalRecord.document_id == document_id,
+                        ApprovalRecord.client_id == approval.client_id,
                         ApprovalRecord.actor == user.name,
                         ApprovalRecord.decision == approval.decision,
                     )
@@ -663,6 +667,7 @@ def list_workflow_history(
                     "status": document.status,
                     "review_status": document.review_status,
                     "reason": (record.reason if record else None) or approval.note,
+                    "returned_to": approval.returned_to,
                     "actor": approval.actor,
                 })
 
