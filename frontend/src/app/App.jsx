@@ -316,6 +316,8 @@ function Dashboard({ me, menus }) {
 function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
   const [inspection, setInspection] = useState(null);
   const isRequester = (me?.engagements || []).some((scope) => scope.roles?.includes("requester"));
+  const isReviewer = (me?.engagements || []).some((scope) => scope.roles?.includes("reviewer"));
+  const isManager = (me?.engagements || []).some((scope) => scope.roles?.includes("engagement_manager"));
 
   function refreshInspectionResults(batchId) {
     apiRequest(`/batches/${encodeURIComponent(batchId)}/manifest`)
@@ -1104,9 +1106,19 @@ function DocumentsPage({ me, setActiveBatch }) {
     setLoading(true);
     setError("");
     try {
-      const data = await apiRequest(`/submissions?limit=${limit}&offset=${offset}`);
-      setItems(data?.items || []);
-      setTotal(data?.total || 0);
+      const [submissions, workflow] = await Promise.all([
+        apiRequest(`/submissions?limit=${limit}&offset=${offset}`),
+        apiRequest(`/workflow-history?limit=${limit}&offset=${offset}`),
+      ]);
+      const workflowItems = (workflow?.items || []).map((item) => ({
+        ...item,
+        submission_id: item.event_id,
+        outcome: item.event,
+        history_role: item.role,
+        received_at: item.event_at,
+      }));
+      setItems([...(submissions?.items || []), ...workflowItems]);
+      setTotal((submissions?.total || 0) + (workflow?.total || 0));
     } catch (err) {
       setError(err.message || "Không thể tải danh sách chứng từ.");
     } finally {
@@ -1136,7 +1148,7 @@ function DocumentsPage({ me, setActiveBatch }) {
         <div>
 
           <h1>Danh sách chứng từ</h1>
-          <p className="muted">Theo dõi các chứng từ đã gửi và kết quả tiếp nhận từ hệ thống.</p>
+          <p className="muted">{isRequester && !isReviewer && !isManager ? "Theo dõi chứng từ do bạn gửi và kết quả tiếp nhận." : "Theo dõi các chứng từ và hoạt động nghiệp vụ do chính bạn thực hiện trong từng Engagement."}</p>
         </div>
         <button className="secondary" type="button" onClick={load} disabled={loading}>
           Làm mới
@@ -1202,32 +1214,41 @@ function DocumentsPage({ me, setActiveBatch }) {
               <thead role="rowgroup">
                 <tr role="row">
                   <th role="columnheader" scope="col">Tên file</th>
-                  <th role="columnheader" scope="col">Kết quả tiếp nhận</th>
+                  <th role="columnheader" scope="col">{isRequester && !isReviewer && !isManager ? "Kết quả tiếp nhận" : "Hoạt động"}</th>
                   <th role="columnheader" scope="col">Trạng thái xử lý</th>
                   <th role="columnheader" scope="col">Trạng thái nghiệp vụ</th>
                   <th role="columnheader" scope="col">Người gửi</th>
-                  <th role="columnheader" scope="col">Thời điểm gửi</th>
+                  <th role="columnheader" scope="col">{isRequester && !isReviewer && !isManager ? "Thời điểm gửi" : "Thời điểm hoạt động"}</th>
                   <th role="columnheader" scope="col">Chi tiết</th>
                 </tr>
               </thead>
               <tbody role="rowgroup">
                 {visibleItems.map((item) => (
-                  <tr role="row" key={item.submission_id}>
+                  <tr role="row" key={item.event_id || item.submission_id}>
                     <td role="cell" data-label="Tên file">
                       <strong>{item.file_name}</strong>
                       <div className="muted">{formatBytes(item.size)}</div>
                     </td>
-                    <td role="cell" data-label="Kết quả tiếp nhận"><StatusBadge value={item.outcome} /></td>
+                    <td role="cell" data-label={item.history_role ? "Hoạt động" : "Kết quả tiếp nhận"}>
+                      {item.history_role ? ({
+                        field_corrected: "Reviewer chỉnh sửa dữ liệu",
+                        review_marked_ready: "Reviewer xác nhận hồ sơ",
+                        review_submitted: "Reviewer chuyển kết quả cho EM",
+                        approved: "EM phê duyệt",
+                        rejected: "EM từ chối",
+                        returned: "EM trả hồ sơ",
+                      }[item.outcome] || item.outcome) : <StatusBadge value={item.outcome} />}
+                    </td>
                     <td role="cell" data-label="Trạng thái xử lý"><StatusBadge value={item.status || item.outcome} /></td>
                     <td role="cell" data-label="Trạng thái nghiệp vụ"><StatusBadge value={item.review_status || "Chưa chuyển xử lý"} /></td>
                     <td role="cell" data-label="Người gửi">{item.uploaded_by || "—"}</td>
-                    <td role="cell" data-label="Thời điểm gửi">{formatDate(item.received_at)}</td>
+                    <td role="cell" data-label="Thời điểm gửi">{formatDate(item.history_role ? item.event_at : item.received_at)}</td>
                     <td role="cell" data-label="Chi tiết">
                       {(item.document_id || (isRequester && item.batch_id)) ? (
                         <button
                           className="secondary"
                           type="button"
-                          onClick={() => isRequester && item.batch_id
+                          onClick={() => isRequester && !item.history_role && item.batch_id
                             ? setInspection({ batchId: item.batch_id, documentId: item.document_id, submissionId: item.submission_id })
                             : setSelected(item)}
                         >
@@ -1291,7 +1312,7 @@ function DocumentsPage({ me, setActiveBatch }) {
   );
 }
 
-function ProcessingHistoryPage() {
+function ProcessingHistoryPage({ me }) {
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -1303,9 +1324,12 @@ function ProcessingHistoryPage() {
     setError("");
 
     try {
-      const submissions = await apiRequest("/submissions?limit=100&offset=0");
+      const [submissions, workflow] = await Promise.all([
+        apiRequest("/submissions?limit=200&offset=0"),
+        apiRequest("/workflow-history?limit=200&offset=0"),
+      ]);
       const documents = [...new Map(
-        (submissions?.items || [])
+        [...(submissions?.items || []), ...(workflow?.items || [])]
           .filter((item) => item.document_id)
           .map((item) => [item.document_id, item])
       ).values()];
@@ -1754,7 +1778,7 @@ function Portal() {
                       setActiveBatch={setActiveBatch}
                     />
                   ) : id === "jobs" ? (
-                    <ProcessingHistoryPage />
+                    <ProcessingHistoryPage me={auth.me} />
                   ) : id === "review" ? (
                     <Review me={auth.me} />
                   ) : id === "approval" ? (
