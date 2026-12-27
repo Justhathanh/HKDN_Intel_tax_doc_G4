@@ -8,7 +8,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import Depends, FastAPI, File, Header, Query, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -27,12 +27,15 @@ from .authz import (
     BATCH_CREATE,
     CLIENT_CREATE,
     DOCUMENT_UPLOAD,
+    DOCUMENT_REVIEW,
+    DOCUMENT_APPROVE,
     ENTITY_MANAGE,
     JOB_RETRY,
     batch_for,
     can_read_all,
     client_for,
     document_for,
+    engagement_permissions,
     job_for,
     visible_documents_condition,
     require_engagement,
@@ -43,6 +46,9 @@ from .db import get_db
 from .errors import ApiError, api_error_handler, ERRORS
 from .models import Batch, Client, Document, Engagement, ProcessingJob, StateEvent, Submission
 from .domain_models import (
+    ApprovalRecord,
+    AuditLog,
+    BatchApproval,
     TaxEntity,
     ExtractionRun,
     ExtractedField,
@@ -556,6 +562,111 @@ def list_submissions(
         offset=offset,
         items=items,
     )
+
+
+@app.get("/workflow-history")
+def list_workflow_history(
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Lịch sử nghiệp vụ theo người thực hiện; không thay thế audit trail toàn hệ thống."""
+    reviewer_scopes = []
+    manager_scopes = []
+    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+        permissions = engagement_permissions(user, client_id, engagement_id)
+        scope = and_(Batch.client_id == client_id, Batch.engagement_id == engagement_id)
+        if DOCUMENT_REVIEW in permissions:
+            reviewer_scopes.append(scope)
+        if DOCUMENT_APPROVE in permissions:
+            manager_scopes.append(scope)
+
+    items = []
+    if reviewer_scopes:
+        rows = db.execute(
+            select(AuditLog, Document, Submission, Batch)
+            .join(Document, Document.id == AuditLog.entity_id)
+            .join(Submission, Submission.document_id == Document.id)
+            .join(Batch, Batch.id == Submission.batch_id)
+            .where(
+                AuditLog.entity_type == "document",
+                AuditLog.actor == user.name,
+                AuditLog.action.in_(("field_corrected", "review_marked_ready", "review_submitted")),
+                AuditLog.after_data["outcome"].as_string() == "success",
+                or_(*reviewer_scopes),
+            )
+            .order_by(AuditLog.created_at.desc(), Submission.received_at.desc(), AuditLog.id.desc())
+        ).all()
+        seen = set()
+        for event, document, submission, batch in rows:
+            if event.id in seen:
+                continue
+            seen.add(event.id)
+            data = event.after_data or {}
+            items.append({
+                "event_id": event.id,
+                "role": "reviewer",
+                "event": event.action,
+                "event_at": _iso(event.created_at),
+                "document_id": document.id,
+                "batch_id": batch.id,
+                "file_name": submission.file_name,
+                "uploaded_by": submission.actor,
+                "received_at": _iso(submission.received_at),
+                "status": document.status,
+                "review_status": document.review_status,
+                "reason": data.get("reason") or data.get("outcome") or data.get("field_name"),
+                "actor": event.actor,
+            })
+
+    if manager_scopes:
+        approvals = db.scalars(
+            select(BatchApproval)
+            .join(Batch, Batch.id == BatchApproval.batch_id)
+            .where(BatchApproval.actor == user.name, or_(*manager_scopes))
+            .order_by(BatchApproval.created_at.desc(), BatchApproval.id.desc())
+        ).all()
+        for approval in approvals:
+            for document_id in approval.document_ids or []:
+                row = db.execute(
+                    select(Document, Submission)
+                    .join(Submission, Submission.document_id == Document.id)
+                    .where(Document.id == document_id, Submission.batch_id == approval.batch_id)
+                    .order_by(Submission.received_at.desc(), Submission.id.desc())
+                    .limit(1)
+                ).first()
+                if row is None:
+                    continue
+                document, submission = row
+                record = db.scalar(
+                    select(ApprovalRecord)
+                    .where(
+                        ApprovalRecord.document_id == document_id,
+                        ApprovalRecord.actor == user.name,
+                        ApprovalRecord.decision == approval.decision,
+                    )
+                    .order_by(ApprovalRecord.decided_at.desc(), ApprovalRecord.id.desc())
+                    .limit(1)
+                )
+                items.append({
+                    "event_id": f"{approval.id}:{document_id}",
+                    "role": "engagement_manager",
+                    "event": approval.decision,
+                    "event_at": _iso(approval.created_at),
+                    "document_id": document.id,
+                    "batch_id": approval.batch_id,
+                    "file_name": submission.file_name,
+                    "uploaded_by": submission.actor,
+                    "received_at": _iso(submission.received_at),
+                    "status": document.status,
+                    "review_status": document.review_status,
+                    "reason": (record.reason if record else None) or approval.note,
+                    "actor": approval.actor,
+                })
+
+    items.sort(key=lambda item: item["event_at"] or "", reverse=True)
+    return {"total": len(items), "limit": limit, "offset": offset, "items": items[offset:offset + limit]}
 
 
 @app.delete("/submissions/{submission_id}", status_code=204, responses=_errors(401, 403, 404, 409))
