@@ -13,13 +13,12 @@ import time
 import uuid
 from collections.abc import Callable
 
-from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from . import audit, jobs, safety
 from .db import SessionLocal
 from .extraction import extract_processor
-from .models import Document, ProcessingJob, Submission
+from .models import Document, ProcessingJob
 from .review import route_after_job
 from .states import State, transition_document
 from .storage import LocalWriteOnceStore, create_store
@@ -113,26 +112,42 @@ def process_one(
             jobs.succeed(db, job, processor_version=version)
             doc = db.get(Document, job.document_id)
             if doc is not None:
-                _sync_document_finished(
-                    db, doc, worker_id, target=State.NEEDS_REVIEW, reason="processing_succeeded"
-                )
+                if (
+                    doc.triage_decision == "IRRELEVANT"
+                    and doc.triage_reason in {"unrelated_document", "ownership_mismatch"}
+                ):
+                    _sync_document_finished(
+                        db, doc, worker_id, target=State.REJECTED,
+                        reason=doc.triage_reason,
+                    )
+                    audit.record(
+                        db, client_id=doc.client_id, actor="service:worker", cid=job.correlation_id,
+                        action="document_rejected_before_review", entity_type="document",
+                        entity_id=doc.id, outcome="failure", error_code=doc.triage_reason,
+                    )
+                else:
+                    _sync_document_finished(
+                        db, doc, worker_id, target=State.NEEDS_REVIEW, reason="processing_succeeded"
+                    )
         except jobs.JobError as exc:
             retry = jobs.fail(db, job, exc.code)
             doc = db.get(Document, job.document_id)
             if doc is not None and retry is None and job.status == jobs.JobStatus.DEAD_LETTER:
                 safe_code = jobs.safe_error(job.error_code)[0]
                 if exc.code == "ownership_mismatch":
-                    # Remove tenant-visible submission links; retain internal job/audit evidence only.
+                    # Legacy path: preserve Requester-visible submission instead of deleting it.
                     _sync_document_finished(
-                        db, doc, worker_id, target=State.REJECTED, reason="invoice_ownership_mismatch"
+                        db, doc, worker_id, target=State.REJECTED, reason="ownership_mismatch"
                     )
-                    for submission in db.scalars(
-                        select(Submission).where(Submission.document_id == doc.id)
-                    ).all():
-                        db.delete(submission)
+                    for submission in db.query(__import__(".models", fromlist=["Submission"]).Submission).filter_by(document_id=doc.id):
+                        submission.outcome = "rejected"
+                        submission.reason = "ownership_mismatch"
+                    doc.triage_decision = "IRRELEVANT"
+                    doc.triage_reason = "ownership_mismatch"
+                    doc.triage_by = "service:worker"
                     audit.record(
                         db, client_id=doc.client_id, actor="service:worker", cid=job.correlation_id,
-                        action="invoice_ownership_rejected", entity_type="document", entity_id=doc.id,
+                        action="document_rejected_before_review", entity_type="document", entity_id=doc.id,
                         outcome="failure", error_code="ownership_mismatch",
                     )
                 else:
