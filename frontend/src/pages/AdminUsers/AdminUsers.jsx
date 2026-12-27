@@ -139,7 +139,7 @@ export default function AdminUsers({ me }) {
           {form.role && <Scope value={form} onChange={setForm} clients={clients}/>}
           <button type="submit" disabled={busy || loading}>Tạo tài khoản</button>
         </form>
-        <p className="muted">Administrator hệ thống: tạo tài khoản chưa cấp vai trò, người vận hành cấp administrator qua công cụ được phê duyệt. Không tự cấp quyền.</p>
+        <p className="muted">Tài khoản nghiệp vụ phải được gán Role và Engagement ngay khi tạo. Administrator hệ thống chỉ được cấp bởi người vận hành qua công cụ được phê duyệt.</p>
       </div>
       <div className="panel">
         <h2>Danh sách tài khoản ({data.total})</h2>
