@@ -1236,7 +1236,7 @@ function DocumentsPage({ me, setActiveBatch }) {
                         review_submitted: "Reviewer chuyển kết quả cho EM",
                         approved: "EM phê duyệt",
                         rejected: "EM từ chối",
-                        returned: "EM trả hồ sơ",
+                        returned: item.returned_to === "reviewer" ? "EM trả Reviewer" : "EM trả Requester",
                       }[item.outcome] || item.outcome) : <StatusBadge value={item.outcome} />}
                     </td>
                     <td role="cell" data-label="Trạng thái xử lý"><StatusBadge value={item.status || item.outcome} /></td>
