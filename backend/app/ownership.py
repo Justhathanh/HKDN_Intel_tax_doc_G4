@@ -74,3 +74,54 @@ def assert_invoice_ownership(
     # insufficient to reject and remains subject to normal review/validation.
     if seller_values and buyer_values:
         raise JobError("ownership_mismatch")
+
+
+def assert_party_ownership(
+    db: Session,
+    document: Document,
+    party_field,
+    *,
+    ocr_min_confidence: float = 0.90,
+) -> None:
+    """Validate the party that must belong to the assigned TaxEntity (payer/taxpayer/employer)."""
+    entity = db.get(TaxEntity, document.entity_id) if document.entity_id else None
+    if entity is None or not entity.is_active:
+        raise JobError("ownership_mismatch")
+
+    expected = _tax_id(entity.tax_id)
+    values, conflicted = _trusted_values(party_field, ocr_min_confidence)
+    # Missing, conflicting, or low-confidence evidence is inconclusive; never reject on a guess.
+    if conflicted or len(values) != 1:
+        return
+    if expected not in values:
+        raise JobError("ownership_mismatch")
+
+
+def assert_document_ownership(
+    db: Session,
+    document: Document,
+    document_type: str | None,
+    seller_field,
+    buyer_field,
+    *,
+    ocr_min_confidence: float = 0.90,
+) -> None:
+    """Apply ownership semantics by document type; issuer IDs are not payer IDs."""
+    if document_type in {
+        "tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice",
+    }:
+        assert_invoice_ownership(
+            db, document, seller_field, buyer_field,
+            ocr_min_confidence=ocr_min_confidence,
+        )
+    elif document_type in {"fee_receipt", "state_budget_payment", "tax_notice"}:
+        # These documents concern the payer/taxpayer, not the government issuer.
+        assert_party_ownership(
+            db, document, buyer_field, ocr_min_confidence=ocr_min_confidence,
+        )
+    elif document_type == "pit_withholding":
+        # The assigned company is the employer/issuer of the withholding certificate.
+        assert_party_ownership(
+            db, document, seller_field, ocr_min_confidence=ocr_min_confidence,
+        )
+
