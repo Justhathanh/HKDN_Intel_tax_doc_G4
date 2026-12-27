@@ -318,6 +318,8 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
   const isRequester = (me?.engagements || []).some((scope) => scope.roles?.includes("requester"));
   const isReviewer = (me?.engagements || []).some((scope) => scope.roles?.includes("reviewer"));
   const isManager = (me?.engagements || []).some((scope) => scope.roles?.includes("engagement_manager"));
+  const isReviewer = (me?.engagements || []).some((scope) => scope.roles?.includes("reviewer"));
+  const isManager = (me?.engagements || []).some((scope) => scope.roles?.includes("engagement_manager"));
 
   function refreshInspectionResults(batchId) {
     apiRequest(`/batches/${encodeURIComponent(batchId)}/manifest`)
