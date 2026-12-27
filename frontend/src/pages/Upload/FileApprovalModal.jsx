@@ -350,7 +350,7 @@ export default function FileApprovalModal({
     .filter(([fieldName, issueReason]) => fieldName.trim() && issueReason.trim())
     .map(([field_name, issueReason]) => ({ field_name, reason: issueReason.trim() }));
   const acceptSelectionValid = decision !== "ACCEPT" ||
-    selectedRows.every((item) => canAccept(states[item.document_id]));
+   selectedRows.every((item) => canAcceptInspection(states[item.document_id]));
   const invalidSelectionValid = decision !== "INVALID" || (
     selectedRows.length === 1 && selectedRows[0]?.document_id === documentId &&
     canMarkInvalid(states[documentId]) &&

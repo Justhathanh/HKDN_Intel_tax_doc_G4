@@ -235,23 +235,15 @@ def save_pdf_text_result(
         if structured_parse.document_type in {"unknown", "MIXED"}:
             run.status = "needs_review"
 
-        # Sprint 4: retain document classification, but defer PDF whole-document
-        # consistency checks to Sprint 5.
-        classification_finding = next(
-            (
-                finding for finding in structured_parse.findings
-                if finding["rule_code"] == "document_type_identified"
-            ),
-            None,
-        )
-        if classification_finding is not None:
+        # G4T-30: persist all PDF whole-document validation findings.
+        for finding in structured_parse.findings:
             db.add(DocumentValidation(
                 document_id=document.id,
                 validation_scope="whole_document",
-                rule_code=classification_finding["rule_code"],
-                status=classification_finding["status"],
+                rule_code=finding["rule_code"],
+                status=finding["status"],
                 details={
-                    **classification_finding["details"],
+                    **finding["details"],
                     "extraction_run_id": run.id,
                     "job_id": job.id,
                 },
@@ -490,14 +482,28 @@ def record_not_checked(
     db: Session,
     job: ProcessingJob,
     document: Document,
-) -> DocumentValidation:
-    """Ghi nhận tài liệu chưa được kiểm tra cấu trúc toàn văn."""
+) -> DocumentValidation | None:
+    """Only record not_checked when structured validation is unavailable."""
     run = db.scalar(
         select(ExtractionRun)
         .where(ExtractionRun.job_id == job.id)
         .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc())
         .limit(1)
     )
+
+    if run is not None:
+        existing = db.scalars(
+            select(DocumentValidation).where(
+                DocumentValidation.document_id == document.id,
+                DocumentValidation.rule_code == "document_type_identified",
+            )
+        ).all()
+
+        if any(
+            (row.details or {}).get("extraction_run_id") == run.id
+            for row in existing
+        ):
+            return None
 
     finding = not_checked_finding(document.mime_type)
 
