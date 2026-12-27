@@ -540,3 +540,44 @@ class ExportItem(Base):
     invoice_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
     included: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     reason: Mapped[str | None] = mapped_column(String(128))
+
+
+
+class BatchExportDestination(Base):
+    """Persistent Google Sheets destination: exactly one spreadsheet per batch."""
+
+    __tablename__ = "batch_export_destinations"
+    __table_args__ = (
+        UniqueConstraint("batch_id", name="uq_batch_export_destinations_batch"),
+        ForeignKeyConstraint(
+            ["batch_id", "client_id"],
+            ["batches.id", "batches.client_id"],
+            name="fk_batch_export_destinations_batch_client",
+        ),
+        Index(
+            "ix_batch_export_destinations_client",
+            "client_id",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    batch_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    client_id: Mapped[str] = mapped_column(
+        ForeignKey("clients.id"), nullable=False
+    )
+    spreadsheet_id: Mapped[str | None] = mapped_column(String(255))
+    spreadsheet_url: Mapped[str | None] = mapped_column(Text)
+    worksheet_title: Mapped[str] = mapped_column(
+        String(128), nullable=False, default="THTAX Export",
+        server_default=text("'THTAX Export'"),
+    )
+    worksheet_id: Mapped[int | None] = mapped_column(Integer)
+    last_checksum: Mapped[str | None] = mapped_column(String(64))
+    last_export_job_id: Mapped[str | None] = mapped_column(String(36))
+    last_exported_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=_now, onupdate=_now, nullable=False
+    )
