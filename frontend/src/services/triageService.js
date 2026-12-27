@@ -78,3 +78,9 @@ export function requesterScope(me, batch) {
 export function deleteRejectedSubmission(submissionId) {
   return apiRequest("/submissions/" + id(submissionId), { method: "DELETE" });
 }
+export function restoreTriage(batchId, documentId) {
+  return apiRequest(
+    `/batches/${id(batchId)}/documents/${id(documentId)}/triage/restore`,
+    { method: "POST" }
+  );
+}

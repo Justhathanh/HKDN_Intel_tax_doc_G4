@@ -3,7 +3,7 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import React, { useEffect, useRef, useState } from "react";
 import {
   TRIAGE_OPTIONS, getBatchInspection, getInspectionState,
-  getInspectionDocument, getInspectionJobs, saveTriage, fetchOriginal,
+  getInspectionDocument, getInspectionJobs, saveTriage, restoreTriage, fetchOriginal,
   requesterScope, deleteRejectedSubmission,
 } from "../../services/triageService";
 import "../../styles/fileApprovalModal.css";
@@ -35,7 +35,6 @@ const labels = {
   archive_not_supported: "Không hỗ trợ file nén",
   empty_file: "File rỗng",
   unsupported_document: "Không hỗ trợ loại chứng từ này",
-  unsupported_format: "Định dạng file không được hỗ trợ",
   extension_content_mismatch: "Phần mở rộng không khớp nội dung file",
   file_too_large: "File vượt quá dung lượng cho phép",
   unrelated_document: "Tài liệu không thuộc danh mục chứng từ thuế hỗ trợ",
@@ -392,6 +391,33 @@ export default function FileApprovalModal({
     } catch (err) { setError(err.message || "Không thể xóa upload."); }
     finally { setBusy(false); }
   }
+  async function restoreSelectedTriage() {
+    if (
+      !scope ||
+      !row ||
+      !documentId ||
+      !["DUPLICATE", "IRRELEVANT"].includes(selectedState?.triage_decision) ||
+      row.outcome === "rejected" ||
+      row.outcome === "quarantined" ||
+      busy
+    ) return;
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    try {
+      await restoreTriage(batchId, documentId);
+      setNotice("Đã khôi phục quyết định. Chứng từ đang chờ Requester xác nhận lại.");
+      setSelectedDocuments([]);
+      setRevision((value) => value + 1);
+      onChanged?.();
+    } catch (err) {
+      setError(err.message || "Không thể khôi phục quyết định.");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function submit(event) {
     event.preventDefault();
     if (!canTriage) return;
@@ -543,7 +569,21 @@ export default function FileApprovalModal({
               </div>
             )}
             {detailError && <p role="alert" className="g97-error">{detailError}</p>}
-            {selectedState?.unavailable && <p role="alert" className="g97-error">{selectedState.unavailable}</p>}
+$1{selectedState?.unavailable && <p role="alert" className="g97-error">{selectedState.unavailable}</p>}
+            {["DUPLICATE", "IRRELEVANT"].includes(selectedState?.triage_decision) &&
+              row?.outcome !== "rejected" &&
+              row?.outcome !== "quarantined" && (
+                <div className="g97-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy || !scope}
+                    onClick={restoreSelectedTriage}
+                  >
+                    Khôi phục quyết định
+                  </button>
+                </div>
+              )}
             {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
             {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
             {!!detail?.validations?.some((item) => ["failed", "warning", "not_checked"].includes(item.status)) && (

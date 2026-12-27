@@ -430,6 +430,89 @@ def triage_document(batch_id: str, document_id: str, body: TriageIn, db: Session
     return ReviewStateOut(**_state(doc))
 
 
+@router.post("/batches/{batch_id}/documents/{document_id}/triage/restore", response_model=ReviewStateOut)
+def restore_document_triage(
+    batch_id: str,
+    document_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Requester khôi phục quyết định DUPLICATE/IRRELEVANT bị chọn nhầm."""
+    batch, perms = batch_for(db, user, batch_id)
+    doc = _doc_in_batch(db, user, batch, perms, document_id)
+
+    try:
+        if DOCUMENT_TRIAGE not in perms:
+            raise ApiError("forbidden", document_id=doc.id)
+
+        if doc.triage_decision not in (review.DUPLICATE, review.IRRELEVANT):
+            raise ApiError("review_not_allowed", document_id=doc.id)
+
+        # Chỉ khôi phục khi tài liệu chưa đi vào bất kỳ bước Reviewer/Manager nào.
+        if doc.review_queue is not None or doc.review_status is not None:
+            raise ApiError("review_not_allowed", document_id=doc.id)
+
+        existing_case = db.scalar(
+            select(ReviewCase.id)
+            .where(ReviewCase.document_id == doc.id)
+            .limit(1)
+        )
+        if existing_case is not None:
+            raise ApiError("review_not_allowed", document_id=doc.id)
+
+    except ApiError as exc:
+        _deny(db, exc, doc, "document_triage_restored", user)
+
+    previous = {
+        "decision": doc.triage_decision,
+        "reason": doc.triage_reason,
+        "by": doc.triage_by,
+        "at": _iso(doc.triage_at),
+        "field_issues": doc.triage_field_issues,
+    }
+
+    # Xóa trạng thái triage hiện tại; audit vẫn giữ quyết định cũ.
+    doc.triage_decision = None
+    doc.triage_reason = None
+    doc.triage_by = None
+    doc.triage_at = None
+    doc.triage_field_issues = None
+
+    cid = add_audit(
+        db,
+        client_id=doc.client_id,
+        entity_type="document",
+        entity_id=doc.id,
+        action="document_triage_restored",
+        actor=user.name,
+        data={
+            "batch_id": batch.id,
+            "engagement_id": batch.engagement_id,
+            "previous_triage": previous,
+            "restored_to": "awaiting_requester_decision",
+        },
+    )
+
+    # Không tự chuyển sang Reviewer. Requester phải xác nhận lại.
+    review.apply_routing(
+        db,
+        doc,
+        actor=user.name,
+        correlation_id=cid,
+    )
+
+    db.commit()
+
+    log_audit(
+        action="document_triage_restored",
+        outcome="success",
+        entity_type="document",
+        entity_id=doc.id,
+        correlation_id=cid,
+    )
+
+    return ReviewStateOut(**_state(doc))
+
 @router.post("/batches/{batch_id}/documents/submit", response_model=BatchSubmitOut)
 def batch_submit_documents(
     batch_id: str,

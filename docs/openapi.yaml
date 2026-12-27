@@ -554,6 +554,41 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /batches/{batch_id}/documents/{document_id}/triage/restore:
+    post:
+      tags:
+      - review
+      summary: Restore Document Triage
+      description: Requester khôi phục quyết định DUPLICATE/IRRELEVANT bị chọn nhầm.
+      operationId: restore_document_triage_batches__batch_id__documents__document_id__triage_restore_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Batch Id
+      - name: document_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Document Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ReviewStateOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /batches/{batch_id}/documents/submit:
     post:
       tags:

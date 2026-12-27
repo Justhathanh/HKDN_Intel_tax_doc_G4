@@ -174,3 +174,8 @@ export function markReadyForReview(documentId, reason) {
     body: JSON.stringify({ reason }),
   });
 }
+
+// Lấy metadata tài liệu, bao gồm MIME type
+export function getDocumentMetadata(documentId) {
+  return apiRequest(`/documents/${encodeURIComponent(documentId)}`);
+}

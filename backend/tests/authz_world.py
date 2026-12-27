@@ -7,18 +7,20 @@ import json
 import uuid
 from pathlib import Path
 
-from app import main
+from app import main, jobs
 from app.auth import issue_dev_token
 from app.db import SessionLocal
-from app.models import UserSystemRole
-from app.worker import process_one
+from app.models import ProcessingJob, UserSystemRole
+from app.worker import default_processor, process_one
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GROUND_TRUTH = json.loads((FIXTURES / "ground_truth.json").read_text(encoding="utf-8"))["files"]
 INVOICE_1 = "tct_hdon_01_vat10_standard.xml"
 INVOICE_2 = "tct_hdon_02_vat8_multi_rate.xml"
 INVOICE_3 = "tct_hdon_03_vat0_export_foreign.xml"
-NEUTRAL_XML = b"<kiem-tra/>"
+NEUTRAL_XML = b"""<?xml version="1.0" encoding="UTF-8"?>
+<HSoThueDTu><HSoKhaiThue><TTinChung><TTinTKhaiThue><TKhaiThue><maTKhai>01/GTGT</maTKhai></TKhaiThue></TTinTKhaiThue></TTinChung></HSoKhaiThue></HSoThueDTu>
+"""
 
 ADMIN = "admin-1"
 # user -> (khách hàng, engagement, role)
@@ -95,8 +97,27 @@ def build_world(api) -> dict:
     w["doc_req_a"] = doc("req-a", w["batch_a1"], INVOICE_1, invoice(INVOICE_1))
     w["doc_req_a2"] = doc("req-a2", w["batch_a1"], INVOICE_3, invoice(INVOICE_3))
     w["doc_b"] = doc("req-b", w["batch_b1"], INVOICE_2, invoice(INVOICE_2))
-    w["doc_dlq"] = doc("req-a", w["batch_a1"], "kiem_tra.xml", NEUTRAL_XML)
-    while process_one(SessionLocal, main.store, worker_id="w-authz"):
+    # T?o DLQ c? ki?m so?t: l?i n?i b? sau khi upload h?p l?.
+    dlq_data = invoice(INVOICE_1) + bytes([10])
+    w["doc_dlq"] = doc("req-a", w["batch_a1"], "kiem_tra_dlq.xml", dlq_data)
+
+    # Ch? job c?a doc_dlq c? m?t l??t th?.
+    with SessionLocal() as db:
+        dlq_job = db.query(ProcessingJob).filter_by(
+            document_id=w["doc_dlq"], job_type="extract"
+        ).one()
+        dlq_job.max_attempts = 1
+        db.commit()
+
+    def authz_processor(job, data):
+        if job.document_id == w["doc_dlq"]:
+            raise jobs.JobError("internal_error")
+        return default_processor(job, data)
+
+    while process_one(
+        SessionLocal, main.store, worker_id="w-authz",
+        processor=authz_processor,
+    ):
         pass
     w["job_req_a"] = latest_job(api, "req-a", w["doc_req_a"])
     w["job_b"] = latest_job(api, "mgr-b", w["doc_b"])
