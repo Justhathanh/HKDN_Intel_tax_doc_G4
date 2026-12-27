@@ -1,9 +1,36 @@
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, Field, field_validator
+
+
+TAX_ID_PATTERN = re.compile(r"^\\d{10}(?:-\\d{3})?$")
+
+
+def normalize_tax_id(value: str) -> str:
+    normalized = value.strip()
+    if not TAX_ID_PATTERN.fullmatch(normalized):
+        raise ValueError("Mã số thuế phải gồm 10 chữ số hoặc 10 chữ số-3 chữ số.")
+    if "-" in normalized and normalized.split("-")[1] == "000":
+        raise ValueError("Mã đơn vị phụ thuộc phải từ 001 đến 999.")
+    return normalized
 
 
 class ClientIn(BaseModel):
-    name: str
+    name: str = Field(min_length=1, max_length=255)
     tax_id: str
+
+    @field_validator("tax_id")
+    @classmethod
+    def validate_tax_id(cls, value: str) -> str:
+        return normalize_tax_id(value)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Tên khách hàng không được để trống.")
+        return value
 
 
 class BatchIn(BaseModel):
@@ -159,6 +186,11 @@ class DocumentExtractionOut(BaseModel):
 class TaxEntityIn(BaseModel):
     tax_id: str
     legal_name: str
+
+    @field_validator("tax_id")
+    @classmethod
+    def validate_tax_id(cls, value: str) -> str:
+        return normalize_tax_id(value)
     address: str | None = None
     representative_name: str | None = None
 
