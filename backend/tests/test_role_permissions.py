@@ -573,7 +573,7 @@ def test_workflow_history_is_scoped_to_the_actor_and_role(api, world):
 
 @pytest.mark.parametrize("tax_id", [
     "123456789", "12345678901", "1234567890-000", "1234567890-1000",
-    "12A4567890", "1234567890  ",
+    "12A4567890", "123456 7890",
 ])
 def test_admin_rejects_invalid_client_tax_ids(api, world, tax_id):
     response = api.post("/clients", json={"name": "Invalid Tax ID", "tax_id": tax_id},
