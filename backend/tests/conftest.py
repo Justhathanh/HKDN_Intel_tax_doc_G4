@@ -62,7 +62,7 @@ class LegacyHeaderClient(TestClient):
         if method.upper() == "POST" and str(url).split("?")[0] == "/clients" and isinstance(body, dict):
             tax_id = str(body.get("tax_id", "")).strip()
             import re
-            if not re.fullmatch(r"\\d{10}(?:-\\d{3})?", tax_id):
+            if not re.fullmatch(r"\d{10}(?:-\d{3})?", tax_id):
                 numeric = int(hashlib.sha256(tax_id.encode("utf-8")).hexdigest()[:16], 16) % 10_000_000_000
                 kwargs["json"] = {**body, "tax_id": f"{numeric:010d}"}
         client_ids = {c.strip() for c in headers.pop("X-Client-Ids", "").split(",") if c.strip()}
