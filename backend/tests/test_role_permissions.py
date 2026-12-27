@@ -513,3 +513,59 @@ def test_retry_returns_correlation_id_header(api, world):
     again = api.post(route, headers=bearer("mgr-a"))
     assert again.status_code == 200, again.text
     assert again.headers["X-Correlation-ID"] == again.json()["correlation_id"]
+
+
+def test_submission_history_is_private_to_the_uploader(api, world):
+    w = world
+    requester = api.get("/submissions", headers=bearer("req-a")).json()
+    requester_ids = {item["document_id"] for item in requester["items"]}
+    assert w["doc_req_a"] in requester_ids
+    assert w["doc_req_a2"] not in requester_ids
+
+    # Reviewer / EM can read documents in their engagement, but not Requester's upload history.
+    assert api.get("/submissions", headers=bearer("rev-a")).json()["items"] == []
+    assert api.get("/submissions", headers=bearer("mgr-a")).json()["items"] == []
+
+
+def test_workflow_history_is_scoped_to_the_actor_and_role(api, world):
+    from app.db import SessionLocal
+    from app.domain_models import ApprovalRecord, AuditLog, BatchApproval
+
+    w = world
+    with SessionLocal() as db:
+        db.add(AuditLog(
+            client_id=w["client"]["A"], entity_type="document", entity_id=w["doc_req_a"],
+            action="review_submitted", actor="rev-a",
+            after_data={"outcome": "success", "review_outcome": "WAITING_MANAGER_APPROVAL"},
+        ))
+        db.add(BatchApproval(
+            client_id=w["client"]["A"], batch_id=w["batch_a1"], engagement_id="E1",
+            decision="approved", document_ids=[w["doc_req_a"]], excluded=[],
+            returned_to=None, note="Đã đối chiếu", actor="mgr-a", correlation_id="history-test",
+        ))
+        db.add(ApprovalRecord(
+            client_id=w["client"]["A"], document_id=w["doc_req_a"], decision="approved",
+            actor="mgr-a", reason="Đã đối chiếu",
+        ))
+        db.commit()
+
+    reviewer = api.get("/workflow-history", headers=bearer("rev-a"))
+    assert reviewer.status_code == 200, reviewer.text
+    reviewer_items = reviewer.json()["items"]
+    assert len(reviewer_items) == 1
+    assert reviewer_items[0]["role"] == "reviewer"
+    assert reviewer_items[0]["event"] == "review_submitted"
+    assert reviewer_items[0]["document_id"] == w["doc_req_a"]
+
+    manager = api.get("/workflow-history", headers=bearer("mgr-a"))
+    assert manager.status_code == 200, manager.text
+    manager_items = manager.json()["items"]
+    assert len(manager_items) == 1
+    assert manager_items[0]["role"] == "engagement_manager"
+    assert manager_items[0]["event"] == "approved"
+    assert manager_items[0]["document_id"] == w["doc_req_a"]
+
+    # Same client, different engagement and Administrator without business role see no workflow content.
+    assert api.get("/workflow-history", headers=bearer("rev-a-e2")).json()["items"] == []
+    assert api.get("/workflow-history", headers=bearer("mgr-a-e2")).json()["items"] == []
+    assert api.get("/workflow-history", headers=bearer(ADMIN)).json()["items"] == []
