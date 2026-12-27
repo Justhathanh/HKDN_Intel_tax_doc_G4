@@ -468,6 +468,11 @@ export default function FileApprovalModal({
                       Không tiếp nhận: {label(item.reason)}
                     </small>
                   )}
+                  {item.outcome === "quarantined" && (
+                    <small className="g97-error" role="alert">
+                      File bị cách ly, không được xử lý: {label(item.reason)}
+                    </small>
+                  )}
                   <small>Xử lý: {label(state?.status || item.status)}</small>
                   <small>Extraction: {label(state?.extraction_status)}</small>
                   <small>Validation: {label(state?.document_verdict)}</small>
