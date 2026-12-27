@@ -1,9 +1,28 @@
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, field_validator
 
 
 class ClientIn(BaseModel):
     name: str
     tax_id: str
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Tên khách hàng không được để trống.")
+        return value
+
+    @field_validator("tax_id")
+    @classmethod
+    def validate_tax_id(cls, value: str) -> str:
+        value = value.strip()
+        # MST doanh nghiệp: 10 chữ số; đơn vị phụ thuộc: 10 chữ số + '-' + 3 chữ số.
+        if not re.fullmatch(r"\\d{10}(?:-\\d{3})?", value):
+            raise ValueError("MST phải gồm 10 chữ số hoặc 10 chữ số-3 chữ số.")
+        return value
 
 
 class BatchIn(BaseModel):
