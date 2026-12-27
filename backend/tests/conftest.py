@@ -59,7 +59,7 @@ class LegacyHeaderClient(TestClient):
         # Legacy test fixtures historically used labels such as KH-1 as tax IDs.
         # Keep those test-only principals compatible with strict production validation.
         body = kwargs.get("json")
-        if method.upper() == "POST" and str(url).split("?")[0] == "/clients" and isinstance(body, dict):
+        if user and method.upper() == "POST" and str(url).split("?")[0] == "/clients" and isinstance(body, dict):
             tax_id = body.get("tax_id")
             import re
             if isinstance(tax_id, str) and tax_id.strip() and not re.fullmatch(r"\d{10}(?:-\d{3})?", tax_id.strip()):
