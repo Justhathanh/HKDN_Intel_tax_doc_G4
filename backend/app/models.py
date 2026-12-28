@@ -80,7 +80,6 @@ class UserEngagementRole(Base):
             "user_id",
             "client_id",
             "engagement_id",
-            "role",
             unique=True,
             sqlite_where=text("revoked_at IS NULL"),
             postgresql_where=text("revoked_at IS NULL"),
