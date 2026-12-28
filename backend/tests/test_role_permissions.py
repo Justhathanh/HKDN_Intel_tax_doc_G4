@@ -267,8 +267,13 @@ def test_role_change_audit(api, world):
     from sqlalchemy import select
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
 
     headers = bearer(ADMIN)
+    with SessionLocal() as db:
+        if db.get(UserAccount, "audit-target") is None:
+            db.add(UserAccount(user_id="audit-target", display_name="audit-target", is_active=True))
+            db.commit()
     body = {"user_id": "audit-target", "client_id": world["client"]["A"],
             "engagement_id": "E1", "role": "reviewer"}
     route = "/admin/engagement-roles"
@@ -335,6 +340,7 @@ def test_engagement_created_audit(api, world):
 
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
     from app.models import Client, Engagement
 
     with SessionLocal() as db:
@@ -379,6 +385,7 @@ def test_manual_retry_creates_one_audit_event(api, world):
 
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
     from app.models import ProcessingJob
 
     original_id = world["job_dlq"]
@@ -414,6 +421,7 @@ def _audit_rows(**filters):
 
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
 
     with SessionLocal() as db:
         return db.scalars(select(AuditLog).filter_by(**filters).order_by(AuditLog.created_at, AuditLog.id)).all()
@@ -422,6 +430,7 @@ def _audit_rows(**filters):
 def _only_row(correlation_id, **expected):
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
     from sqlalchemy import select
 
     with SessionLocal() as db:

@@ -404,16 +404,19 @@ def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db),
             reject_unrecorded(exc, action=audit["action"], entity_type=audit["entity_type"])
         reject_with_audit(db, exc, **audit)
 
+    if role not in ENGAGEMENT_ROLES:
+        reject_with_audit(db, ApiError("invalid_role"), **audit)
+
+    if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
+        raise ApiError("not_found")
+
     if account is None or not account.is_active:
         reject_with_audit(db, ApiError("forbidden"), **audit)
     if credential is not None and not credential.is_active:
         reject_with_audit(db, ApiError("forbidden"), **audit)
-    if role not in ENGAGEMENT_ROLES:
-        reject_with_audit(db, ApiError("invalid_role"), **audit)
+
     if user_id == user.name:
         reject_with_audit(db, ApiError("forbidden"), **audit)
-    if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
-        raise ApiError("not_found")
 
     grant = UserEngagementRole(
         user_id=user_id,

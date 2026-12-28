@@ -9,7 +9,7 @@ from app import main, worker
 from app.db import SessionLocal
 from app.domain_models import ExtractedField, ExtractionRun, TaxEntity
 from app.extraction import extract_processor
-from app.models import Client, Engagement, ProcessingJob, UserCredential, UserEngagementRole
+from app.models import Client, Engagement, ProcessingJob, UserAccount, UserCredential, UserEngagementRole
 from app.passwords import hash_password
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -172,6 +172,8 @@ def test_revoked_user_token_immediately_blocked_from_batch_creation(api):
     password = "Sprint4Password#2026"
 
     with SessionLocal() as db:
+        if db.get(UserAccount, username) is None:
+            db.add(UserAccount(user_id=username, display_name=username, is_active=True))
         db.add(Engagement(client_id=client_id, code="ENG-S4-REV")) if db.get(Engagement, (client_id, "ENG-S4-REV")) is None else None
         db.add(
             UserEngagementRole(
