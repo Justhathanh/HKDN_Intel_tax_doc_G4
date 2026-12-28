@@ -14,8 +14,6 @@ def upgrade() -> None:
     bind = op.get_bind()
     inspector = sa.inspect(bind)
     indexes = {item["name"] for item in inspector.get_indexes("user_engagement_roles")}
-    if INDEX in indexes:
-        op.drop_index(INDEX, table_name="user_engagement_roles")
     conflicts = bind.execute(sa.text("""
         SELECT user_id, client_id, engagement_id, COUNT(*) AS active_roles
         FROM user_engagement_roles
@@ -33,6 +31,8 @@ def upgrade() -> None:
             + sample
         )
 
+    if INDEX in indexes:
+        op.drop_index(INDEX, table_name="user_engagement_roles")
     op.create_index(
         INDEX,
         "user_engagement_roles",
