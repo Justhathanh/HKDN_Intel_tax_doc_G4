@@ -175,6 +175,12 @@ function FieldEditor({
     field.effective_value ?? ""
   ).trim();
 
+  // Trường OCR cần xem lại: cho Reviewer xác nhận giá trị đúng mà không phải sửa khác đi.
+  const needsConfirm =
+    !missing &&
+    field.corrected_value == null &&
+    ["needs_review", "conflict"].includes(field.field_status);
+
   // Ngưỡng cảnh báo UI tạm thời: 80%.
   const lowConfidence =
     field.confidence != null &&
@@ -265,7 +271,7 @@ function FieldEditor({
           disabled={
             disabled ||
             !reason.trim() ||
-            value === (field.effective_value ?? "")
+            (value === (field.effective_value ?? "") && !needsConfirm)
           }
           onClick={async () => {
             const saved = await onSave(
