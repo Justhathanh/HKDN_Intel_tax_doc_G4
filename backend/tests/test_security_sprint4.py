@@ -154,23 +154,39 @@ def test_audit_append_only_migration(api, world):
     from importlib import import_module
     from alembic.migration import MigrationContext
     from alembic.operations import Operations
-    module = import_module("migrations.versions.0010_audit_append_only")
+
+    is_postgres = engine.dialect.name == "postgresql"
+
+    if is_postgres:
+        module = import_module(
+            "migrations.versions.0020_restore_audit_guards"
+        )
+    else:
+        module = import_module(
+            "migrations.versions.0010_audit_append_only"
+        )
+
     with engine.begin() as conn:
         with Operations.context(MigrationContext.configure(conn)):
             module.upgrade()
-    try:
-        for sql in ("UPDATE audit_logs SET actor='changed'", "DELETE FROM audit_logs"):
-            with pytest.raises(DBAPIError):
-                with engine.begin() as conn:
-                    conn.execute(text(sql))
-        if engine.dialect.name == "postgresql":
-            with pytest.raises(DBAPIError):
-                with engine.begin() as conn:
-                    conn.execute(text("TRUNCATE audit_logs"))
-    finally:
+
+    for sql in (
+        "UPDATE audit_logs SET actor='changed'",
+        "DELETE FROM audit_logs",
+    ):
+        with pytest.raises(DBAPIError):
+            with engine.begin() as conn:
+                conn.execute(text(sql))
+
+    if is_postgres:
+        with pytest.raises(DBAPIError):
+            with engine.begin() as conn:
+                conn.execute(text("TRUNCATE audit_logs"))
+    else:
         with engine.begin() as conn:
             with Operations.context(MigrationContext.configure(conn)):
                 module.downgrade()
+
 
 
 def test_pdf_decoded_action_and_image_limits():

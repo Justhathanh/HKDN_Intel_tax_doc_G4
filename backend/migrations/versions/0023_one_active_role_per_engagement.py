@@ -3,7 +3,7 @@ from alembic import op
 import sqlalchemy as sa
 
 revision = "g4t112_one_role_per_engagement"
-down_revision = "g4t111_remove_global_business_role"
+down_revision = "g4t111_rm_global_biz_role"
 branch_labels = None
 depends_on = None
 

@@ -8,7 +8,7 @@ fresh databases (where 0021 is now a no-op) are left unchanged.
 from alembic import op
 import sqlalchemy as sa
 
-revision = "g4t111_remove_global_business_role"
+revision = "g4t111_rm_global_biz_role"
 down_revision = "g4t110_fixed_business_role"
 branch_labels = None
 depends_on = None
