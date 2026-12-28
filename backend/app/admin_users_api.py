@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .audit import add_audit, log_audit
 from .auth import User, current_user
-from .authz import ENGAGEMENT_ROLES, ROLE_PERMISSIONS, SYSTEM_PERMISSIONS, USER_MANAGE, require_system
+from .authz import ROLE_PERMISSIONS, SYSTEM_PERMISSIONS, USER_MANAGE, require_system
 from .db import get_db
 from .domain_models import SystemAuditLog
 from .errors import ApiError
@@ -75,11 +75,13 @@ def _known(db: Session, uid: str) -> bool:
 
 def _deny(db: Session, actor: str, target: str, action: str, code: str):
     outcome = "conflict" if code in {"user_exists", "conflict"} else "denied"
-    commit_system_audit(
+    correlation_id = commit_system_audit(
         db, actor=actor, target=target, action=action,
         outcome=outcome, error_code=code,
     )
-    raise ApiError(code)
+    exc = ApiError(code)
+    exc.correlation_id = correlation_id
+    raise exc
 
 
 def _require(db: Session, user: User, action: str):
