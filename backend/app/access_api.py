@@ -115,6 +115,7 @@ class GrantIn(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
     client_id: str
     engagement_id: str
+    role: str
 
 
 class GrantOut(BaseModel):
@@ -381,8 +382,8 @@ def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db),
     account = db.get(UserAccount, user_id)
     credential = db.get(UserCredential, user_id)
 
-    role = account.business_role if account else None
-    audit_role = role or "unassigned"
+    role = body.role
+    audit_role = role
     data = _role_change_data(user_id, body.engagement_id, audit_role)
     audit = dict(
         client_id=body.client_id,
