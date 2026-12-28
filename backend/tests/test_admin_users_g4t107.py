@@ -86,6 +86,14 @@ def test_user_creation_does_not_assign_business_role(api):
     assert response.json()["engagement_roles"] == []
     assert api.get("/admin/users", headers=bearer(ADMIN)).status_code == 200
 
+    duplicate = api.post("/admin/users", headers=bearer(ADMIN), json={
+        "user_id": "unassigned-user",
+        "display_name": "Duplicate",
+        "password": PASSWORD,
+    })
+    assert duplicate.status_code == 409
+    assert duplicate.headers.get("X-Correlation-ID")
+
     # A role is mandatory on the scoped grant endpoint; it cannot be inferred
     # from an account-global profile field.
     missing_role = api.post("/admin/engagement-roles", headers=bearer(ADMIN), json={
