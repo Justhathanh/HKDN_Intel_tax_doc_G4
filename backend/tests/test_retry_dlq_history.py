@@ -85,6 +85,17 @@ def test_dead_letter_queue_and_idempotent_manual_retry(api):
     _, doc_a, head_a = _seed_doc(api, tax_id="0100000001")
     _, doc_b, head_b = _seed_doc(api, tax_id="0100000002")
 
+    manager_a = {
+        "X-User": "dlq-manager-a",
+        "X-Business-Role": "engagement_manager",
+        "X-Client-Ids": head_a["X-Client-Ids"],
+    }
+    manager_b = {
+        "X-User": "dlq-manager-b",
+        "X-Business-Role": "engagement_manager",
+        "X-Client-Ids": head_b["X-Client-Ids"],
+    }
+
     with SessionLocal() as db:
         ja = jobs.active_job(db, doc_a, "extract")
         jobs.claim_next(db, "worker-1")
@@ -97,7 +108,7 @@ def test_dead_letter_queue_and_idempotent_manual_retry(api):
         ja_id, jb_id = ja.id, jb.id
 
     # Tenant A chỉ thấy DLQ của riêng mình, không thấy của Tenant B
-    dlq_a = api.get("/jobs/dead-letter", headers=head_a)
+    dlq_a = api.get("/jobs/dead-letter", headers=manager_a)
     assert dlq_a.status_code == 200
     assert dlq_a.json()["total"] == 1
     assert dlq_a.json()["items"][0]["job_id"] == ja_id
@@ -107,11 +118,11 @@ def test_dead_letter_queue_and_idempotent_manual_retry(api):
     assert dlq_a.json()["items"][0]["error"]["retryable"] is False
 
     # Tenant A không thể xem hoặc retry job của Tenant B (404)
-    assert api.get(f"/jobs/{jb_id}", headers=head_a).status_code == 404
-    assert api.post(f"/jobs/{jb_id}/retry", headers=head_a).status_code == 404
+    assert api.get(f"/jobs/{jb_id}", headers=manager_a).status_code == 404
+    assert api.post(f"/jobs/{jb_id}/retry", headers=manager_a).status_code == 404
 
     # Kích hoạt retry thủ công từ dead_letter -> tạo attempt_no mới, giữ correlation_id
-    retry_res = api.post(f"/jobs/{ja_id}/retry", headers=head_a)
+    retry_res = api.post(f"/jobs/{ja_id}/retry", headers=manager_a)
     assert retry_res.status_code == 201
     retried = retry_res.json()
     assert retried["status"] == JobStatus.QUEUED
@@ -120,19 +131,24 @@ def test_dead_letter_queue_and_idempotent_manual_retry(api):
     assert retried["retry_of_job_id"] == ja_id
 
     # Bấm retry lần nữa khi đang có job queued -> trả về job đang hoạt động (200), không sinh trùng
-    dup_retry = api.post(f"/jobs/{ja_id}/retry", headers=head_a)
+    dup_retry = api.post(f"/jobs/{ja_id}/retry", headers=manager_a)
     assert dup_retry.status_code == 200
     assert dup_retry.json()["job_id"] == retried["job_id"]
 
     # Sau khi đã có lần thử mới, job dead_letter cũ không còn nằm trong danh sách unresolved_only
-    dlq_after = api.get("/jobs/dead-letter", headers=head_a)
+    dlq_after = api.get("/jobs/dead-letter", headers=manager_a)
     assert dlq_after.json()["total"] == 0
-    dlq_all = api.get("/jobs/dead-letter?unresolved_only=false", headers=head_a)
+    dlq_all = api.get("/jobs/dead-letter?unresolved_only=false", headers=manager_a)
     assert dlq_all.json()["total"] == 1
 
 
 def test_retry_rejects_non_dead_letter_job(api):
     _, doc_id, head = _seed_doc(api)
+    manager_headers = {
+        "X-User": "retry-manager",
+        "X-Business-Role": "engagement_manager",
+        "X-Client-Ids": head["X-Client-Ids"],
+    }
     with SessionLocal() as db:
         job = jobs.active_job(db, doc_id, "extract")
         jobs.claim_next(db, "worker-1")
@@ -140,7 +156,7 @@ def test_retry_rejects_non_dead_letter_job(api):
         db.commit()
         job_id = job.id
 
-    res = api.post(f"/jobs/{job_id}/retry", headers=head)
+    res = api.post(f"/jobs/{job_id}/retry", headers=manager_headers)
     assert res.status_code == 409
     assert res.json()["error_code"] == "job_not_retryable"
 

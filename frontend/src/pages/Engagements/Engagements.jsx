@@ -5,21 +5,17 @@ import { apiRequest } from "../../services/api";
 import { listClients } from "../../services/clientService";
 import { getManagerEngagementStatus } from "../../services/approvalService";
 
-const ROLES = [
-  ["requester", "Requester"], ["reviewer", "Reviewer"], ["engagement_manager", "Engagement Manager"],
-];
-
 export default function Engagements({ me }) {
   const [clients, setClients] = useState([]);
   const [search, setSearch] = useState("");
   const [grants, setGrants] = useState([]);
+  const [users, setUsers] = useState([]);
   const [batchCounts, setBatchCounts] = useState({});
   const [clientId, setClientId] = useState("");
   const [engagementCode, setEngagementCode] = useState("");
   const [grantClientId, setGrantClientId] = useState("");
   const [grantEngagementId, setGrantEngagementId] = useState("");
   const [userId, setUserId] = useState("");
-  const [role, setRole] = useState("requester");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -39,10 +35,19 @@ export default function Engagements({ me }) {
         } catch { return [`${scope.client_id}:${scope.engagement_id}`, null]; }
       }));
       let roleRows = [];
-      if (canGrant) roleRows = await apiRequest("/admin/engagement-roles?include_revoked=false");
+      let userRows = [];
+      if (canGrant) {
+        const [grantResponse, userResponse] = await Promise.all([
+          apiRequest("/admin/engagement-roles?include_revoked=false"),
+          apiRequest("/admin/users?limit=200&offset=0"),
+        ]);
+        roleRows = grantResponse;
+        userRows = userResponse.items || [];
+      }
       setClients(rows || []);
       setBatchCounts(Object.fromEntries(counts));
       setGrants(roleRows);
+      setUsers(userRows);
       if (!clientId && rows?.length) setClientId(rows[0].id);
       if (!grantClientId && rows?.length) setGrantClientId(rows[0].id);
     } catch (err) { setError(err.message || "Không tải được Engagement."); }
@@ -77,17 +82,17 @@ export default function Engagements({ me }) {
 
   async function grantRole(event) {
     event.preventDefault();
-    if (!grantClientId || !grantEngagementId || !userId.trim() || !role || busy) return;
+    if (!grantClientId || !grantEngagementId || !userId || busy) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await apiRequest("/admin/engagement-roles", {
         method: "POST",
         body: JSON.stringify({
-          user_id: userId.trim(), client_id: grantClientId,
-          engagement_id: grantEngagementId, role,
+          user_id: userId, client_id: grantClientId,
+          engagement_id: grantEngagementId,
         }),
       });
-      setNotice(`Đã cấp vai trò ${role} cho ${userId.trim()}.`);
+      setNotice(`Đã cấp vai trò ${role} cho ${userId}.`);
       setUserId("");
       await load();
     } catch (err) { setError(err.message || "Không thể cấp vai trò."); }
@@ -143,7 +148,7 @@ export default function Engagements({ me }) {
             })}</tbody></table></div>}
       </div>
       {canGrant && <div className="panel">
-        <h2>Cấp vai trò trong Engagement</h2>
+        <h2>Ph?n c?ng trong Engagement</h2>
         <form className="manager-approval-filters" onSubmit={grantRole}>
           <label>Khách hàng<select value={grantClientId} onChange={(event) => {
             const next = event.target.value; setGrantClientId(next);
@@ -152,11 +157,16 @@ export default function Engagements({ me }) {
           <label>Engagement<select value={grantEngagementId} onChange={(event) => setGrantEngagementId(event.target.value)} required>
             <option value="">Chọn Engagement</option>{grantEngagements.map((item) => <option key={item.engagement_id} value={item.engagement_id}>{item.engagement_id}</option>)}
           </select></label>
-          <label>User ID<input value={userId} onChange={(event) => setUserId(event.target.value)} maxLength={128} placeholder="Tên tài khoản" required /></label>
-          <label>Vai trò<select value={role} onChange={(event) => setRole(event.target.value)}>
-            {ROLES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          <label>User<select value={userId} onChange={(event) => setUserId(event.target.value)} required>
+            <option value="">Ch?n t?i kho?n</option>
+            {users.filter((item) => item.is_active && item.business_role).map((item) => (
+              <option key={item.user_id} value={item.user_id}>
+                {item.display_name || item.user_id} — {item.user_id} — {item.business_role}
+              </option>
+            ))}
           </select></label>
-          <button type="submit" disabled={busy || !grantEngagementId || !userId.trim()}>Cấp vai trò</button>
+          
+          <button type="submit" disabled={busy || !grantEngagementId || !userId}>Ph?n c?ng</button>
         </form>
         <h3>Vai trò đang hiệu lực</h3>
         {!grants.length ? <p className="empty">Chưa có phân quyền Engagement.</p> :

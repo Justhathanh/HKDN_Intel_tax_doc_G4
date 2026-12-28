@@ -52,7 +52,7 @@ def _create_batch(api) -> tuple[str, str]:
     ).json()
     b = api.post(
         "/batches",
-        headers={"X-User": "manager", "X-Client-Ids": c["id"]},
+        headers={"X-User": "requester", "X-Client-Ids": c["id"]},
         json={"client_id": c["id"], "engagement_id": "ENG-2026"},
     ).json()
     return c["id"], b["id"]
@@ -64,7 +64,12 @@ def test_document_status_lifecycle_success(api, tmp_path: Path):
     main_mod.store = store
     try:
         client_id, batch_id = _create_batch(api)
-        auth_headers = {"X-User": "manager", "X-Client-Ids": client_id}
+        auth_headers = {"X-User": "requester", "X-Client-Ids": client_id}
+        manager_headers = {
+            "X-User": "manager",
+            "X-Business-Role": "engagement_manager",
+            "X-Client-Ids": client_id,
+        }
 
         res = api.post(
             f"/batches/{batch_id}/documents",
@@ -111,7 +116,12 @@ def test_document_status_records_failure_and_allows_retry(api, tmp_path: Path):
     main_mod.store = store
     try:
         client_id, batch_id = _create_batch(api)
-        auth_headers = {"X-User": "manager", "X-Client-Ids": client_id}
+        auth_headers = {"X-User": "requester", "X-Client-Ids": client_id}
+        manager_headers = {
+            "X-User": "manager",
+            "X-Business-Role": "engagement_manager",
+            "X-Client-Ids": client_id,
+        }
 
         res = api.post(
             f"/batches/{batch_id}/documents",
@@ -137,7 +147,7 @@ def test_document_status_records_failure_and_allows_retry(api, tmp_path: Path):
         assert st["events"][-1]["reason"] == "processing_failed:xml_malformed"
 
         # Retry thủ công sau dead_letter -> chuyển lại PROCESSING -> xử lý thành công -> NEEDS_REVIEW
-        retry_res = api.post(f"/jobs/{job_id}/retry", headers=auth_headers)
+        retry_res = api.post(f"/jobs/{job_id}/retry", headers=manager_headers)
         assert retry_res.status_code == 201
         worker.process_one(SessionLocal, store, worker_id="worker-test-retry")
 

@@ -35,7 +35,7 @@ from sqlalchemy import select
 
 from app.db import SessionLocal
 from app.domain_models import TaxEntity
-from app.models import Client, Engagement, UserCredential, UserEngagementRole, UserSystemRole
+from app.models import Client, Engagement, UserAccount, UserCredential, UserEngagementRole, UserSystemRole
 from app.passwords import hash_password
 from scripts.keycloak_create_user import UserExists, _admin_token, create_user
 
@@ -120,7 +120,20 @@ def seed_database() -> list[tuple[str, str]]:
     with SessionLocal() as db:
         clients = [_client(db, name, tax_id, address, legacy_tax_id)
                    for name, tax_id, address, legacy_tax_id in COMPANIES]
-        for username, _, role, idx in ACCOUNTS:
+        for username, display_name, role, idx in ACCOUNTS:
+            account = db.get(UserAccount, username)
+            business_role = None if role == "administrator" else role
+
+            if account is None:
+                db.add(UserAccount(
+                    user_id=username,
+                    display_name=display_name,
+                    business_role=business_role,
+                ))
+            else:
+                account.display_name = display_name
+                account.business_role = business_role
+
             if role == "administrator":
                 if db.scalar(select(UserSystemRole.id).where(UserSystemRole.user_id == username,
                                                              UserSystemRole.revoked_at.is_(None))) is None:

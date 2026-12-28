@@ -22,8 +22,7 @@ export default function Clients({ me }) {
   const [form, setForm] = useState({ name: "", tax_id: "" });
   const [formError, setFormError] = useState("");
   const canCreate = (me?.system_permissions || []).includes("client.create");
-
-  async function submitCreate(event) {
+async function submitCreate(event) {
     event.preventDefault();
     const taxError = validateTaxId(form.tax_id);
     if (!form.name.trim()) { setFormError("Vui lòng nhập tên khách hàng."); return; }
@@ -59,7 +58,7 @@ export default function Clients({ me }) {
 
           <h1>Quản lý khách hàng</h1>
           <p className="muted">Danh sách khách hàng trong phạm vi tài khoản được cấp quyền.</p>
-        </div>
+</div>
         {canCreate && <button type="button" onClick={() => { setShowCreate(v => !v); setFormError(""); }}>
           {showCreate ? "Đóng biểu mẫu" : "Thêm khách hàng"}
         </button>}

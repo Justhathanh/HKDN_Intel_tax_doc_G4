@@ -1,4 +1,4 @@
-"""Xác thực người dùng bằng Bearer token theo chuẩn OIDC (G4T-94, RFP SEC 01).
+﻿"""Xác thực người dùng bằng Bearer token theo chuẩn OIDC (G4T-94, RFP SEC 01).
 
 - Mọi API (trừ /health) đòi header `Authorization: Bearer <token>`. Backend kiểm chữ ký, `iss`, `aud`, `exp`;
   danh tính là claim `AUTH_USER_CLAIM` (mặc định `sub`; với Keycloak dùng `preferred_username` để mã người dùng
@@ -131,12 +131,31 @@ class User:
 
 def load_user(db: Session, user_id: str) -> User:
     user = User(user_id)
-    user.system_roles = set(db.scalars(select(UserSystemRole.role).where(
-        UserSystemRole.user_id == user_id, UserSystemRole.revoked_at.is_(None))))
-    for client_id, engagement_id, role in db.execute(
-            select(UserEngagementRole.client_id, UserEngagementRole.engagement_id, UserEngagementRole.role)
-            .where(UserEngagementRole.user_id == user_id, UserEngagementRole.revoked_at.is_(None))):
-        user.engagement_roles.setdefault((client_id, engagement_id), set()).add(role)
+    user.system_roles = set(db.scalars(
+        select(UserSystemRole.role).where(
+            UserSystemRole.user_id == user_id,
+            UserSystemRole.revoked_at.is_(None),
+        )
+    ))
+
+    account = db.get(UserAccount, user_id)
+    business_role = account.business_role if account and account.is_active else None
+
+    if business_role in {"requester", "reviewer", "engagement_manager"}:
+        assignments = db.execute(
+            select(
+                UserEngagementRole.client_id,
+                UserEngagementRole.engagement_id,
+            ).where(
+                UserEngagementRole.user_id == user_id,
+                UserEngagementRole.revoked_at.is_(None),
+            )
+        )
+        for client_id, engagement_id in assignments:
+            user.engagement_roles.setdefault(
+                (client_id, engagement_id), set()
+            ).add(business_role)
+
     return user
 
 
@@ -181,3 +200,4 @@ def require_engagement_assignment(
     )
     if grant is None:
         raise ApiError("not_found")
+

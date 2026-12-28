@@ -28,7 +28,7 @@ from .authz import (
 )
 from .db import get_db
 from .errors import ApiError
-from .models import Client, Engagement, UserEngagementRole
+from .models import Client, Engagement, UserAccount, UserEngagementRole
 
 router = APIRouter(tags=["engagements"])
 
@@ -157,6 +157,14 @@ def create_engagement(client_id: str, body: EngagementCreateIn, response: Respon
     audit = dict(client_id=client_id, entity_type="engagement", entity_id=entity_id(client_id, code),
                  action="engagement_created", actor=user.name, data={"engagement_id": code})
     admin = _is_admin(user)
+    account = db.get(UserAccount, user.name)
+    if not admin and (
+        account is None
+        or not account.is_active
+        or account.business_role != "engagement_manager"
+    ):
+        reject_with_audit(db, ApiError("forbidden"), **audit)
+
     client_perms = _client_roles(user, client_id)
     if db.get(Client, client_id) is None or (not admin and not client_perms):
         raise ApiError("not_found")
@@ -174,14 +182,14 @@ def create_engagement(client_id: str, body: EngagementCreateIn, response: Respon
     if not admin:
         # EM tạo engagement thì quản lý luôn engagement đó; không cấp role nào khác.
         grant = UserEngagementRole(user_id=user.name, client_id=client_id, engagement_id=code,
-                                   role="engagement_manager", granted_by=user.name)
+                                   role=account.business_role, granted_by=user.name)
         db.add(grant)
         db.flush()
         add_audit(db, client_id=client_id, entity_type="user_engagement_role", entity_id=str(grant.id),
                   action="role_granted", actor=user.name, correlation_id=correlation_id,
                   data={"user_id": user.name, "engagement_id": code, "role": "engagement_manager",
                         "active": True, "reason": "engagement_creator"})
-        user.engagement_roles.setdefault((client_id, code), set()).add("engagement_manager")
+        user.engagement_roles.setdefault((client_id, code), set()).add(account.business_role)
     db.commit()
     log_audit(action="engagement_created", outcome="success", entity_type="engagement",
               entity_id=audit["entity_id"], correlation_id=correlation_id)
