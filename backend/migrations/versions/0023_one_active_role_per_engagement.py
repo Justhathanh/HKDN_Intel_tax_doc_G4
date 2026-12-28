@@ -16,6 +16,23 @@ def upgrade() -> None:
     indexes = {item["name"] for item in inspector.get_indexes("user_engagement_roles")}
     if INDEX in indexes:
         op.drop_index(INDEX, table_name="user_engagement_roles")
+    conflicts = bind.execute(sa.text("""
+        SELECT user_id, client_id, engagement_id, COUNT(*) AS active_roles
+        FROM user_engagement_roles
+        WHERE revoked_at IS NULL
+        GROUP BY user_id, client_id, engagement_id
+        HAVING COUNT(*) > 1
+    """)).mappings().all()
+    if conflicts:
+        sample = ", ".join(
+            f"{row['user_id']}@{row['client_id']}/{row['engagement_id']}"
+            for row in conflicts[:10]
+        )
+        raise RuntimeError(
+            "Cannot enforce one active role per engagement; resolve duplicate assignments: "
+            + sample
+        )
+
     op.create_index(
         INDEX,
         "user_engagement_roles",
