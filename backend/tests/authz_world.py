@@ -62,10 +62,10 @@ def latest_job(api, user: str, document_id: str) -> str:
 
 def build_world(api) -> dict:
     with SessionLocal() as db:
-        db.add(UserAccount(user_id=ADMIN, display_name=ADMIN, business_role=None, is_active=True))
+        db.add(UserAccount(user_id=ADMIN, display_name=ADMIN, is_active=True))
         db.add(UserSystemRole(user_id=ADMIN, role="administrator", granted_by="test-setup"))
         for user, (_, _, role) in GRANTS.items():
-            db.add(UserAccount(user_id=user, display_name=user, business_role=role, is_active=True))
+            db.add(UserAccount(user_id=user, display_name=user, is_active=True))
         db.commit()
     admin = bearer(ADMIN)
     w: dict = {"client": {}, "grant_id": {}}
@@ -79,7 +79,7 @@ def build_world(api) -> dict:
         assert r.status_code == 201, r.text
     for user, (key, eng, role) in GRANTS.items():
         r = api.post("/admin/engagement-roles", headers=admin,
-                     json={"user_id": user, "client_id": w["client"][key], "engagement_id": eng})
+                     json={"user_id": user, "client_id": w["client"][key], "engagement_id": eng, "role": role})
         assert r.status_code == 201, r.text
         w["grant_id"][user] = r.json()["id"]
 
