@@ -34,6 +34,14 @@ def test_one_account_can_have_different_roles_per_engagement(api):
         assert response.status_code == 201, response.text
         assert response.json()["role"] == role
 
+    same_scope_second_role = api.post("/admin/engagement-roles", headers=admin, json={
+        "user_id": "multi-role-user",
+        "client_id": world["client"]["A"],
+        "engagement_id": "E1",
+        "role": "reviewer",
+    })
+    assert same_scope_second_role.status_code == 409, same_scope_second_role.text
+
     login = api.post("/auth/login", json={
         "username": "multi-role-user",
         "password": PASSWORD,
