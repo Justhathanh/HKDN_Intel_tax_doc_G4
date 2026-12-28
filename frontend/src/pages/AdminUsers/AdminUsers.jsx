@@ -43,7 +43,6 @@ export default function AdminUsers({ me }) {
   const [notice, setNotice] = useState("");
   const [tab, setTab] = useState("users");
   const canManage = (me?.system_permissions || []).includes("user.manage");
-  const roles = Object.keys(data?.role_permissions || {});
   const selected = data?.items.find(u => u.user_id === selectedId);
   const names = new Map(clients.map(c => [c.id, c.name]));
 
