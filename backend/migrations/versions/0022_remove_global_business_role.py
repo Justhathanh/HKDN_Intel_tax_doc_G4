@@ -16,6 +16,27 @@ depends_on = None
 
 def upgrade() -> None:
     bind = op.get_bind()
+
+    # Every active assignment must resolve to an account profile. The previous
+    # draft migration created these rows; preserve that compatibility without
+    # assigning any account-global business role.
+    bind.execute(sa.text("""
+        INSERT INTO user_accounts (
+            user_id, is_active, token_version, oidc_invalid_before,
+            created_at, updated_at
+        )
+        SELECT known.user_id, TRUE, 0, 0, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+        FROM (
+            SELECT user_id FROM user_engagement_roles
+            UNION SELECT user_id FROM user_credentials
+            UNION SELECT user_id FROM user_system_roles
+        ) AS known
+        WHERE NOT EXISTS (
+            SELECT 1 FROM user_accounts AS accounts
+            WHERE accounts.user_id = known.user_id
+        )
+    """))
+
     inspector = sa.inspect(bind)
     columns = {column["name"] for column in inspector.get_columns("user_accounts")}
     if "business_role" not in columns:
