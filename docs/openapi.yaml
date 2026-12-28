@@ -314,7 +314,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Content
+          description: Unprocessable Entity
     post:
       tags:
       - admin
@@ -340,7 +340,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Content
+          description: Unprocessable Entity
   /admin/users/{user_id}:
     patch:
       tags:
@@ -374,7 +374,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Content
+          description: Unprocessable Entity
   /admin/users/{user_id}/status:
     patch:
       tags:
@@ -408,7 +408,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Content
+          description: Unprocessable Entity
   /admin/system-audit:
     get:
       tags:
@@ -450,7 +450,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AccountValidationError'
-          description: Unprocessable Content
+          description: Unprocessable Entity
   /admin/settings:
     get:
       tags:
