@@ -122,17 +122,10 @@ def seed_database() -> list[tuple[str, str]]:
                    for name, tax_id, address, legacy_tax_id in COMPANIES]
         for username, display_name, role, idx in ACCOUNTS:
             account = db.get(UserAccount, username)
-            business_role = None if role == "administrator" else role
-
             if account is None:
-                db.add(UserAccount(
-                    user_id=username,
-                    display_name=display_name,
-                    business_role=business_role,
-                ))
+                db.add(UserAccount(user_id=username, display_name=display_name))
             else:
                 account.display_name = display_name
-                account.business_role = business_role
 
             if role == "administrator":
                 if db.scalar(select(UserSystemRole.id).where(UserSystemRole.user_id == username,
