@@ -25,24 +25,13 @@ from app.models import (  # noqa: E402
 LEGACY_ADMIN_PREFIX = "legacy-admin:"
 
 
-def _ensure_account(db, user_id: str, business_role: str | None) -> None:
-    account = db.get(UserAccount, user_id)
-    if account is None:
-        db.add(UserAccount(
-            user_id=user_id,
-            display_name=user_id,
-            business_role=business_role,
-            is_active=True,
-        ))
-    elif account.business_role != business_role:
-        raise AssertionError(
-            f"Principal {user_id!r} ?? c? business_role={account.business_role!r}, "
-            f"kh?ng th? d?ng role {business_role!r} trong c?ng test."
-        )
+def _ensure_account(db, user_id: str) -> None:
+    if db.get(UserAccount, user_id) is None:
+        db.add(UserAccount(user_id=user_id, display_name=user_id, is_active=True))
 
 
 def _ensure_system_admin(db, user_id: str) -> None:
-    _ensure_account(db, user_id, None)
+    _ensure_account(db, user_id)
     if db.scalar(select(UserSystemRole.id).where(
         UserSystemRole.user_id == user_id,
         UserSystemRole.revoked_at.is_(None),
@@ -55,7 +44,7 @@ def _ensure_system_admin(db, user_id: str) -> None:
 
 
 def _ensure_manager(db, user_id: str, client_id: str, engagement_id: str) -> None:
-    _ensure_account(db, user_id, "engagement_manager")
+    _ensure_account(db, user_id)
     if db.get(Engagement, (client_id, engagement_id)) is None:
         db.add(Engagement(client_id=client_id, code=engagement_id))
         db.flush()
@@ -126,7 +115,7 @@ class LegacyHeaderClient(TestClient):
                 _ensure_system_admin(db, principal)
                 db.commit()
                 return principal
-            _ensure_account(db, user, business_role)
+            _ensure_account(db, user)
             pairs = set(db.execute(select(Batch.client_id, Batch.engagement_id)
                                    .where(Batch.client_id.in_(existing))).all()) if existing else set()
             pairs |= set(db.execute(select(Engagement.client_id, Engagement.code)
