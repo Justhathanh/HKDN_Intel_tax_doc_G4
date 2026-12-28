@@ -193,9 +193,28 @@ def test_worker_records_pdf_as_not_checked(api, monkeypatch):
         run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id))
         marker = db.scalar(select(DocumentValidation).where(DocumentValidation.document_id == doc_id,
                                                             DocumentValidation.rule_code == NOT_CHECKED_RULE))
-        assert marker is not None
-        assert (marker.status, marker.details["extraction_run_id"]) == ("not_checked", run.id)
-        assert marker.details["blocking"] is True
+        assert marker is None
+
+        rules = set(db.scalars(
+            select(DocumentValidation.rule_code).where(
+                DocumentValidation.document_id == doc_id,
+                DocumentValidation.details["extraction_run_id"].as_string() == run.id,
+            )
+        ).all())
+        assert "document_type_identified" in rules
+        assert "required_fields_present" in rules
+        assert "no_field_conflicts" in rules
+        classification = db.scalar(
+            select(DocumentValidation).where(
+                DocumentValidation.document_id == doc_id,
+                DocumentValidation.rule_code == "document_type_identified",
+            )
+        )
+        assert classification is not None
+        assert classification.details["extraction_run_id"] == run.id
     statuses = {v["rule_code"]: v["status"] for v in
                 api.get(f"/documents/{doc_id}/extraction", headers=head).json()["document_validations"]}
-    assert statuses[NOT_CHECKED_RULE] == "not_checked"
+    assert NOT_CHECKED_RULE not in statuses
+    assert "document_type_identified" in statuses
+    assert "required_fields_present" in statuses
+    assert "no_field_conflicts" in statuses

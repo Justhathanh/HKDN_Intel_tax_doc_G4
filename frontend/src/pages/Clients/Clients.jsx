@@ -1,13 +1,44 @@
 import React, { useEffect, useMemo, useState } from "react";
 import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
-import { listClients } from "../../services/clientService";
+import { createClient, listClients } from "../../services/clientService";
 
-export default function Clients() {
+const TAX_ID_PATTERN = /^\d{10}(?:-\d{3})?$/;
+const validateTaxId = (value) => {
+  const taxId = value.trim();
+  if (!TAX_ID_PATTERN.test(taxId)) return "MST phải gồm 10 chữ số hoặc 10 chữ số-3 chữ số.";
+  if (taxId.includes("-") && taxId.split("-")[1] === "000") return "Mã đơn vị phụ thuộc phải từ 001 đến 999.";
+  return "";
+};
+
+export default function Clients({ me }) {
   const [clients, setClients] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ name: "", tax_id: "" });
+  const [formError, setFormError] = useState("");
+  const canCreate = (me?.system_permissions || []).includes("client.create");
+async function submitCreate(event) {
+    event.preventDefault();
+    const taxError = validateTaxId(form.tax_id);
+    if (!form.name.trim()) { setFormError("Vui lòng nhập tên khách hàng."); return; }
+    if (taxError) { setFormError(taxError); return; }
+    setCreating(true); setFormError(""); setNotice(""); setError("");
+    try {
+      await createClient(form);
+      const refreshed = await listClients();
+      setClients(Array.isArray(refreshed) ? refreshed : []);
+      setForm({ name: "", tax_id: "" });
+      setShowCreate(false);
+      setNotice("Đã thêm khách hàng.");
+    } catch (err) {
+      setFormError(err.message || "Không thể tạo khách hàng.");
+    } finally { setCreating(false); }
+  }
 
   useEffect(() => {
     let active = true;
@@ -27,8 +58,29 @@ export default function Clients() {
 
           <h1>Quản lý khách hàng</h1>
           <p className="muted">Danh sách khách hàng trong phạm vi tài khoản được cấp quyền.</p>
-        </div>
+</div>
+        {canCreate && <button type="button" onClick={() => { setShowCreate(v => !v); setFormError(""); }}>
+          {showCreate ? "Đóng biểu mẫu" : "Thêm khách hàng"}
+        </button>}
       </div>
+
+      {notice && <div className="notice success" role="status">{notice}</div>}
+      {showCreate && canCreate && <div className="panel">
+        <h2>Thêm khách hàng</h2>
+        <form className="g107-form" onSubmit={submitCreate}>
+          <label>Tên khách hàng<input required maxLength={255} value={form.name}
+            onChange={e => setForm({ ...form, name: e.target.value })} /></label>
+          <label>Mã số thuế<input required inputMode="numeric" maxLength={14}
+            placeholder="0312345678 hoặc 0312345678-001" value={form.tax_id}
+            aria-invalid={Boolean(validateTaxId(form.tax_id) && form.tax_id)}
+            onChange={e => setForm({ ...form, tax_id: e.target.value })} /></label>
+          {form.tax_id && <p className={validateTaxId(form.tax_id) ? "notice error" : "muted"}>
+            {validateTaxId(form.tax_id) || "Định dạng MST hợp lệ."}
+          </p>}
+          {formError && <div className="notice error" role="alert">{formError}</div>}
+          <button type="submit" disabled={creating || loading}>Lưu khách hàng</button>
+        </form>
+      </div>}
 
       <div className="client-stats">
         <div className="client-stat">

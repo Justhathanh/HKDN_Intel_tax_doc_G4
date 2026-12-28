@@ -122,6 +122,32 @@ def test_only_administrator_creates_clients_and_engagements(api, world):
     assert _status(api.post("/admin/engagements", json=eng, headers=bearer(ADMIN))) == (409, "engagement_exists")
 
 
+
+def test_admin_account_and_system_audit_routes_are_admin_only(api, world):
+    """G4T-107: mọi API quản lý tài khoản và audit chỉ dành cho administrator."""
+    manager = bearer("mgr-a")
+    admin = bearer(ADMIN)
+
+    assert _status(api.get("/admin/users", headers=manager)) == (403, "forbidden")
+    assert _status(api.get("/admin/system-audit", headers=manager)) == (403, "forbidden")
+    assert _status(api.post("/admin/users", json={"user_id": "managed-user-1",
+        "display_name": "Managed User", "password": "StrongPass123!"}, headers=manager)) == (403, "forbidden")
+    assert _status(api.patch("/admin/users/req-a", json={"display_name": "Nope"}, headers=manager)) == (403, "forbidden")
+    assert _status(api.patch("/admin/users/req-a/status", json={"is_active": False}, headers=manager)) == (403, "forbidden")
+
+    created = api.post("/admin/users", json={"user_id": "managed-user-1",
+        "display_name": "Managed User", "password": "StrongPass123!"}, headers=admin)
+    assert created.status_code == 201, created.text
+    updated = api.patch("/admin/users/managed-user-1", json={"display_name": "Managed User Updated"},
+                        headers=admin)
+    assert updated.status_code == 200, updated.text
+    locked = api.patch("/admin/users/managed-user-1/status", json={"is_active": False}, headers=admin)
+    assert locked.status_code == 200, locked.text
+    users = api.get("/admin/users", headers=admin)
+    assert users.status_code == 200 and any(x["user_id"] == "managed-user-1" for x in users.json()["items"])
+    audit = api.get("/admin/system-audit", headers=admin)
+    assert audit.status_code == 200
+
 def test_administrator_does_not_see_document_content_by_default(api, world):
     w = world
     assert api.get(f"/documents/{w['doc_req_a']}", headers=bearer(ADMIN)).status_code == 404
@@ -241,8 +267,13 @@ def test_role_change_audit(api, world):
     from sqlalchemy import select
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
 
     headers = bearer(ADMIN)
+    with SessionLocal() as db:
+        if db.get(UserAccount, "audit-target") is None:
+            db.add(UserAccount(user_id="audit-target", display_name="audit-target", is_active=True))
+            db.commit()
     body = {"user_id": "audit-target", "client_id": world["client"]["A"],
             "engagement_id": "E1", "role": "reviewer"}
     route = "/admin/engagement-roles"
@@ -309,6 +340,7 @@ def test_engagement_created_audit(api, world):
 
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
     from app.models import Client, Engagement
 
     with SessionLocal() as db:
@@ -353,6 +385,7 @@ def test_manual_retry_creates_one_audit_event(api, world):
 
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
     from app.models import ProcessingJob
 
     original_id = world["job_dlq"]
@@ -388,6 +421,7 @@ def _audit_rows(**filters):
 
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
 
     with SessionLocal() as db:
         return db.scalars(select(AuditLog).filter_by(**filters).order_by(AuditLog.created_at, AuditLog.id)).all()
@@ -396,6 +430,7 @@ def _audit_rows(**filters):
 def _only_row(correlation_id, **expected):
     from app.db import SessionLocal
     from app.domain_models import AuditLog
+    from app.models import UserAccount
     from sqlalchemy import select
 
     with SessionLocal() as db:
@@ -487,3 +522,85 @@ def test_retry_returns_correlation_id_header(api, world):
     again = api.post(route, headers=bearer("mgr-a"))
     assert again.status_code == 200, again.text
     assert again.headers["X-Correlation-ID"] == again.json()["correlation_id"]
+
+
+def test_submission_history_is_private_to_the_uploader(api, world):
+    w = world
+    requester = api.get("/submissions", headers=bearer("req-a")).json()
+    requester_ids = {item["document_id"] for item in requester["items"]}
+    assert w["doc_req_a"] in requester_ids
+    assert w["doc_req_a2"] not in requester_ids
+
+    # Reviewer / EM can read documents in their engagement, but not Requester's upload history.
+    assert api.get("/submissions", headers=bearer("rev-a")).json()["items"] == []
+    assert api.get("/submissions", headers=bearer("mgr-a")).json()["items"] == []
+
+
+def test_workflow_history_is_scoped_to_the_actor_and_role(api, world):
+    from app.db import SessionLocal
+    from app.domain_models import ApprovalRecord, AuditLog, BatchApproval
+
+    w = world
+    with SessionLocal() as db:
+        db.add(AuditLog(
+            client_id=w["client"]["A"], entity_type="document", entity_id=w["doc_req_a"],
+            action="review_submitted", actor="rev-a",
+            after_data={"outcome": "success", "review_outcome": "WAITING_MANAGER_APPROVAL"},
+        ))
+        db.add(BatchApproval(
+            client_id=w["client"]["A"], batch_id=w["batch_a1"], engagement_id="E1",
+            decision="approved", document_ids=[w["doc_req_a"]], excluded=[],
+            returned_to=None, note="Đã đối chiếu", actor="mgr-a", correlation_id="history-test",
+        ))
+        db.add(ApprovalRecord(
+            client_id=w["client"]["A"], document_id=w["doc_req_a"], decision="approved",
+            actor="mgr-a", reason="Đã đối chiếu",
+        ))
+        db.commit()
+
+    reviewer = api.get("/workflow-history", headers=bearer("rev-a"))
+    assert reviewer.status_code == 200, reviewer.text
+    reviewer_items = reviewer.json()["items"]
+    assert len(reviewer_items) == 1
+    assert reviewer_items[0]["role"] == "reviewer"
+    assert reviewer_items[0]["event"] == "review_submitted"
+    assert reviewer_items[0]["document_id"] == w["doc_req_a"]
+
+    manager = api.get("/workflow-history", headers=bearer("mgr-a"))
+    assert manager.status_code == 200, manager.text
+    manager_items = manager.json()["items"]
+    assert len(manager_items) == 1
+    assert manager_items[0]["role"] == "engagement_manager"
+    assert manager_items[0]["event"] == "approved"
+    assert manager_items[0]["document_id"] == w["doc_req_a"]
+
+    # Same client, different engagement and Administrator without business role see no workflow content.
+    assert api.get("/workflow-history", headers=bearer("rev-a-e2")).json()["items"] == []
+    assert api.get("/workflow-history", headers=bearer("mgr-a-e2")).json()["items"] == []
+    assert api.get("/workflow-history", headers=bearer(ADMIN)).json()["items"] == []
+
+
+@pytest.mark.parametrize("tax_id", [
+    "123456789", "12345678901", "1234567890-000", "1234567890-1000",
+    "12A4567890", "123456 7890",
+])
+def test_admin_rejects_invalid_client_tax_ids(api, world, tax_id):
+    response = api.post("/clients", json={"name": "Invalid Tax ID", "tax_id": tax_id},
+                        headers=bearer(ADMIN))
+    assert response.status_code == 422, response.text
+
+
+@pytest.mark.parametrize("tax_id", ["0312345678", "0312345678-001", "0000000001"])
+def test_admin_accepts_current_client_tax_id_formats(api, world, tax_id):
+    response = api.post("/clients", json={"name": "Valid Tax ID", "tax_id": tax_id},
+                        headers=bearer(ADMIN))
+    assert response.status_code == 201, response.text
+    assert response.json()["tax_id"] == tax_id
+
+
+def test_admin_rejects_invalid_tax_entity_tax_id(api, world):
+    client_id = world["client"]["A"]
+    response = api.post(f"/clients/{client_id}/entities",
+                        json={"tax_id": "0312345678-000", "legal_name": "Chi nhanh"},
+                        headers=bearer(ADMIN))
+    assert response.status_code == 422, response.text

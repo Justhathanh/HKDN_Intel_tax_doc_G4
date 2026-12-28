@@ -113,19 +113,22 @@ def test_requester_sees_only_own_submissions(api, world):
     assert docs == {world["doc_req_a2"]} and total == 1
 
 
-def test_reviewer_sees_engagement_not_other_engagement_or_client(api, world):
+def test_reviewer_sees_no_other_users_submission_history(api, world):
     _, docs = _submission_docs(api, "rev-a")
-    assert {world["doc_req_a"], world["doc_req_a2"], world["doc_dlq"]} <= docs
-    assert world["doc_b"] not in docs
+    assert docs == set()
+
     _, docs_e2 = _submission_docs(api, "rev-a-e2")
-    assert world["doc_req_a"] not in docs_e2
+    assert docs_e2 == set()
 
 
-def test_other_client_and_admin_see_nothing_of_client_a(api, world):
+def test_other_client_and_admin_see_no_submission_history(api, world):
     _, docs = _submission_docs(api, "mgr-b")
-    assert docs == {world["doc_b"]}
+    assert docs == set()
+
     assert api.get("/submissions", headers=bearer(ADMIN)).json()["total"] == 0
-    assert api.get("/submissions", headers=bearer("khong-co-role")).json()["total"] == 0
+    assert api.get(
+        "/submissions", headers=bearer("khong-co-role")
+    ).json()["total"] == 0
 
 
 def test_submissions_paging_counts_only_visible_rows(api, world):

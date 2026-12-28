@@ -14,16 +14,24 @@ function errorMessage(error) {
   return error.message || "Không thể thực hiện thao tác.";
 }
 
-function OriginalPreview({ document }) {
+export function OriginalPreview({ document }) {
   const [url, setUrl] = useState("");
   const [xml, setXml] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [zoom, setZoom] = useState(100);
 
-  const mime = document.mime_type || "";
+  const declaredMime = String(document.mime_type || "").toLowerCase().split(";")[0].trim();
+  const extensionMime =
+    /\.pdf$/i.test(document.file_name || "") ? "application/pdf" :
+    /\.jpe?g$/i.test(document.file_name || "") ? "image/jpeg" :
+    /\.png$/i.test(document.file_name || "") ? "image/png" :
+    /\.webp$/i.test(document.file_name || "") ? "image/webp" :
+    /\.xml$/i.test(document.file_name || "") ? "application/xml" : "";
+  const supportedMimes = ["application/pdf", "image/jpeg", "image/png", "image/webp", "application/xml", "text/xml"];
+  const mime = supportedMimes.includes(declaredMime) ? declaredMime : extensionMime;
   const isPdf = mime === "application/pdf";
-  const isImage = ["image/jpeg", "image/png"].includes(mime);
+  const isImage = ["image/jpeg", "image/png", "image/webp"].includes(mime);
   const isXml = mime.includes("xml");
 
   useEffect(() => {

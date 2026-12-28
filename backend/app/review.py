@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from . import jobs
 from .audit import add_audit
 from .document_validation import document_findings, document_verdict
+from .ocr_invoice_parser import ocr_document_findings
 from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, FieldValidation
 from .field_validation import validate_fields
 from .models import Document, ProcessingJob
@@ -92,15 +93,25 @@ def effective_value(field: ExtractedField) -> str | None:
 
 
 def effective_view(field: ExtractedField) -> SimpleNamespace:
-    """Trường như sau khi Reviewer sửa, đúng dạng mà G4T-29/G4T-30 đọc. Không đổi bản ghi gốc."""
+    """Build the current field view without changing the original record."""
     if field.corrected_value is None:
-        return SimpleNamespace(field_name=field.field_name, raw_value=field.raw_value,
-                               normalized_value=field.normalized_value, field_status=field.field_status,
-                               extraction_method=field.extraction_method)
-    return SimpleNamespace(field_name=field.field_name, raw_value=field.corrected_value,
-                           normalized_value=field.corrected_value, field_status=CORRECTED_STATUS,
-                           extraction_method="manual")
+        return SimpleNamespace(
+            field_name=field.field_name,
+            raw_value=field.raw_value,
+            normalized_value=field.normalized_value,
+            field_status=field.field_status,
+            extraction_method=field.extraction_method,
+            confidence=field.confidence,
+        )
 
+    return SimpleNamespace(
+        field_name=field.field_name,
+        raw_value=field.corrected_value,
+        normalized_value=field.corrected_value,
+        field_status=CORRECTED_STATUS,
+        extraction_method="manual",
+        confidence=field.confidence,
+    )
 
 def current_field_validations(db: Session, run: ExtractionRun) -> list[FieldValidation]:
     """Kết quả G4T-29 của lần kiểm tra mới nhất (revision lớn nhất) trên lần trích xuất này."""
@@ -269,8 +280,18 @@ def revalidate(db: Session, document: Document, run: ExtractionRun) -> int:
     old_doc_rows = current_document_validations(db, document.id, run)
     if run.extractor_name == XML_PARSER_NAME:
         findings = document_findings(_parse_view(fields))
-    else:  # PDF / ảnh: G4T-30 Sprint 4 chưa kiểm tra mức tài liệu, giữ kết luận not_checked
-        findings = [_finding(r) for r in old_doc_rows]
+    else:  # PDF / image: rerun whole-document validation after corrections.
+        effective_fields = [effective_view(field) for field in fields]
+        extraction_method = (
+            "ocr"
+            if any(field.extraction_method == "ocr" for field in fields)
+            else "pdf_text"
+        )
+        findings = ocr_document_findings(
+            effective_fields,
+            extraction_method=extraction_method,
+            document_type=(run.metadata_json or {}).get("document_type", "unknown"),
+        )
     for finding in findings:
         details = {k: v for k, v in finding["details"].items() if k not in ("extraction_run_id", "job_id")}
         db.add(DocumentValidation(document_id=document.id, validation_scope="whole_document",

@@ -49,3 +49,34 @@ def test_classify_mixed_multiple_types():
     assert res.classification_status == ClassificationStatus.NEEDS_REVIEW
     assert res.allow_extraction is False
     assert res.target_state == State.NEEDS_REVIEW
+
+
+
+def test_classify_all_eight_dataset_document_types():
+    cases = [
+        ("HÓA ĐƠN GIÁ TRỊ GIA TĂNG", DocumentType.TAX_INVOICE),
+        ("HÓA ĐƠN BÁN HÀNG", DocumentType.SALES_INVOICE),
+        ("HÓA ĐƠN ĐIỀU CHỈNH", DocumentType.ADJUSTMENT_INVOICE),
+        ("HÓA ĐƠN THAY THẾ", DocumentType.REPLACEMENT_INVOICE),
+        ("GIẤY NỘP TIỀN VÀO NGÂN SÁCH NHÀ NƯỚC", DocumentType.STATE_BUDGET_PAYMENT),
+        ("THÔNG BÁO THUẾ", DocumentType.TAX_NOTICE),
+        ("THÔNG BÁO VỀ VIỆC NỘP TIỀN THUẾ VÀ TIỀN CHẬM NỘP", DocumentType.TAX_NOTICE),
+        ("BIÊN LAI THU PHÍ, LỆ PHÍ", DocumentType.FEE_RECEIPT),
+        ("CHỨNG TỪ KHẤU TRỪ THUẾ THU NHẬP CÁ NHÂN", DocumentType.PIT_WITHHOLDING),
+    ]
+    for heading, expected_type in cases:
+        result = classify_text(heading)
+        assert result.document_type == expected_type, (heading, result)
+        assert result.classification_status == ClassificationStatus.CLASSIFIED
+        assert result.allow_extraction is True
+        assert result.target_state == State.NEEDS_REVIEW
+
+
+def test_specific_invoice_types_do_not_collapse_to_generic_tax_invoice():
+    cases = [
+        ("HÓA ĐƠN BÁN HÀNG", DocumentType.SALES_INVOICE),
+        ("HÓA ĐƠN ĐIỀU CHỈNH", DocumentType.ADJUSTMENT_INVOICE),
+        ("HÓA ĐƠN THAY THẾ", DocumentType.REPLACEMENT_INVOICE),
+    ]
+    for heading, expected_type in cases:
+        assert classify_text(heading).document_type == expected_type

@@ -131,3 +131,48 @@ def test_tax_notice_extracts_reference_issuer_recipient_and_total():
     assert fields["seller_tax_id"].normalized_value == "9900000002"
     assert fields["buyer_name"].normalized_value == "CÔNG TY TNHH KHÁCH HÀNG DOANH NGHIỆP MẪU A"
     assert fields["gross_total"].normalized_value == "9000000"
+
+
+def test_pit_withholding_maps_issuer_and_recipient_and_extracts_pit_fields():
+    result = _parse([
+        "CHỨNG TỪ KHẤU TRỪ THUẾ THU NHẬP CÁ NHÂN",
+        "Ngày 06 tháng 10 năm 2026",
+        "Số tham chiếu: CT26T - 0500042",
+        "Đơn vị phát hành / Người bán: CÔNG TY TNHH KHÁCH HÀNG DOANH NGHIỆP MẪU A",
+        "Mã số thuế: 9911112222",
+        "Địa chỉ: Số 456 Đường Võ Văn Tần, Phường 5, Quận 3, TP. Hồ Chí Minh",
+        "Đơn vị nhận / Người nộp / Người mua: NGUYỄN VĂN MẪU (CÁ NHÂN GIẢ LẬP)",
+        "Mã số thuế: 9988776655",
+        "Địa chỉ: Quận Bình Thạnh, TP. Hồ Chí Minh",
+        "Tổng thu nhập chịu thuế: 35.000.000 VND",
+        "Thuế TNCN đã khấu trừ: 3.500.000 VND",
+        "Kỳ trả thu nhập: Tháng 10/2026",
+    ])
+    fields = {field.field_name: field for field in result.fields}
+
+    assert result.document_type == "pit_withholding"
+    assert fields["reference_code"].normalized_value == "CT26T - 0500042"
+    assert fields["seller_tax_id"].normalized_value == "9911112222"
+    assert fields["seller_address"].normalized_value == "Số 456 Đường Võ Văn Tần, Phường 5, Quận 3, TP. Hồ Chí Minh"
+    assert fields["buyer_tax_id"].normalized_value == "9988776655"
+    assert fields["buyer_address"].normalized_value == "Quận Bình Thạnh, TP. Hồ Chí Minh"
+    assert fields["taxable_income"].normalized_value == "35000000"
+    assert fields["tax_withheld"].normalized_value == "3500000"
+    assert fields["income_period"].normalized_value == "Tháng 10/2026"
+    assert fields["seller_tax_id"].field_status == "present"
+    assert fields["buyer_tax_id"].field_status == "present"
+
+    checks = validate_fields(result.fields, document_type=result.document_type)
+    assert not any(check.status == "failed" and check.rule_code == "no_conflict" for check in checks)
+    assert {check.field_name for check in checks if check.rule_code == "amount_valid"} >= {
+        "taxable_income", "tax_withheld"
+    }
+
+
+def test_pit_tax_withholding_rate_is_not_misread_as_withheld_amount():
+    result = _parse([
+        "CHỨNG TỪ KHẤU TRỪ THUẾ THU NHẬP CÁ NHÂN",
+        "1 Thu nhập từ tiền lương, tiền công (Khấu trừ 10%) Tháng 1 35.000.000 3.500.000 3.500.000",
+    ])
+    fields = {field.field_name: field for field in result.fields}
+    assert fields["tax_withheld"].field_status == "missing"

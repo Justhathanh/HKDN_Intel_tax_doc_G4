@@ -24,10 +24,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, object_session
 
 from .domain_models import DocumentValidation, ExtractedField, ExtractionRun, TaxEntity
-from .ownership import assert_invoice_ownership
+from .ownership import assert_document_ownership
 from .field_validation import save_field_validations
 from .jobs import JobError
-from .models import Client, Document, ProcessingJob
+from .models import Client, Document, ProcessingJob, Submission
 from .ocr_handler import (
     OCR_ENGINE_NAME,
     OCR_ENGINE_VERSION,
@@ -51,6 +51,35 @@ from .document_validation import document_findings, not_checked_finding  # G4T-3
 XML_MIME = "application/xml"
 PDF_MIME = "application/pdf"
 IMAGE_MIMES = SUPPORTED_IMAGE_MIMES
+INVOICE_DOCUMENT_TYPES = frozenset({
+    "tax_invoice",
+    "sales_invoice",
+    "adjustment_invoice",
+    "replacement_invoice",
+})
+
+
+def _requires_invoice_ownership(document_type: str | None) -> bool:
+    """Apply TaxEntity ownership checks only to documents classified as invoices."""
+    return document_type in INVOICE_DOCUMENT_TYPES
+
+
+
+
+def _mark_requester_rejection(db: Session, document: Document, reason: str) -> None:
+    """Keep the upload visible to its Requester while preventing downstream review routing."""
+    document.triage_decision = "IRRELEVANT"
+    document.triage_reason = reason
+    document.triage_by = "service:worker"
+    document.triage_at = _now()
+    document.review_queue = None
+    document.review_status = None
+    for submission in db.scalars(
+        select(Submission).where(Submission.document_id == document.id)
+    ).all():
+        submission.outcome = "rejected"
+        submission.reason = reason
+    db.flush()
 
 
 def _now() -> datetime:
@@ -221,8 +250,22 @@ def save_pdf_text_result(
             **(run.metadata_json or {}),
             "document_type": structured_parse.document_type,
         }
-        if structured_parse.document_type == "unknown":
+        if structured_parse.document_type in {"unknown", "MIXED"}:
             run.status = "needs_review"
+
+        # G4T-30: persist all PDF whole-document validation findings.
+        for finding in structured_parse.findings:
+            db.add(DocumentValidation(
+                document_id=document.id,
+                validation_scope="whole_document",
+                rule_code=finding["rule_code"],
+                status=finding["status"],
+                details={
+                    **finding["details"],
+                    "extraction_run_id": run.id,
+                    "job_id": job.id,
+                },
+            ))
 
     if structured_parse is not None and any(f.field_status != "missing" for f in structured_parse.fields):
         for field in structured_parse.fields:
@@ -236,21 +279,15 @@ def save_pdf_text_result(
                 confidence=field.confidence,
                 source_anchor=field.source_anchor,
             ))
-        for finding in structured_parse.findings:
-            db.add(DocumentValidation(
-                document_id=document.id,
-                validation_scope="whole_document",
-                rule_code=finding["rule_code"],
-                status=finding["status"],
-                details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id},
-            ))
         is_ocr_parse = structured_parse.fields[0].extraction_method == "ocr"
         failed_rules = [
             f["rule_code"]
             for f in structured_parse.findings
             if f["status"] == "failed" and (is_ocr_parse or f["rule_code"] != "required_fields_present")
         ]
-        if is_ocr_parse and structured_parse.has_fields_needing_review and run.status == "succeeded":
+        if structured_parse.has_fields_needing_review and run.status == "succeeded":
+            # Conflicts from either PDF text-layer or OCR are reviewable evidence,
+            # never a reason to hide/reject the document or permit automatic export.
             run.status = "needs_review"
         if failed_rules or structured_parse.has_fields_needing_review:
             run.metadata_json = {
@@ -305,20 +342,36 @@ def _process_pdf(
             db.flush()
             raise JobError(err.code) from err
 
-    # Ownership must be decided before save_pdf_text_result writes page_text or fields.
-    seller_evidence, buyer_evidence = [], []
-    if any(page.has_text_layer for page in result.pages):
-        text_parse = parse_invoice_pdf_text_results(result.pages)
-        seller_evidence.append(text_parse.field("seller_tax_id"))
-        buyer_evidence.append(text_parse.field("buyer_tax_id"))
-    if ocr_results:
-        ocr_parse = parse_invoice_ocr_results([ocr_results[p] for p in sorted(ocr_results)])
-        seller_evidence.append(ocr_parse.field("seller_tax_id"))
-        buyer_evidence.append(ocr_parse.field("buyer_tax_id"))
-    if seller_evidence or buyer_evidence:
-        assert_invoice_ownership(db, document, seller_evidence, buyer_evidence)
+    # Classify first: receipts/notices are not invoices and must not be rejected by
+    # invoice-party ownership rules. Unknown/MIXED documents remain reviewable.
+    ownership_parse = None
+    if ocr_results and any(page.has_text for page in ocr_results.values()):
+        ownership_parse = parse_invoice_ocr_results(
+            [ocr_results[p] for p in sorted(ocr_results)]
+        )
+    elif any(page.has_text_layer for page in result.pages):
+        ownership_parse = parse_invoice_pdf_text_results(result.pages)
 
-    save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
+    run = save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
+
+    classification = (getattr(run, "metadata_json", None) or {}).get("classification") or {}
+    if classification.get("reason") == "No supported tax document keywords matched":
+        _mark_requester_rejection(db, document, "unrelated_document")
+        return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}" if ocr_results else f"{PDF_EXTRACTOR} {PDF_VERSION}"
+
+    if ownership_parse is not None and ownership_parse.document_type not in {"unknown", "MIXED"}:
+        try:
+            assert_document_ownership(
+                db,
+                document,
+                ownership_parse.document_type,
+                ownership_parse.field("seller_tax_id"),
+                ownership_parse.field("buyer_tax_id"),
+            )
+        except JobError as exc:
+            if exc.code != "ownership_mismatch":
+                raise
+            _mark_requester_rejection(db, document, "ownership_mismatch")
     if ocr_results:
         return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}"
     return f"{PDF_EXTRACTOR} {PDF_VERSION}"
@@ -355,14 +408,12 @@ def _process_image(
     is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
     ocr_parse = parse_invoice_ocr_results([ocr_page])
-    assert_invoice_ownership(
-        db, document, ocr_parse.field("seller_tax_id"), ocr_parse.field("buyer_tax_id")
-    )
+    classification = classify_text(ocr_page.text).to_dict()
     needs_review = (
         (ocr_page.confidence is not None and ocr_page.confidence < threshold)
         or is_blurry
         or ocr_parse.has_fields_needing_review
-        or ocr_parse.document_type == "unknown"
+        or ocr_parse.document_type in {"unknown", "MIXED"}
     )
 
     run = ExtractionRun(
@@ -384,7 +435,7 @@ def _process_image(
                 else ocr_parse.document_type
             ),
             "classification": {
-                **classify_text(ocr_page.text).to_dict(),
+                **classification,
                 "document_type": (
                     "MIXED"
                     if (ocr_parse.document_type or "").lower() == "mixed"
@@ -448,24 +499,68 @@ def _process_image(
             )
         )
     db.flush()
-    save_field_validations(db, run)  # G4T-29: kiểm tra OCR fields như XML/PDF
+    save_field_validations(db, run)
     db.flush()
+
+    if classification.get("reason") == "No supported tax document keywords matched":
+        _mark_requester_rejection(db, document, "unrelated_document")
+    else:
+        try:
+            assert_document_ownership(
+                db, document, ocr_parse.document_type,
+                ocr_parse.field("seller_tax_id"), ocr_parse.field("buyer_tax_id"),
+            )
+        except JobError as exc:
+            if exc.code != "ownership_mismatch":
+                raise
+            _mark_requester_rejection(db, document, "ownership_mismatch")
     return f"{OCR_ENGINE_NAME} {OCR_ENGINE_VERSION}"
 
 
-def record_not_checked(db: Session, job: ProcessingJob, document: Document) -> DocumentValidation:
-    """G4T-30: chứng từ không phải XML chưa được kiểm tra mức tài liệu ở Sprint 4; ghi rõ, không coi là đạt."""
-    run = db.scalar(select(ExtractionRun).where(ExtractionRun.job_id == job.id)
-                    .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc()).limit(1))
+def record_not_checked(
+    db: Session,
+    job: ProcessingJob,
+    document: Document,
+) -> DocumentValidation | None:
+    """Only record not_checked when structured validation is unavailable."""
+    run = db.scalar(
+        select(ExtractionRun)
+        .where(ExtractionRun.job_id == job.id)
+        .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc())
+        .limit(1)
+    )
+
+    if run is not None:
+        existing = db.scalars(
+            select(DocumentValidation).where(
+                DocumentValidation.document_id == document.id,
+                DocumentValidation.rule_code == "document_type_identified",
+            )
+        ).all()
+
+        if any(
+            (row.details or {}).get("extraction_run_id") == run.id
+            for row in existing
+        ):
+            return None
+
     finding = not_checked_finding(document.mime_type)
-    row = DocumentValidation(document_id=document.id, validation_scope="whole_document",
-                             rule_code=finding["rule_code"], status=finding["status"],
-                             details={**finding["details"], "extraction_run_id": run.id if run else None,
-                                      "job_id": job.id})
+
+    row = DocumentValidation(
+        document_id=document.id,
+        validation_scope="whole_document",
+        rule_code=finding["rule_code"],
+        status=finding["status"],
+        details={
+            **finding["details"],
+            "extraction_run_id": run.id if run else None,
+            "job_id": job.id,
+        },
+    )
+
     db.add(row)
     db.flush()
     return row
-
 
 def extract_processor(
     job: ProcessingJob,
@@ -493,10 +588,16 @@ def extract_processor(
                              finished_at=_now(), error_code=err.code))
         db.flush()
         raise JobError(err.code) from err
-    assert_invoice_ownership(
-        db, document, result.field("seller_tax_id"), result.field("buyer_tax_id")
-    )
     run = save_xml_result(db, job, document, result)
-    save_field_validations(db, run)  # G4T-29: kiểm tra từng trường, không sửa giá trị gốc
+    save_field_validations(db, run)
+    try:
+        assert_document_ownership(
+            db, document, "tax_invoice",
+            result.field("seller_tax_id"), result.field("buyer_tax_id"),
+        )
+    except JobError as exc:
+        if exc.code != "ownership_mismatch":
+            raise
+        _mark_requester_rejection(db, document, "ownership_mismatch")
     return f"{PARSER_NAME} {PARSER_VERSION}"
     

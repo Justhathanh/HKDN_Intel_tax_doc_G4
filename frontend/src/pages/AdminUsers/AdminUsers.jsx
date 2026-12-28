@@ -4,7 +4,7 @@ import { listClients } from "../../services/clientService";
 import { roleLabels } from "../../auth/permissions";
 import "../../styles/adminUsers.css";
 
-const empty = { user_id: "", display_name: "", password: "", role: "requester", client_id: "", engagement_id: "" };
+const empty = { user_id: "", display_name: "", password: "" };
 const label = (role) => roleLabels[role] || role;
 const time = (value) => value ? new Date(value).toLocaleString("vi-VN") : "—";
 
@@ -36,14 +36,13 @@ export default function AdminUsers({ me }) {
   const [form, setForm] = useState(empty);
   const [selectedId, setSelectedId] = useState("");
   const [editName, setEditName] = useState("");
-  const [grant, setGrant] = useState({ role: "reviewer", client_id: "", engagement_id: "" });
+  const [grant, setGrant] = useState({ client_id: "", engagement_id: "", role: "requester" });
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [tab, setTab] = useState("users");
   const canManage = (me?.system_permissions || []).includes("user.manage");
-  const roles = Object.keys(data?.role_permissions || {});
   const selected = data?.items.find(u => u.user_id === selectedId);
   const names = new Map(clients.map(c => [c.id, c.name]));
 
@@ -73,13 +72,12 @@ export default function AdminUsers({ me }) {
   function choose(u) {
     setSelectedId(u.user_id);
     setEditName(u.display_name || "");
-    setGrant({ role: "reviewer", client_id: "", engagement_id: "" });
+    setGrant({ client_id: "", engagement_id: "", role: "requester" });
   }
   async function create(event) {
     event.preventDefault();
-    const payload = { user_id: form.user_id.trim(), display_name: form.display_name.trim() || null, role: form.role || null };
+    const payload = { user_id: form.user_id.trim(), display_name: form.display_name.trim() || null };
     if (data.auth_mode === "password") payload.password = form.password;
-    if (form.role) Object.assign(payload, { client_id: form.client_id, engagement_id: form.engagement_id });
     // Clear the password immediately; never display it in status or localStorage.
     setForm(f => ({ ...f, password: "" }));
     await mutate(async () => {
@@ -102,7 +100,7 @@ export default function AdminUsers({ me }) {
   function giveRole(event) {
     event.preventDefault();
     mutate(() => apiRequest("/admin/engagement-roles", {
-      method: "POST", body: JSON.stringify({ ...grant, user_id: selectedId }),
+      method: "POST", body: JSON.stringify({ user_id: selectedId, client_id: grant.client_id, engagement_id: grant.engagement_id, role: grant.role }),
     }), "Đã cấp vai trò theo phạm vi.");
   }
   function revoke(item) {
@@ -131,15 +129,11 @@ export default function AdminUsers({ me }) {
         <form onSubmit={create} className="g107-form">
           <label>Tên đăng nhập<input value={form.user_id} maxLength={128} required autoComplete="off" onChange={e => setForm({ ...form, user_id: e.target.value })}/></label>
           <label>Tên hiển thị<input value={form.display_name} maxLength={255} onChange={e => setForm({ ...form, display_name: e.target.value })}/></label>
-          {data.auth_mode === "password" && <label>Mật khẩu ban đầu<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={form.password} onChange={e => setForm({ ...form, password: e.target.value })}/></label>}
-          <label>Vai trò ban đầu<select value={form.role} onChange={e => setForm({ ...form, role: e.target.value, client_id:"", engagement_id:"" })}>
-            {roles.map(r => <option key={r} value={r}>{label(r)}</option>)}
-            <option value="">Chưa cấp vai trò</option>
-          </select></label>
-          {form.role && <Scope value={form} onChange={setForm} clients={clients}/>}
+                {data.auth_mode === "password" && <label>Mật khẩu ban đầu<input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={form.password} onChange={e => setForm({ ...form, password: e.target.value })}/></label>}
+
           <button type="submit" disabled={busy || loading}>Tạo tài khoản</button>
         </form>
-        <p className="muted">Administrator hệ thống: tạo tài khoản chưa cấp vai trò, người vận hành cấp administrator qua công cụ được phê duyệt. Không tự cấp quyền.</p>
+        <p className="muted">Tạo tài khoản độc lập. Sau khi tạo, quản trị viên có thể cấp vai trò và Engagement riêng trong phần quản lý tài khoản. Tài khoản chưa được cấp quyền nghiệp vụ sẽ chưa thể truy cập chức năng tương ứng.</p>
       </div>
       <div className="panel">
         <h2>Danh sách tài khoản ({data.total})</h2>
@@ -174,9 +168,11 @@ export default function AdminUsers({ me }) {
         </table></div>
         {!selected.engagement_roles.length && <p className="empty">Chưa có quyền nghiệp vụ.</p>}
         {selected.is_active && selectedId !== me.user_id && <form className="g107-form" onSubmit={giveRole}>
-          <label>Vai trò<select value={grant.role} onChange={e => setGrant({ ...grant, role:e.target.value })}>{roles.map(r => <option key={r} value={r}>{label(r)}</option>)}</select></label>
           <Scope value={grant} onChange={setGrant} clients={clients}/>
-          <button type="submit" disabled={busy || loading}>Cấp vai trò</button>
+          <label>Vai trò<select value={grant.role} onChange={e => setGrant({ ...grant, role: e.target.value })}>
+            <option value="requester">Requester</option><option value="reviewer">Reviewer</option><option value="engagement_manager">Engagement Manager</option>
+          </select></label>
+          <button type="submit" disabled={busy || loading || !grant.client_id || !grant.engagement_id}>Cấp vai trò</button>
         </form>}
       </div>}
     </>}

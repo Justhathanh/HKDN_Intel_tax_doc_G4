@@ -110,6 +110,8 @@ class EngagementCreatedOut(BaseModel):
 
 
 class GrantIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
     user_id: str = Field(min_length=1, max_length=128)
     client_id: str
     engagement_id: str
@@ -377,37 +379,60 @@ def _log_role_change(grant_id: int, action: str, correlation_id: str) -> None:
 @router.post("/admin/engagement-roles", status_code=201, response_model=GrantOut, tags=["admin"])
 def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
     user_id = body.user_id.strip()
-    data = _role_change_data(user_id, body.engagement_id, body.role)
-    # Chưa có grant_id khi bị từ chối hay trùng, nên entity_id suy ra từ chính yêu cầu (ổn định giữa các lần gọi).
-    audit = dict(client_id=body.client_id, entity_type="user_engagement_role", action="role_granted",
-                 entity_id=str(uuid5(NAMESPACE_URL, f"role/{body.client_id}/{body.engagement_id}/{user_id}/{body.role}")),
-                 actor=user.name, data=data)
+    account = db.get(UserAccount, user_id)
+    credential = db.get(UserCredential, user_id)
+
+    role = body.role
+    audit_role = role
+    data = _role_change_data(user_id, body.engagement_id, audit_role)
+    audit = dict(
+        client_id=body.client_id,
+        entity_type="user_engagement_role",
+        action="role_granted",
+        entity_id=str(uuid5(
+            NAMESPACE_URL,
+            f"role/{body.client_id}/{body.engagement_id}/{user_id}/{audit_role}"
+        )),
+        actor=user.name,
+        data=data,
+    )
+
     try:
         require_system(user, ROLE_GRANT)
     except ApiError as exc:
         if db.get(Client, body.client_id) is None:
             reject_unrecorded(exc, action=audit["action"], entity_type=audit["entity_type"])
         reject_with_audit(db, exc, **audit)
-    if body.role not in ENGAGEMENT_ROLES:
-        raise ApiError("invalid_role")
+
+    if role not in ENGAGEMENT_ROLES:
+        reject_with_audit(db, ApiError("invalid_role"), **audit)
+
     if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
         raise ApiError("not_found")
-    # System administrators must not assign business permissions to themselves.
+
+    if account is None or not account.is_active:
+        reject_with_audit(db, ApiError("forbidden"), **audit)
+    if credential is not None and not credential.is_active:
+        reject_with_audit(db, ApiError("forbidden"), **audit)
+
     if user_id == user.name:
         reject_with_audit(db, ApiError("forbidden"), **audit)
-    account = db.get(UserAccount, user_id)
-    credential = db.get(UserCredential, user_id)
-    if (account and not account.is_active) or (credential and not credential.is_active):
-        reject_with_audit(db, ApiError("forbidden"), **audit)
-    grant = UserEngagementRole(user_id=user_id, client_id=body.client_id,
-                               engagement_id=body.engagement_id, role=body.role, granted_by=user.name)
+
+    grant = UserEngagementRole(
+        user_id=user_id,
+        client_id=body.client_id,
+        engagement_id=body.engagement_id,
+        role=role,
+        granted_by=user.name,
+    )
     db.add(grant)
     try:
         db.flush()
-    except IntegrityError as exc:  # uq_engagement_role_active: đã có phân công còn hiệu lực
+    except IntegrityError as exc:
         api_exc = ApiError("role_already_granted")
         api_exc.__cause__ = exc
         reject_with_audit(db, api_exc, **audit)
+
     correlation_id = _record_role_change(db, grant, user.name, "role_granted")
     grant_id = grant.id
     db.commit()

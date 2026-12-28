@@ -80,7 +80,6 @@ class UserEngagementRole(Base):
             "user_id",
             "client_id",
             "engagement_id",
-            "role",
             unique=True,
             sqlite_where=text("revoked_at IS NULL"),
             postgresql_where=text("revoked_at IS NULL"),
@@ -164,9 +163,10 @@ class UserCredential(Base):
     )
 
 class UserAccount(Base):
-    """Application account profile; works with local credentials and external OIDC identities."""
+    """Application account profile; business permissions are assigned per engagement."""
 
     __tablename__ = "user_accounts"
+
     user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     display_name: Mapped[str | None] = mapped_column(String(255))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

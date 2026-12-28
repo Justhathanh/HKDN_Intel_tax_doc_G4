@@ -4,7 +4,8 @@ import { matchesSearch } from "../../components/search.js";
 import {
   approveDocuments, getApprovalSummary, getManagerEngagementStatus, returnDocumentsToRequester,
 } from "../../services/approvalService";
-import { getDocumentOriginal, getDocumentReview } from "../../services/reviewService";
+import { getDocumentReview } from "../../services/reviewService";
+import { OriginalPreview } from "../Review/ReviewDetail";
 import "../../styles/managerApproval.css";
 
 function messageOf(error) {
@@ -13,42 +14,29 @@ function messageOf(error) {
 
 function ManagerDocumentDetail({ document, onClose }) {
   const [detail, setDetail] = useState(null);
-  const [originalUrl, setOriginalUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
     let active = true;
-    let objectUrl = "";
     const controller = new AbortController();
-    Promise.allSettled([
-      getDocumentReview(document.document_id),
-      getDocumentOriginal(document.document_id, controller.signal),
-    ]).then(([reviewResult, originalResult]) => {
-      if (!active) return;
-      if (reviewResult.status === "rejected") throw reviewResult.reason;
-      if (originalResult.status === "fulfilled") {
-        objectUrl = URL.createObjectURL(originalResult.value);
-        setOriginalUrl(objectUrl);
-      } else {
-        setError("Không tải được bản gốc để xem trước: " + messageOf(originalResult.reason));
-      }
-      setDetail(reviewResult.value);
-    }).catch((err) => {
-      if (active) setError(messageOf(err));
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
+
+    getDocumentReview(document.document_id, controller.signal)
+      .then((result) => {
+        if (active) setDetail(result);
+      })
+      .catch((err) => {
+        if (active && err.name !== "AbortError") setError(messageOf(err));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
     return () => {
       active = false;
       controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [document.document_id]);
-
-  const isPdf = /pdf/i.test(document.mime_type || "") || /\.pdf$/i.test(document.file_name || "");
-  const isImage = /^image\//i.test(document.mime_type || "") || /\.(png|jpe?g|webp)$/i.test(document.file_name || "");
-
   return (
     <div className="manager-detail-backdrop" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget) onClose();
@@ -64,26 +52,43 @@ function ManagerDocumentDetail({ document, onClose }) {
             <p className="muted">Manager xem xét kết quả đã được Reviewer xác nhận. Phê duyệt không chạy lại OCR.</p>
             <div className="manager-detail-grid">
               <section>
-                <h3>Bằng chứng gốc</h3>
-                {originalUrl && isPdf ? <iframe title="Chứng từ gốc" src={originalUrl} className="manager-original-preview" /> :
-                  originalUrl && isImage ? <img src={originalUrl} alt="Chứng từ gốc" className="manager-original-image" /> :
-                  <p className="empty">Không hỗ trợ xem trước định dạng này. Tệp gốc vẫn được bảo toàn trên hệ thống.</p>}
+                <OriginalPreview document={document} />
               </section>
               <section>
-                <h3>Dữ liệu trích xuất và giá trị hiệu lực</h3>
+                <h3>Đối chiếu dữ liệu trích xuất và Reviewer</h3>
                 <div className="manager-detail-table-wrap">
                   <table className="manager-detail-table ux-card-table" role="table">
-                    <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Trường</th><th role="columnheader" scope="col">OCR / Chuẩn hóa</th><th role="columnheader" scope="col">Giá trị hiệu lực</th><th role="columnheader" scope="col">Nguồn</th></tr></thead>
-                    <tbody role="rowgroup">{(detail.fields || []).filter((field) => field.field_name !== "page_text").map((field) => (
-                      <tr role="row" key={field.id}>
-                        <td role="cell" data-label="Trường"><code>{field.field_name}</code></td>
-                        <td role="cell" data-label="OCR / Chuẩn hóa">{field.normalized_value ?? field.raw_value ?? "—"}</td>
-                        <td role="cell" data-label="Giá trị hiệu lực"><strong>{field.effective_value ?? "—"}</strong>
-                          {field.corrected_value != null && <small className="manager-corrected">Đã được Reviewer chỉnh sửa</small>}
-                        </td>
-                        <td role="cell" data-label="Nguồn">{field.extraction_method || "—"}{field.confidence != null ? ` · ${Math.round(field.confidence * 100)}%` : ""}</td>
+                    <thead role="rowgroup">
+                      <tr role="row">
+                        <th scope="col">Trường</th>
+                        <th scope="col">OCR gốc</th>
+                        <th scope="col">Giá trị ban đầu</th>
+                        <th scope="col">Reviewer chỉnh sửa</th>
+                        <th scope="col">Giá trị hiệu lực</th>
+                        <th scope="col">Nguồn</th>
                       </tr>
-                    ))}</tbody>
+                    </thead>
+                    <tbody role="rowgroup">
+                      {(detail.fields || []).filter((field) => field.field_name !== "page_text").map((field) => (
+                        <tr role="row" key={field.id}>
+                          <td data-label="Trường"><code>{field.field_name}</code></td>
+                          <td data-label="OCR gốc">{field.raw_value ?? "—"}</td>
+                          <td data-label="Giá trị ban đầu">{field.original_value ?? "—"}</td>
+                          <td data-label="Reviewer chỉnh sửa">
+                            {field.corrected_value ?? "Chưa chỉnh sửa"}
+                          </td>
+                          <td data-label="Giá trị hiệu lực">
+                            <strong>{field.effective_value ?? "—"}</strong>
+                          </td>
+                          <td data-label="Nguồn">
+                            {field.extraction_method || "—"}
+                            {field.confidence != null
+                              ? ` · ${Math.round(field.confidence * 100)}%`
+                              : ""}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
                   </table>
                 </div>
               </section>

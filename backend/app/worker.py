@@ -113,27 +113,53 @@ def process_one(
             jobs.succeed(db, job, processor_version=version)
             doc = db.get(Document, job.document_id)
             if doc is not None:
-                _sync_document_finished(
-                    db, doc, worker_id, target=State.NEEDS_REVIEW, reason="processing_succeeded"
-                )
+                if (
+                    doc.triage_decision == "IRRELEVANT"
+                    and doc.triage_reason in {"unrelated_document", "ownership_mismatch"}
+                ):
+                    _sync_document_finished(
+                        db, doc, worker_id, target=State.REJECTED,
+                        reason=doc.triage_reason,
+                    )
+                    audit.record(
+                        db, client_id=doc.client_id, actor="service:worker", cid=job.correlation_id,
+                        action="document_rejected_before_review", entity_type="document",
+                        entity_id=doc.id, outcome="failure", error_code=doc.triage_reason,
+                    )
+                else:
+                    _sync_document_finished(
+                        db, doc, worker_id, target=State.NEEDS_REVIEW, reason="processing_succeeded"
+                    )
         except jobs.JobError as exc:
             retry = jobs.fail(db, job, exc.code)
             doc = db.get(Document, job.document_id)
             if doc is not None and retry is None and job.status == jobs.JobStatus.DEAD_LETTER:
                 safe_code = jobs.safe_error(job.error_code)[0]
-                if exc.code == "ownership_mismatch":
-                    # Remove tenant-visible submission links; retain internal job/audit evidence only.
+                rejection_codes = {
+                    "ownership_mismatch", "unsafe_input",
+                    "xml_unsupported_variant", "xml_schema_invalid",
+                }
+                if exc.code in rejection_codes:
+                    reason = (
+                        "ownership_mismatch" if exc.code == "ownership_mismatch"
+                        else "unrelated_document" if exc.code == "xml_unsupported_variant"
+                        else "invalid_document_content"
+                    )
                     _sync_document_finished(
-                        db, doc, worker_id, target=State.REJECTED, reason="invoice_ownership_mismatch"
+                        db, doc, worker_id, target=State.REJECTED, reason=reason
                     )
                     for submission in db.scalars(
                         select(Submission).where(Submission.document_id == doc.id)
                     ).all():
-                        db.delete(submission)
+                        submission.outcome = "rejected"
+                        submission.reason = reason
+                    doc.triage_decision = "IRRELEVANT"
+                    doc.triage_reason = reason
+                    doc.triage_by = "service:worker"
                     audit.record(
                         db, client_id=doc.client_id, actor="service:worker", cid=job.correlation_id,
-                        action="invoice_ownership_rejected", entity_type="document", entity_id=doc.id,
-                        outcome="failure", error_code="ownership_mismatch",
+                        action="document_rejected_before_review", entity_type="document", entity_id=doc.id,
+                        outcome="failure", error_code=exc.code,
                     )
                 else:
                     _sync_document_finished(

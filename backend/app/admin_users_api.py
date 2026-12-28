@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from .audit import add_audit, log_audit
 from .auth import User, current_user
-from .authz import ENGAGEMENT_ROLES, ROLE_PERMISSIONS, SYSTEM_PERMISSIONS, USER_MANAGE, require_system
+from .authz import ROLE_PERMISSIONS, SYSTEM_PERMISSIONS, USER_MANAGE, require_system
 from .db import get_db
 from .domain_models import SystemAuditLog
 from .errors import ApiError
@@ -36,6 +36,17 @@ class SafeAdminRoute(APIRoute):
         return handler
 
 
+class SystemAuditOut(BaseModel):
+    id: str
+    actor: str
+    target_user_id: str | None
+    action: str
+    outcome: str
+    correlation_id: str | None
+    details: dict | None
+    created_at: datetime
+
+
 class AccountValidationError(BaseModel):
     error_code: str
     message: str
@@ -45,27 +56,48 @@ router = APIRouter(prefix="/admin", tags=["admin"], route_class=SafeAdminRoute,
                    responses={422: {"model": AccountValidationError}})
 USERNAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}\Z")
 
+def _known_ids():
+    """All identities known to the account and authorization system."""
+    return union(
+        select(UserAccount.user_id.label("user_id")),
+        select(UserCredential.user_id),
+        select(UserEngagementRole.user_id),
+        select(UserSystemRole.user_id),
+    ).subquery("known_user_ids")
+
+
+def _known(db: Session, uid: str) -> bool:
+    ids = _known_ids()
+    return db.scalar(
+        select(ids.c.user_id).where(ids.c.user_id == uid).limit(1)
+    ) is not None
+
+
+def _deny(db: Session, actor: str, target: str, action: str, code: str):
+    outcome = "conflict" if code in {"user_exists", "conflict"} else "denied"
+    correlation_id = commit_system_audit(
+        db, actor=actor, target=target, action=action,
+        outcome=outcome, error_code=code,
+    )
+    exc = ApiError(code)
+    exc.correlation_id = correlation_id
+    raise exc
+
+
+def _require(db: Session, user: User, action: str):
+    try:
+        require_system(user, USER_MANAGE)
+    except ApiError as exc:
+        _deny(db, user.name, "-", action, exc.code)
+
+
+
 
 class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     user_id: str = Field(min_length=1, max_length=128)
     display_name: str | None = Field(default=None, max_length=255)
     password: SecretStr | None = None
-    # Null creates an unassigned account for later operator or engagement provisioning.
-    role: str | None = None
-    client_id: str | None = None
-    engagement_id: str | None = None
-
-
-class UserUpdate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    display_name: str | None = Field(default=None, max_length=255)
-
-
-class UserStatus(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    is_active: bool = Field(strict=True)
-
 
 class AccountRoleOut(BaseModel):
     id: int
@@ -73,6 +105,14 @@ class AccountRoleOut(BaseModel):
     engagement_id: str
     role: str
     permissions: list[str]
+
+
+class AdminUsersOut(BaseModel):
+    items: list["AdminUserOut"]
+    total: int
+    auth_mode: str
+    role_permissions: dict[str, list[str]]
+    system_role_permissions: dict[str, list[str]]
 
 
 class AdminUserOut(BaseModel):
@@ -85,60 +125,38 @@ class AdminUserOut(BaseModel):
     engagement_roles: list[AccountRoleOut]
 
 
-class AdminUsersOut(BaseModel):
-    items: list[AdminUserOut]
-    total: int
-    auth_mode: str
-    role_permissions: dict[str, list[str]]
-    system_role_permissions: dict[str, list[str]]
+class UserUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    display_name: str | None = Field(default=None, max_length=255)
 
 
-class SystemAuditOut(BaseModel):
-    id: str
-    actor: str
-    target_user_id: str
-    action: str
-    outcome: str
-    correlation_id: str
-    details: dict
-    created_at: datetime
-
-
-def _known_ids():
-    return union(select(UserAccount.user_id), select(UserCredential.user_id),
-                 select(UserEngagementRole.user_id), select(UserSystemRole.user_id)).subquery()
-
-
-def _known(db, uid):
-    ids = _known_ids()
-    return db.scalar(select(ids.c.user_id).where(ids.c.user_id == uid)) is not None
-
-
-def _deny(db, actor, target, action, code):
-    db.rollback()
-    exc = ApiError(code)
-    # Do not persist attacker-supplied unknown usernames or request fields.
-    exc.correlation_id = commit_system_audit(db, actor=actor, target=target,
-        action=action, outcome="denied" if code in ("forbidden", "system_role_operator_only") else "rejected",
-        error_code=code)
-    raise exc
-
-
-def _require(db, user, action):
-    try:
-        require_system(user, USER_MANAGE)
-    except ApiError:
-        _deny(db, user.name, "-", action, "forbidden")
+class UserStatus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    is_active: bool
 
 
 def _account_json(uid, account, credential, roles, system_roles):
     active = (account is None or account.is_active) and (credential is None or credential.is_active)
-    return dict(user_id=uid, display_name=account.display_name if account else None,
-                is_active=active, login_type="password" if credential else "external_or_unprovisioned",
-                system_roles=system_roles, system_permissions=sorted({p for r in system_roles for p in SYSTEM_PERMISSIONS.get(r, ())}),
-                engagement_roles=[dict(id=r.id, client_id=r.client_id, engagement_id=r.engagement_id,
-                                       role=r.role, permissions=sorted(ROLE_PERMISSIONS.get(r.role, ()))) for r in roles])
-
+    return dict(
+        user_id=uid,
+        display_name=account.display_name if account else None,
+        is_active=active,
+        login_type="password" if credential else "external_or_unprovisioned",
+        system_roles=system_roles,
+        system_permissions=sorted({
+            p for r in system_roles for p in SYSTEM_PERMISSIONS.get(r, ())
+        }),
+        engagement_roles=[
+            dict(
+                id=r.id,
+                client_id=r.client_id,
+                engagement_id=r.engagement_id,
+                role=r.role,
+                permissions=sorted(ROLE_PERMISSIONS.get(r.role, ()))
+            )
+            for r in roles
+        ],
+    )
 
 def _output(db, uid):
     roles = db.scalars(select(UserEngagementRole).where(UserEngagementRole.user_id == uid,
@@ -162,55 +180,52 @@ def list_users(db: Session = Depends(get_db), user: User = Depends(current_user)
 
 
 @router.post("/users", status_code=201, response_model=AdminUserOut)
-def create_user(body: UserCreate, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def create_user(body: UserCreate, response: Response, db: Session = Depends(get_db),
+                user: User = Depends(current_user)):
     action = "user_created"
     _require(db, user, action)
+
     uid = body.user_id.strip()
     if not USERNAME.fullmatch(uid) or uid != body.user_id:
         _deny(db, user.name, "-", action, "invalid_account")
     if _known(db, uid):
         _deny(db, user.name, uid, action, "user_exists")
-    if body.role == "administrator":
-        _deny(db, user.name, "-", action, "system_role_operator_only")
-    if body.role is not None:
-        if body.role not in ENGAGEMENT_ROLES or not body.client_id or not body.engagement_id:
-            _deny(db, user.name, "-", action, "invalid_account")
-        if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
-            _deny(db, user.name, "-", action, "not_found")
-    elif body.client_id is not None or body.engagement_id is not None:
-        _deny(db, user.name, "-", action, "invalid_account")
+
     oidc = bool(os.getenv("AUTH_JWKS_URL"))
     if oidc and body.password is not None:
         _deny(db, user.name, "-", action, "invalid_account")
+
     hashed = None
     if not oidc:
         try:
             hashed = hash_password(body.password.get_secret_value() if body.password else "")
         except ValueError:
             _deny(db, user.name, "-", action, "invalid_account")
-    db.add(UserAccount(user_id=uid, display_name=(body.display_name or "").strip() or None))
+
+    db.add(UserAccount(
+        user_id=uid,
+        display_name=(body.display_name or "").strip() or None,
+    ))
     if hashed:
         db.add(UserCredential(user_id=uid, password_hash=hashed))
+
     try:
         db.flush()
-        cid = add_system_audit(db, actor=user.name, target=uid, action=action,
-                               login_type="oidc" if oidc else "password")
-        if body.role is not None:
-            grant = UserEngagementRole(user_id=uid, client_id=body.client_id,
-                      engagement_id=body.engagement_id, role=body.role, granted_by=user.name)
-            db.add(grant)
-            db.flush()
-            add_audit(db, client_id=grant.client_id, entity_type="user_engagement_role",
-                      entity_id=str(grant.id), action="role_granted", actor=user.name,
-                      correlation_id=cid, data={"user_id": uid, "engagement_id": grant.engagement_id,
-                                               "role": grant.role, "active": True})
+        cid = add_system_audit(
+            db, actor=user.name, target=uid, action=action,
+            login_type="oidc" if oidc else "password"
+        )
         db.commit()
     except IntegrityError:
-        _deny(db, user.name, "-", action, "user_exists")
-    response.headers["X-Correlation-ID"] = cid
-    log_audit(action=action, outcome="success", entity_type="user_account", entity_id="-", correlation_id=cid)
-    return _output(db, uid)
+        db.rollback()
+        _deny(db, user.name, uid, action, "conflict")
 
+    response.headers["X-Correlation-ID"] = cid
+    log_audit(
+        action=action, outcome="success", entity_type="user_account",
+        entity_id=uid, correlation_id=cid
+    )
+    return _output(db, uid)
 
 def _profile(db, uid):
     account = db.get(UserAccount, uid, with_for_update=True)
@@ -283,3 +298,4 @@ def list_system_audit(db: Session = Depends(get_db), user: User = Depends(curren
     return [dict(id=r.id, actor=r.actor, target_user_id=r.target_user_id, action=r.action,
                  outcome=r.outcome, correlation_id=r.correlation_id, details=r.details,
                  created_at=r.created_at if r.created_at.tzinfo else r.created_at.replace(tzinfo=timezone.utc)) for r in rows]
+

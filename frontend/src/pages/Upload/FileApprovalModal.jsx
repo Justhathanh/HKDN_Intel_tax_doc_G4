@@ -3,11 +3,16 @@ import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import React, { useEffect, useRef, useState } from "react";
 import {
   TRIAGE_OPTIONS, getBatchInspection, getInspectionState,
-  getInspectionDocument, getInspectionJobs, saveTriage, fetchOriginal,
+  getInspectionDocument, getInspectionJobs, saveTriage, restoreTriage, fetchOriginal,
   requesterScope, deleteRejectedSubmission,
 } from "../../services/triageService";
 import "../../styles/fileApprovalModal.css";
-import { canSelectInspection, canAcceptInspection, shouldPollInspection } from "./inspectionEligibility.js";
+import {
+  canSelectInspection,
+  canAcceptInspection,
+  canMarkInvalid,
+  shouldPollInspection,
+} from "./inspectionEligibility.js";
 import { prepareOriginalPreview } from "./originalPreview.js";
 
 const labels = {
@@ -26,6 +31,15 @@ const labels = {
   passed: "Đạt", failed: "Thất bại", not_checked: "Chưa kiểm tra (không phải thất bại)",
   warning: "Cảnh báo", skipped: "Bỏ qua do thiếu dữ liệu",
   accepted: "Đã nhận", duplicate: "Trùng file", rejected: "Không tiếp nhận",
+  unsupported_format: "Định dạng file không được hỗ trợ",
+  archive_not_supported: "Không hỗ trợ file nén",
+  empty_file: "File rỗng",
+  unsupported_document: "Không hỗ trợ loại chứng từ này",
+  extension_content_mismatch: "Phần mở rộng không khớp nội dung file",
+  file_too_large: "File vượt quá dung lượng cho phép",
+  unrelated_document: "Tài liệu không thuộc danh mục chứng từ thuế hỗ trợ",
+  invalid_document_content: "Nội dung file không hợp lệ hoặc không đúng chuẩn hỗ trợ",
+  ownership_mismatch: "Mã số thuế không khớp pháp nhân được phân cho batch",
   received: "Đã nhận", queued: "Đang chờ", running: "Đang xử lý",
   processing: "Đang xử lý", succeeded: "Hoàn tất",
   dead_letter: "Lỗi cuối", needs_ocr: "Cần OCR", quarantined: "Cách ly",
@@ -252,6 +266,7 @@ export default function FileApprovalModal({
         if (active) {
           setStates(next);
           const pendingRows = rows.filter((item) =>
+            item.outcome === "rejected" ||
             !item.document_id || !next[item.document_id]?.triage_decision
           );
           setSelected((current) => pendingRows.some((item) => item.submission_id === current)
@@ -301,6 +316,7 @@ export default function FileApprovalModal({
   }, [manifest, states, me?.user_id, loading, busy]);
 
   const pendingRows = (manifest?.items || []).filter((item) =>
+    item.outcome === "rejected" ||
     !item.document_id || !states[item.document_id]?.triage_decision
   );
   const row = pendingRows.find((item) => item.submission_id === selected);
@@ -345,7 +361,7 @@ export default function FileApprovalModal({
     .filter(([fieldName, issueReason]) => fieldName.trim() && issueReason.trim())
     .map(([field_name, issueReason]) => ({ field_name, reason: issueReason.trim() }));
   const acceptSelectionValid = decision !== "ACCEPT" ||
-    selectedRows.every((item) => canAccept(states[item.document_id]));
+   selectedRows.every((item) => canAcceptInspection(states[item.document_id]));
   const invalidSelectionValid = decision !== "INVALID" || (
     selectedRows.length === 1 && selectedRows[0]?.document_id === documentId &&
     canMarkInvalid(states[documentId]) &&
@@ -374,6 +390,33 @@ export default function FileApprovalModal({
       onChanged?.();
     } catch (err) { setError(err.message || "Không thể xóa upload."); }
     finally { setBusy(false); }
+  }
+  async function restoreSelectedTriage() {
+    if (
+      !scope ||
+      !row ||
+      !documentId ||
+      !["DUPLICATE", "IRRELEVANT"].includes(selectedState?.triage_decision) ||
+      row.outcome === "rejected" ||
+      row.outcome === "quarantined" ||
+      busy
+    ) return;
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+
+    try {
+      await restoreTriage(batchId, documentId);
+      setNotice("Đã khôi phục quyết định. Chứng từ đang chờ Requester xác nhận lại.");
+      setSelectedDocuments([]);
+      setRevision((value) => value + 1);
+      onChanged?.();
+    } catch (err) {
+      setError(err.message || "Không thể khôi phục quyết định.");
+    } finally {
+      setBusy(false);
+    }
   }
   async function submit(event) {
     event.preventDefault();
@@ -447,6 +490,16 @@ export default function FileApprovalModal({
                   onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
                   <strong>{item.file_name}</strong>
                   <small>Upload: {label(item.outcome)}</small>
+                  {item.outcome === "rejected" && (
+                    <small className="g97-error" role="alert">
+                      Không tiếp nhận: {label(item.reason)}
+                    </small>
+                  )}
+                  {item.outcome === "quarantined" && (
+                    <small className="g97-error" role="alert">
+                      File bị cách ly, không được xử lý: {label(item.reason)}
+                    </small>
+                  )}
                   <small>Xử lý: {label(state?.status || item.status)}</small>
                   <small>Extraction: {label(state?.extraction_status)}</small>
                   <small>Validation: {label(state?.document_verdict)}</small>
@@ -516,7 +569,21 @@ export default function FileApprovalModal({
               </div>
             )}
             {detailError && <p role="alert" className="g97-error">{detailError}</p>}
-            {selectedState?.unavailable && <p role="alert" className="g97-error">{selectedState.unavailable}</p>}
+$1{selectedState?.unavailable && <p role="alert" className="g97-error">{selectedState.unavailable}</p>}
+            {["DUPLICATE", "IRRELEVANT"].includes(selectedState?.triage_decision) &&
+              row?.outcome !== "rejected" &&
+              row?.outcome !== "quarantined" && (
+                <div className="g97-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy || !scope}
+                    onClick={restoreSelectedTriage}
+                  >
+                    Khôi phục quyết định
+                  </button>
+                </div>
+              )}
             {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
             {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
             {!!detail?.validations?.some((item) => ["failed", "warning", "not_checked"].includes(item.status)) && (

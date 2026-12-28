@@ -38,7 +38,8 @@ ID_ROUTES = {
     ("GET", "/jobs/{job_id}"): lambda t: ("get", f"/jobs/{t['job']}", {}),
     ("POST", "/jobs/{job_id}/retry"): lambda t: ("post", f"/jobs/{t['retry_job']}/retry", {}),
     # G4T-98: triage, queue và màn hình Reviewer
-    ("POST", "/batches/{batch_id}/documents/{document_id}/triage"): lambda t: (
+    ("POST", "/batches/{batch_id}/documents/{document_id}/triage/restore"): lambda t: (
+        "post", f"/batches/{t['batch']}/documents/{t['document']}/triage/restore", {}),    ("POST", "/batches/{batch_id}/documents/{document_id}/triage"): lambda t: (
         "post", f"/batches/{t['batch']}/documents/{t['document']}/triage", {"json": {"decision": "ACCEPT"}}),
     ("GET", "/batches/{batch_id}/review-status"): lambda t: ("get", f"/batches/{t['batch']}/review-status", {}),
     ("GET", "/clients/{client_id}/engagements/{engagement_id}/review-status"): lambda t: (
@@ -109,6 +110,12 @@ ADMIN_ROUTES = {
     ("PATCH", "/admin/settings/{key}"),
     ("POST", "/clients"), ("POST", "/admin/engagements"), ("GET", "/admin/engagement-roles"),
     ("POST", "/admin/engagement-roles"), ("DELETE", "/admin/engagement-roles/{grant_id}"),
+    # G4T-107: quản lý tài khoản và nhật ký quản trị hệ thống
+    ("GET", "/admin/users"),
+    ("POST", "/admin/users"),
+    ("PATCH", "/admin/users/{user_id}"),
+    ("PATCH", "/admin/users/{user_id}/status"),
+    ("GET", "/admin/system-audit"),
 }
 # API không trả dữ liệu của một khách hàng cụ thể, hoặc tự lọc theo quyền. Lý do ghi bên cạnh.
 NO_TENANT_ROUTES = {
@@ -121,6 +128,7 @@ NO_TENANT_ROUTES = {
     ("GET", "/documents"): "tự lọc theo quyền trước phân trang; test ở test_security_sprint4.py",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
     ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
+    ("GET", "/workflow-history"): "engagement and actor scoped; tested in test_role_permissions.py",
     ("GET", "/exports"): "tự giới hạn theo engagement và người tạo Export Job",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
     ("GET", "/approvals/pending"): "chỉ engagement người gọi có quyền duyệt; test ở test_reject_resubmit.py",
@@ -200,8 +208,31 @@ def test_own_ids_are_allowed(api, world, route):
     # Upload and triage belong to Requester; Manager is intentionally read/approve/export only.
     user = "req-a" if route in {("POST", "/batches/{batch_id}/documents"),
                                 ("POST", "/batches/{batch_id}/documents/submit"),
-                                ("POST", "/batches/{batch_id}/documents/{document_id}/triage")} else "mgr-a"
-    r = _call(api, bearer(user), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
+                                ("POST", "/batches/{batch_id}/documents/{document_id}/triage"),
+        ("POST", "/batches/{batch_id}/documents/{document_id}/triage/restore")} else "mgr-a"
+    if route == ("POST", "/batches/{batch_id}/documents/{document_id}/triage/restore"):
+        payload = f"<restore>{uuid.uuid4()}</restore>".encode("utf-8")
+        created = upload(
+            api, user, a["batch"],
+            f"restore-{uuid.uuid4()}.xml", payload
+        )
+        assert created.status_code in (200, 201), created.text
+        document_id = created.json()["document_id"]
+
+        triaged = api.post(
+            f"/batches/{a['batch']}/documents/{document_id}/triage",
+            json={"decision": "DUPLICATE", "reason": "Test restore"},
+            headers=bearer(user),
+        )
+        assert triaged.status_code == 200, triaged.text
+
+        r = api.post(
+            f"/batches/{a['batch']}/documents/{document_id}/triage/restore",
+            headers=bearer(user),
+        )
+    else:
+        r = _call(api, bearer(user), {**ID_ROUTES, **BODY_CLIENT_ROUTES}[route](a))
+
     assert r.status_code in (200, 201), (route, r.status_code, r.text)
 
 
