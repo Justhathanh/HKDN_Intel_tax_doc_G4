@@ -96,7 +96,6 @@ class UserCreate(BaseModel):
     user_id: str = Field(min_length=1, max_length=128)
     display_name: str | None = Field(default=None, max_length=255)
     password: SecretStr | None = None
-    business_role: str = Field(min_length=1, max_length=32)
 
 class AccountRoleOut(BaseModel):
     id: int
@@ -117,7 +116,6 @@ class AdminUsersOut(BaseModel):
 class AdminUserOut(BaseModel):
     user_id: str
     display_name: str | None
-    business_role: str | None
     is_active: bool
     login_type: str
     system_roles: list[str]
@@ -140,7 +138,6 @@ def _account_json(uid, account, credential, roles, system_roles):
     return dict(
         user_id=uid,
         display_name=account.display_name if account else None,
-        business_role=account.business_role if account else None,
         is_active=active,
         login_type="password" if credential else "external_or_unprovisioned",
         system_roles=system_roles,
@@ -192,9 +189,6 @@ def create_user(body: UserCreate, response: Response, db: Session = Depends(get_
     if _known(db, uid):
         _deny(db, user.name, uid, action, "user_exists")
 
-    if body.business_role not in ENGAGEMENT_ROLES:
-        _deny(db, user.name, "-", action, "invalid_account")
-
     oidc = bool(os.getenv("AUTH_JWKS_URL"))
     if oidc and body.password is not None:
         _deny(db, user.name, "-", action, "invalid_account")
@@ -209,7 +203,6 @@ def create_user(body: UserCreate, response: Response, db: Session = Depends(get_
     db.add(UserAccount(
         user_id=uid,
         display_name=(body.display_name or "").strip() or None,
-        business_role=body.business_role,
     ))
     if hashed:
         db.add(UserCredential(user_id=uid, password_hash=hashed))
