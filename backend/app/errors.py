@@ -33,7 +33,7 @@ ERRORS: dict[str, tuple[int, str]] = {
     "engagement_exists": (409, "Engagement này đã tồn tại trong khách hàng."),
     "engagement_closed": (409, "Engagement đã đóng; không nhận lô, chứng từ mới hay thay đổi thông tin."),
     "invalid_engagement_code": (400, "Mã engagement không hợp lệ."),
-    "role_already_granted": (409, "Người dùng đã có role này trong engagement."),
+    "role_already_granted": (409, "Người dùng đã có vai trò đang hiệu lực trong engagement này."),
     "user_exists": (409, "Tên tài khoản đã tồn tại."),
     "invalid_account": (400, "Thông tin tài khoản hoặc phạm vi phân quyền không hợp lệ."),
     "system_role_operator_only": (403, "Role administrator chỉ được cấp/thu hồi bằng công cụ vận hành."),
