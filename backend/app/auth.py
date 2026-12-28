@@ -139,22 +139,23 @@ def load_user(db: Session, user_id: str) -> User:
     ))
 
     account = db.get(UserAccount, user_id)
-    business_role = account.business_role if account and account.is_active else None
+    if account is None or not account.is_active:
+        return user
 
-    if business_role in {"requester", "reviewer", "engagement_manager"}:
-        assignments = db.execute(
-            select(
-                UserEngagementRole.client_id,
-                UserEngagementRole.engagement_id,
-            ).where(
-                UserEngagementRole.user_id == user_id,
-                UserEngagementRole.revoked_at.is_(None),
-            )
+    assignments = db.execute(
+        select(
+            UserEngagementRole.client_id,
+            UserEngagementRole.engagement_id,
+            UserEngagementRole.role,
+        ).where(
+            UserEngagementRole.user_id == user_id,
+            UserEngagementRole.revoked_at.is_(None),
         )
-        for client_id, engagement_id in assignments:
-            user.engagement_roles.setdefault(
-                (client_id, engagement_id), set()
-            ).add(business_role)
+    )
+    for client_id, engagement_id, role in assignments:
+        user.engagement_roles.setdefault(
+            (client_id, engagement_id), set()
+        ).add(role)
 
     return user
 
