@@ -16,6 +16,7 @@ export default function Engagements({ me }) {
   const [grantClientId, setGrantClientId] = useState("");
   const [grantEngagementId, setGrantEngagementId] = useState("");
   const [userId, setUserId] = useState("");
+  const [role, setRole] = useState("requester");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -89,7 +90,7 @@ export default function Engagements({ me }) {
         method: "POST",
         body: JSON.stringify({
           user_id: userId, client_id: grantClientId,
-          engagement_id: grantEngagementId,
+          engagement_id: grantEngagementId, role,
         }),
       });
       setNotice(`Đã cấp vai trò ${role} cho ${userId}.`);
@@ -148,7 +149,7 @@ export default function Engagements({ me }) {
             })}</tbody></table></div>}
       </div>
       {canGrant && <div className="panel">
-        <h2>Ph?n c?ng trong Engagement</h2>
+        <h2>Phân công trong Engagement</h2>
         <form className="manager-approval-filters" onSubmit={grantRole}>
           <label>Khách hàng<select value={grantClientId} onChange={(event) => {
             const next = event.target.value; setGrantClientId(next);
@@ -158,15 +159,19 @@ export default function Engagements({ me }) {
             <option value="">Chọn Engagement</option>{grantEngagements.map((item) => <option key={item.engagement_id} value={item.engagement_id}>{item.engagement_id}</option>)}
           </select></label>
           <label>User<select value={userId} onChange={(event) => setUserId(event.target.value)} required>
-            <option value="">Ch?n t?i kho?n</option>
-            {users.filter((item) => item.is_active && item.business_role).map((item) => (
+            <option value="">Chọn tài khoản</option>
+            {users.filter((item) => item.is_active).map((item) => (
               <option key={item.user_id} value={item.user_id}>
-                {item.display_name || item.user_id} — {item.user_id} — {item.business_role}
+                {item.display_name || item.user_id} — {item.user_id}
               </option>
             ))}
           </select></label>
-          
-          <button type="submit" disabled={busy || !grantEngagementId || !userId}>Ph?n c?ng</button>
+          <label>Vai trò<select value={role} onChange={(event) => setRole(event.target.value)} required>
+            <option value="requester">Requester</option>
+            <option value="reviewer">Reviewer</option>
+            <option value="engagement_manager">Engagement Manager</option>
+          </select></label>
+          <button type="submit" disabled={busy || !grantEngagementId || !userId}>Phân công</button>
         </form>
         <h3>Vai trò đang hiệu lực</h3>
         {!grants.length ? <p className="empty">Chưa có phân quyền Engagement.</p> :
