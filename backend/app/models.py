@@ -164,20 +164,12 @@ class UserCredential(Base):
     )
 
 class UserAccount(Base):
-    """Application account profile with one fixed business role."""
+    """Application account profile; business permissions are assigned per engagement."""
 
     __tablename__ = "user_accounts"
-    __table_args__ = (
-        CheckConstraint(
-            "business_role IS NULL OR business_role IN "
-            "('requester', 'reviewer', 'engagement_manager')",
-            name="ck_user_accounts_business_role",
-        ),
-    )
 
     user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     display_name: Mapped[str | None] = mapped_column(String(255))
-    business_role: Mapped[str | None] = mapped_column(String(32), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     oidc_invalid_before: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
