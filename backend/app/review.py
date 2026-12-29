@@ -173,6 +173,16 @@ def summarize_validation(db: Session, document: Document, run: ExtractionRun) ->
                              document_verdict=verdict)
 
 
+def can_reprocess(db: Session, document: Document) -> bool:
+    """Chạy lại được khi đã trích xuất xong, chưa ai tiếp nhận và chưa xác định được loại chứng từ."""
+    if document.triage_decision is not None or document.review_status in LOCKED_REVIEW_STATUSES:
+        return False
+    job, run = latest_job(db, document.id), latest_run(db, document.id)
+    return (document.status == "needs_review" and run is not None and job is not None
+            and job.status == jobs.JobStatus.SUCCEEDED and run.status in ("succeeded", "needs_review")
+            and (run.metadata_json or {}).get("document_type") == "unknown")
+
+
 # ---------------------------------------------------------------- định tuyến queue
 
 def compute_queue(db: Session, document: Document) -> tuple[str | None, str]:

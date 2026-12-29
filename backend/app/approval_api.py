@@ -4,6 +4,8 @@
   Không có role trong engagement -> 404; có role nhưng thiếu quyền -> 403 (ghi audit `denied`).
 - Chỉ hồ sơ `WAITING_MANAGER_APPROVAL` (đã review) và không còn kiểm tra chặn mới được duyệt. Duyệt cả lô hay một
   tập hồ sơ đều ghi rõ hồ sơ được duyệt và hồ sơ bị loại kèm lý do (`batch_approvals`).
+- G4T-112: duyệt đúng phiên bản dữ liệu Reviewer đã gửi (`review_integrity.data_version`); dữ liệu đổi sau khi gửi thì
+  phải trả về Reviewer. Hóa đơn trùng định danh với chứng từ khác chỉ duyệt được khi Manager ghi lý do (có audit).
 - Không tự duyệt: người gửi hồ sơ hoặc người review hồ sơ không duyệt được chính hồ sơ đó.
 - Trả hồ sơ bắt buộc có lý do: về Reviewer (`RETURNED`, queue NEEDS_CORRECTION) hoặc về Requester
   (`NEEDS_RESUBMISSION`).
@@ -12,24 +14,34 @@
   và lý do (`GET /documents/{id}/decision`) rồi gửi lại hoặc thay bằng file mới (`POST /documents/{id}/resubmit`).
   Hồ sơ gửi lại luôn quay về Reviewer trước, không đi thẳng tới EM. Chỉ hồ sơ APPROVED mới export được (G4T-60).
 """
+from dataclasses import dataclass, field
 from typing import Literal
 
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from . import review
+from . import jobs, review, review_integrity
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
-from .authz import DOCUMENT_APPROVE, DOCUMENT_READ, DOCUMENT_TRIAGE, batch_for, document_for, engagement_permissions
+from .authz import (
+    DOCUMENT_APPROVE,
+    DOCUMENT_READ,
+    DOCUMENT_TRIAGE,
+    JOB_RETRY,
+    batch_for,
+    document_for,
+    engagement_permissions,
+)
 from .db import get_db
 from .domain_models import ApprovalRecord, BatchApproval, ReviewCase, ReviewChange
 from .errors import ApiError
 from .models import Batch, Document, Submission
-from .review_api import StatusCountsOut, _batch_scope, _iso, _scoped_counts
+from .review_api import IdentityCollisionOut, StatusCountsOut, _batch_scope, _iso, _scoped_counts, collisions_out
+from .states import State
 
 router = APIRouter(tags=["approval"])
 
@@ -42,10 +54,28 @@ EXCEPTION_STATUSES = (review.NEEDS_RESUBMISSION, review.MANUAL_INVESTIGATION, re
                       review.SUPERSEDED)
 
 
+class IdentityOverrideIn(BaseModel):
+    document_id: str
+    reason: str = Field(min_length=1, max_length=1000, description="Vì sao vẫn duyệt dù trùng định danh hóa đơn")
+
+
 class ApproveIn(BaseModel):
     document_ids: list[str] | None = Field(default=None, max_length=500,
                                            description="null = mọi hồ sơ đủ điều kiện trong lô")
     note: str | None = Field(default=None, max_length=2000)
+    expected_versions: dict[str, str] = Field(
+        default_factory=dict, description="document_id -> data_version Manager đang xem; khác hiện tại thì không duyệt")
+    identity_overrides: list[IdentityOverrideIn] = Field(
+        default_factory=list, max_length=500, description="Lý do duyệt từng hồ sơ bị trùng định danh hóa đơn")
+
+    @model_validator(mode="after")
+    def _override_reasons(self):
+        ids = [item.document_id for item in self.identity_overrides]
+        if len(ids) != len(set(ids)):
+            raise ValueError("Mỗi hồ sơ chỉ có một lý do override.")
+        if any(not item.reason.strip() for item in self.identity_overrides):
+            raise ValueError("Cần ghi lý do override.")
+        return self
 
 
 class ReturnIn(BaseModel):
@@ -66,6 +96,10 @@ class PendingDocumentOut(BaseModel):
     corrections: int
     eligible: bool
     ineligible_reason: str | None
+    data_version: str | None = Field(description="Gửi lại ở expected_versions khi duyệt")
+    submitted_version: str | None
+    identity_collisions: list[IdentityCollisionOut]
+    needs_override: bool = Field(description="Chỉ còn vướng trùng định danh: duyệt được khi có lý do override")
 
 
 class ExceptionDocumentOut(BaseModel):
@@ -75,6 +109,12 @@ class ExceptionDocumentOut(BaseModel):
     review_status: str | None
     triage_decision: str | None
     reason: str
+    job_id: str | None = Field(description="Job extract mới nhất")
+    job_status: str | None
+    attempt_no: int | None
+    error_code: str | None
+    can_retry: bool = Field(description="Gọi được POST /jobs/{job_id}/retry")
+    can_reprocess: bool = Field(description="Gọi được POST /documents/{document_id}/reprocess")
 
 
 class ApprovalSummaryOut(BaseModel):
@@ -126,10 +166,23 @@ def _people(db: Session, document_id: str) -> tuple[set[str], set[str]]:
                                       ReviewChange.extracted_field_id.is_not(None))))
     reviewers |= set(db.scalars(select(ReviewCase.assigned_to).where(ReviewCase.document_id == document_id,
                                                                     ReviewCase.assigned_to.is_not(None))))
+    # Người bấm gửi Manager cũng là người review, kể cả khi hồ sơ do Reviewer khác nhận trước đó.
+    reviewers |= set(db.scalars(select(ReviewChange.actor).join(ReviewCase, ReviewCase.id == ReviewChange.review_case_id)
+                                .where(ReviewCase.document_id == document_id,
+                                       ReviewChange.field_name == review_integrity.SUBMITTED_VERSION)))
     return submitters, reviewers
 
 
+@dataclass(frozen=True)
+class Eligibility:
+    reason: str | None  # None = duyệt được
+    version: str | None = None
+    submitted: str | None = None
+    collisions: list[review_integrity.Collision] = field(default_factory=list)
+
+
 def _ineligible_reason(db: Session, doc: Document, user: User) -> str | None:
+    """Các điều kiện không phụ thuộc phiên bản dữ liệu hay định danh hóa đơn."""
     if doc.review_status != review.WAITING_MANAGER_APPROVAL:
         return "not_reviewed" if doc.review_status != review.APPROVED else "already_approved"
     run = review.latest_run(db, doc.id)
@@ -146,6 +199,33 @@ def _ineligible_reason(db: Session, doc: Document, user: User) -> str | None:
     if user.name in reviewers:
         return "self_reviewed"
     return None
+
+
+def _eligibility(db: Session, doc: Document, user: User, *, expected: str | None = None,
+                 overridden: bool = False) -> Eligibility:
+    """Kiểm tra đầy đủ trước khi duyệt.
+
+    - `stale_version`: khác phiên bản Manager đang xem trên màn hình.
+    - `version_mismatch`: dữ liệu đã đổi so với lúc Reviewer gửi. `version_missing`: hồ sơ gửi trước G4T-112, chưa có
+      phiên bản để đối chiếu. Cả hai đều phải trả về Reviewer để gửi lại.
+    - `identity_collision`: trùng định danh hóa đơn với chứng từ khác và chưa có lý do override.
+    """
+    reason = _ineligible_reason(db, doc, user)
+    if doc.review_status != review.WAITING_MANAGER_APPROVAL:
+        return Eligibility(reason)
+    version = review_integrity.data_version(db, doc)
+    submitted = review_integrity.submitted_version(db, doc.id)
+    collisions = review_integrity.identity_collisions(db, doc)
+    if reason is None:
+        if expected is not None and expected != version:
+            reason = "stale_version"
+        elif submitted is None:
+            reason = "version_missing"
+        elif submitted != version:
+            reason = "version_mismatch"
+        elif collisions and not overridden:
+            reason = "identity_collision"
+    return Eligibility(reason, version, submitted, collisions)
 
 
 def _exception_reason(doc: Document) -> str | None:
@@ -179,27 +259,60 @@ def approval_summary(batch_id: str, db: Session = Depends(get_db), user: User = 
             corrections = db.scalar(select(func.count()).select_from(ReviewChange).join(
                 ReviewCase, ReviewCase.id == ReviewChange.review_case_id).where(
                 ReviewCase.document_id == doc.id, ReviewChange.extracted_field_id.is_not(None))) or 0
-            reason = _ineligible_reason(db, doc, user)
+            check = _eligibility(db, doc, user)
             pending.append(PendingDocumentOut(
                 document_id=doc.id, file_name=doc.original_name, review_queue=doc.review_queue,
                 review_status=doc.review_status, blocking=summary.blocking if summary else [],
                 warnings=summary.warnings if summary else [],
                 document_verdict=summary.document_verdict if summary else None, reviewed_by=sorted(reviewers),
                 corrections=corrections,
-                eligible=reason is None, ineligible_reason=reason))
+                eligible=check.reason is None, ineligible_reason=check.reason, data_version=check.version,
+                submitted_version=check.submitted,
+                identity_collisions=collisions_out(db, user, doc) if check.collisions else [],
+                needs_override=check.reason == "identity_collision"))
             continue
-        reason = _exception_reason(doc)
+        can_reprocess = JOB_RETRY in perms and review.can_reprocess(db, doc)
+        reason = _exception_reason(doc) or ("document_type_unknown" if can_reprocess else None)
         if reason is not None:
+            job = review.latest_job(db, doc.id)
             exceptions.append(ExceptionDocumentOut(document_id=doc.id, file_name=doc.original_name,
                                                    review_queue=doc.review_queue, review_status=doc.review_status,
-                                                   triage_decision=doc.triage_decision, reason=reason))
+                                                   triage_decision=doc.triage_decision, reason=reason,
+                                                   job_id=job.id if job else None,
+                                                   job_status=job.status if job else None,
+                                                   attempt_no=job.attempt_no if job else None,
+                                                   error_code=job.error_code if job else None,
+                                                   can_retry=(JOB_RETRY in perms and job is not None
+                                                              and job.status == jobs.JobStatus.DEAD_LETTER
+                                                              and doc.status not in (State.QUARANTINED, State.REJECTED)),
+                                                   can_reprocess=can_reprocess))
     return ApprovalSummaryOut(batch_id=batch.id, client_id=batch.client_id, engagement_id=batch.engagement_id,
                               counts=counts, pending=pending, exceptions=exceptions)
 
 
+def _record_override(db: Session, doc: Document, check: Eligibility, reason: str, user: User, batch: Batch,
+                     correlation_id: str) -> None:
+    """Lý do nằm trong lịch sử review của hồ sơ; audit chỉ ghi mã định danh, như các sự kiện khác (G4T-95)."""
+    case = db.scalar(select(ReviewCase).where(ReviewCase.document_id == doc.id)
+                     .order_by(ReviewCase.created_at.desc(), ReviewCase.id.desc()).limit(1))
+    change = ReviewChange(review_case_id=case.id, extracted_field_id=None,
+                          field_name=review_integrity.IDENTITY_OVERRIDE, old_value=None, new_value=None,
+                          reason=reason, actor=user.name)
+    db.add(change)
+    db.flush()
+    add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id,
+              action="identity_collision_overridden", actor=user.name, correlation_id=correlation_id,
+              data={"batch_id": batch.id, "data_version": check.version, "review_change_id": change.id,
+                    "conflicting_document_ids": [c.document.id for c in check.collisions]})
+
+
 @router.post("/batches/{batch_id}/approve", response_model=BatchDecisionOut)
 def approve_batch(batch_id: str, body: ApproveIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Duyệt cả lô (document_ids = null) hoặc một tập hồ sơ. Hồ sơ không đủ điều kiện bị loại, có lý do."""
+    """Duyệt cả lô (document_ids = null) hoặc một tập hồ sơ. Hồ sơ không đủ điều kiện bị loại, có lý do.
+
+    Chỉ duyệt đúng phiên bản dữ liệu Reviewer đã gửi. Không hồ sơ nào duyệt được -> 409 `nothing_to_approve`, lý do của
+    từng hồ sơ nằm trong `details.excluded`.
+    """
     batch, _ = _approver_batch(db, user, batch_id, "batch_approved")
     docs = _batch_documents(db, batch)
     if body.document_ids is None:
@@ -214,29 +327,35 @@ def approve_batch(batch_id: str, body: ApproveIn, db: Session = Depends(get_db),
                 candidates.append(docs[doc_id])
             else:
                 excluded.append({"document_id": doc_id, "reason": "not_in_batch"})
-    approved = []
+    overrides = {item.document_id: item.reason.strip() for item in body.identity_overrides}
+    approved: list[tuple[Document, Eligibility]] = []
+    for doc in sorted(candidates, key=lambda d: d.id):  # khóa theo thứ tự cố định để không deadlock
+        review_integrity.lock_document(db, doc)
     for doc in candidates:
-        reason = _ineligible_reason(db, doc, user)
-        if reason is None:
-            approved.append(doc)
+        check = _eligibility(db, doc, user, expected=body.expected_versions.get(doc.id), overridden=doc.id in overrides)
+        if check.reason is None:
+            approved.append((doc, check))
         else:
-            excluded.append({"document_id": doc.id, "reason": reason})
+            excluded.append({"document_id": doc.id, "reason": check.reason})
     if not approved:
-        reject_with_audit(db, ApiError("nothing_to_approve"), client_id=batch.client_id, entity_type="batch",
+        reject_with_audit(db, ApiError("nothing_to_approve", details={"excluded": excluded}), client_id=batch.client_id, entity_type="batch",
                           entity_id=batch.id, action="batch_approved", actor=user.name,
                           data={"engagement_id": batch.engagement_id, "excluded": excluded})
 
     cid = add_audit(db, client_id=batch.client_id, entity_type="batch", entity_id=batch.id, action="batch_approved",
                     actor=user.name, data={"engagement_id": batch.engagement_id,
-                                           "document_ids": [d.id for d in approved], "excluded": excluded})
-    for doc in approved:
+                                           "document_ids": [d.id for d, _ in approved], "excluded": excluded,
+                                           "versions": {d.id: check.version for d, check in approved}})
+    for doc, check in approved:
+        if check.collisions:
+            _record_override(db, doc, check, overrides[doc.id], user, batch, cid)
         db.add(ApprovalRecord(client_id=doc.client_id, document_id=doc.id, decision="approved", actor=user.name,
                               reason=(body.note or "").strip() or None))
         review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=None,
                                 status=review.APPROVED, reason="manager_approved", correlation_id=cid,
-                                data={"batch_id": batch.id})
+                                data={"batch_id": batch.id, "data_version": check.version})
     row = BatchApproval(client_id=batch.client_id, batch_id=batch.id, engagement_id=batch.engagement_id,
-                        decision="approved", document_ids=[d.id for d in approved], excluded=excluded,
+                        decision="approved", document_ids=[d.id for d, _ in approved], excluded=excluded,
                         note=(body.note or "").strip() or None, actor=user.name, correlation_id=cid)
     db.add(row)
     db.commit()
@@ -255,6 +374,8 @@ def _send_back(db: Session, user: User, batch: Batch, document_ids: list[str], *
     """Trả hồ sơ đang chờ duyệt: `returned` (về Reviewer / Requester) hoặc `rejected` (Reject, về Requester)."""
     docs = _batch_documents(db, batch)
     ids = list(dict.fromkeys(document_ids))
+    for doc_id in sorted(set(ids) & docs.keys()):
+        review_integrity.lock_document(db, docs[doc_id])
     for doc_id in ids:
         if doc_id not in docs:
             raise ApiError("not_found", document_id=doc_id)
@@ -324,7 +445,8 @@ def list_batch_decisions(batch_id: str, db: Session = Depends(get_db), user: Use
     """Lịch sử duyệt / trả của lô (Manager, Reviewer). Requester không xem danh sách hồ sơ của người khác."""
     batch, perms = batch_for(db, user, batch_id)
     if DOCUMENT_APPROVE not in perms and DOCUMENT_READ not in perms:
-        raise ApiError("forbidden")
+        reject_with_audit(db, ApiError("forbidden"), client_id=batch.client_id, entity_type="batch",
+                          entity_id=batch.id, action="batch_decisions_viewed", actor=user.name)
     rows = db.scalars(select(BatchApproval).where(BatchApproval.batch_id == batch.id)
                       .order_by(BatchApproval.created_at, BatchApproval.id)).all()
     return [_decision_out(r) for r in rows]
@@ -469,6 +591,7 @@ def resubmit_document(document_id: str, body: ResubmitIn, db: Session = Depends(
       sơ mới; hồ sơ mới đi luồng tiếp nhận bình thường.
     """
     doc = document_for(db, user, document_id)
+    review_integrity.lock_document(db, doc)
     action = "document_resubmitted"
     try:
         document_for(db, user, document_id, DOCUMENT_TRIAGE)

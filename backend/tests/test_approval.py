@@ -1,4 +1,4 @@
-"""G4T-33: Manager duyệt cả lô / một phần, trả hồ sơ có lý do, chặn tự duyệt, RBAC và audit."""
+"""G4T-33, G4T-112: Manager duyệt cả lô / một phần, trả hồ sơ có lý do, chặn tự duyệt, RBAC và audit."""
 import uuid
 
 import pytest
@@ -6,7 +6,7 @@ from sqlalchemy import select
 
 from app import main
 from app.db import SessionLocal
-from app.domain_models import ApprovalRecord, AuditLog, BatchApproval
+from app.domain_models import ApprovalRecord, AuditLog, BatchApproval, ExtractedField, ExtractionRun, ReviewChange
 from app.models import Document, Submission
 from app.worker import process_one
 from tests.authz_world import INVOICE_1, bearer, build_world, clean_copy, invoice, upload
@@ -213,3 +213,145 @@ def test_decision_history(api, world):
     rows = api.get(f"/batches/{world['batch_a1']}/approvals", headers=bearer("rev-a")).json()
     assert [r["decision"] for r in rows] == ["approved"]
     assert api.get(f"/batches/{world['batch_a1']}/approvals", headers=bearer("req-a")).status_code == 403
+
+
+# ---------------------------------------------------------------- G4T-112: phiên bản dữ liệu, trùng định danh, retry
+
+def _approve(api, world, user="mgr-a", **body):
+    return api.post(f"/batches/{world['batch_a1']}/approve", json=body, headers=bearer(user))
+
+
+def _pending(api, world, document_id, user="mgr-a"):
+    body = api.get(f"/batches/{world['batch_a1']}/approval-summary", headers=bearer(user)).json()
+    return next(p for p in body["pending"] if p["document_id"] == document_id)
+
+
+def _assert_refused(api, world, response, document_id, reason):
+    """409 nêu lý do từng hồ sơ, có audit, và hồ sơ giữ nguyên trạng thái chờ duyệt."""
+    assert response.status_code == 409, response.text
+    assert response.json()["details"]["excluded"] == [{"document_id": document_id, "reason": reason}]
+    audit = _audits(world["batch_a1"], "batch_approved")[-1]
+    assert audit.correlation_id == response.headers["X-Correlation-ID"]
+    assert (audit.after_data["outcome"], audit.after_data["excluded"]) == (
+        "conflict", [{"document_id": document_id, "reason": reason}])
+    assert _doc(document_id).review_status == "WAITING_MANAGER_APPROVAL"
+
+
+@pytest.mark.parametrize("change, reason", [("value", "version_mismatch"), ("run", "version_mismatch"),
+                                            ("legacy", "version_missing")])
+def test_approval_is_bound_to_submitted_version(api, world, change, reason):
+    doc_id = world["doc_req_a"]
+    before = _pending(api, world, doc_id)
+    assert before["eligible"] and before["data_version"] == before["submitted_version"]
+    with SessionLocal() as db:  # dữ liệu đổi sau khi Reviewer gửi, không đi qua API review
+        run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == doc_id))
+        field = db.scalar(select(ExtractedField).where(ExtractedField.extraction_run_id == run.id,
+                                                       ExtractedField.field_name == "buyer_name"))
+        if change == "value":
+            field.corrected_value = "Tên khác"
+        elif change == "run":  # chạy lại trích xuất: cùng giá trị nhưng là lần trích xuất khác
+            db.add(ExtractionRun(client_id=run.client_id, document_id=doc_id, job_id=run.job_id, status="succeeded",
+                                 extractor_name=run.extractor_name, metadata_json=run.metadata_json))
+        else:
+            for row in db.scalars(select(ReviewChange).where(ReviewChange.field_name == "__submitted_version__")):
+                db.delete(row)
+        db.commit()
+    assert _pending(api, world, doc_id)["ineligible_reason"] == reason
+    _assert_refused(api, world, _approve(api, world, document_ids=[doc_id]), doc_id, reason)
+    if change == "run":
+        return
+    # Đường ra: trả về Reviewer, gửi lại thì duyệt được đúng phiên bản mới.
+    r = api.post(f"/batches/{world['batch_a1']}/return", headers=bearer("mgr-a"),
+                 json={"document_ids": [doc_id], "to": "reviewer", "reason": "Dữ liệu đã đổi"})
+    assert r.status_code == 200, r.text
+    for path, body in (("ready-for-review", {"reason": "Đã đối chiếu lại"}),
+                       ("submit-review", {"outcome": "WAITING_MANAGER_APPROVAL"})):
+        r = api.post(f"/documents/{doc_id}/{path}", json=body, headers=bearer("rev-a"))
+        assert r.status_code == 200, r.text
+    assert "__submitted_version__" not in {c["field_name"] for c in r.json()["changes"]}
+    current = r.json()["data_version"]
+    assert (current != before["data_version"]) is (change == "value")
+    if change == "value":  # màn hình cũ của Manager vẫn giữ phiên bản trước
+        stale = _approve(api, world, document_ids=[doc_id], expected_versions={doc_id: before["data_version"]})
+        _assert_refused(api, world, stale, doc_id, "stale_version")
+    r = _approve(api, world, document_ids=[doc_id], expected_versions={doc_id: current})
+    assert r.status_code == 200, r.text
+    assert _audits(world["batch_a1"], "batch_approved")[-1].after_data["versions"] == {doc_id: current}
+
+
+def _twin(api, world, user="req-a", batch="batch_a1"):
+    """Chứng từ khác nội dung nhưng cùng MST người bán, ký hiệu và số với doc_req_a."""
+    data = invoice(INVOICE_1).replace(b"</HDon>", b"<!-- ban khac --></HDon>")
+    assert data != invoice(INVOICE_1)
+    r = upload(api, user, world[batch], "trung_so.xml", data)
+    assert r.status_code == 201, r.text
+    _drain()
+    return r.json()["document_id"]
+
+
+def test_identity_collision_needs_override_with_reason(api, world):
+    doc_id, twin = world["doc_req_a"], _twin(api, world)
+    assert _pending(api, world, doc_id)["eligible"]  # bản kia chưa được Requester tiếp nhận nên chưa tính
+    _submit(api, twin)
+    for mine, other in ((doc_id, twin), (twin, doc_id)):
+        item = _pending(api, world, mine)
+        assert (item["eligible"], item["ineligible_reason"], item["needs_override"]) == (False, "identity_collision", True)
+        assert [(c["document_id"], c["same_amount"]) for c in item["identity_collisions"]] == [(other, True)]
+    _assert_refused(api, world, _approve(api, world, document_ids=[twin]), twin, "identity_collision")
+    # Duyệt cả lô không tự chọn bản nào trong hai bản trùng.
+    whole = _approve(api, world)
+    assert whole.json()["document_ids"] == [world["doc_ok2"]]
+    override = {"document_id": twin, "reason": "  "}
+    assert _approve(api, world, document_ids=[twin], identity_overrides=[override]).status_code == 422
+    assert _approve(api, world, "rev-a", document_ids=[twin], identity_overrides=[]).status_code == 403
+
+    override["reason"] = "Bản này là bản người bán phát hành lại"
+    r = _approve(api, world, document_ids=[twin], identity_overrides=[override])
+    assert r.status_code == 200, r.text
+    assert (_doc(twin).review_status, _doc(doc_id).review_status) == ("APPROVED", "WAITING_MANAGER_APPROVAL")
+    audit, = _audits(twin, "identity_collision_overridden")
+    assert (audit.actor, audit.correlation_id) == ("mgr-a", r.json()["correlation_id"])
+    assert audit.after_data["conflicting_document_ids"] == [doc_id]
+    assert override["reason"] not in str(audit.after_data)  # audit chỉ giữ mã, lý do nằm trong lịch sử review
+    history = api.get(f"/documents/{twin}/review", headers=bearer("mgr-a")).json()["changes"]
+    note = next(c for c in history if c["field_name"] == "__identity_override__")
+    assert (note["id"], note["reason"], note["actor"]) == (audit.after_data["review_change_id"], override["reason"], "mgr-a")
+    assert _pending(api, world, doc_id)["ineligible_reason"] == "identity_collision"  # bản còn lại vẫn phải xét riêng
+
+
+def test_collision_outside_scope_is_reported_without_identity(api, world):
+    twin = _twin(api, world, "req-a-e2", "batch_a2")
+    r = api.post(f"/batches/{world['batch_a2']}/documents/{twin}/triage", json={"decision": "ACCEPT"},
+                 headers=bearer("req-a-e2"))
+    assert r.status_code == 200, r.text
+    item = _pending(api, world, world["doc_req_a"])
+    assert item["ineligible_reason"] == "identity_collision"
+    assert item["identity_collisions"] == [
+        {"document_id": None, "file_name": None, "review_status": None, "same_amount": None}]
+
+
+def test_person_who_submitted_review_cannot_approve(api, world):
+    """Hồ sơ do người khác nhận trước, nhưng người bấm gửi Manager vẫn là người review."""
+    doc_id = world["doc_req_a"]
+    with SessionLocal() as db:
+        db.scalar(select(ReviewChange).where(ReviewChange.field_name == "__submitted_version__", ReviewChange.new_value
+                                             == _pending(api, world, doc_id)["data_version"])).actor = "mgr-a"
+        db.commit()
+    _assert_refused(api, world, _approve(api, world, document_ids=[doc_id]), doc_id, "self_reviewed")
+
+
+def test_manager_retries_failed_processing_from_summary(api, world):
+    def failed():
+        body = api.get(f"/batches/{world['batch_a1']}/approval-summary", headers=bearer("mgr-a")).json()
+        return next((e for e in body["exceptions"] if e["document_id"] == world["doc_dlq"]), None)
+
+    item = failed()
+    assert (item["can_retry"], item["can_reprocess"], item["error_code"]) == (True, False, "internal_error")
+    assert api.post(f"/jobs/{item['job_id']}/retry", headers=bearer("rev-a")).status_code == 403
+    assert _audits(item["job_id"], "job_retried")[-1].after_data["outcome"] == "denied"
+    assert api.post(f"/jobs/{item['job_id']}/retry", headers=bearer("mgr-a")).status_code == 201
+    assert (failed()["can_retry"], failed()["job_status"]) == (False, "queued")
+    _drain()
+    assert failed() is None and _doc(world["doc_dlq"]).review_queue is None  # về lại bước Requester tiếp nhận
+    again = api.post(f"/jobs/{item['job_id']}/retry", headers=bearer("mgr-a"))
+    assert (again.status_code, again.json()["error_code"]) == (409, "job_not_retryable")

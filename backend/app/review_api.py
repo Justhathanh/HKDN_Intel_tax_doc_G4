@@ -16,10 +16,10 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import review
+from . import review, review_integrity
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
 from .authz import (
@@ -35,7 +35,7 @@ from .authz import (
     visible_documents_condition,
 )
 from .db import get_db
-from .domain_models import ExtractedField, ReviewCase, ReviewChange
+from .domain_models import ExtractedField, ExtractionRun, ReviewCase, ReviewChange
 from .errors import ApiError
 from .field_types import InvalidValue, field_kind, normalize_correction
 from .models import Batch, Document, Submission
@@ -44,6 +44,8 @@ router = APIRouter(tags=["review"])
 
 TriageDecision = Literal["ACCEPT", "DUPLICATE", "INVALID", "IRRELEVANT", "NEEDS_RESUBMISSION"]
 QueueName = Literal["READY_FOR_REVIEW", "NEEDS_CORRECTION", "PROCESSING_ERROR", "NEEDS_RESUBMISSION"]
+ReviewStatusFilter = Literal["NONE", "IN_REVIEW", "RETURNED", "NEEDS_RESUBMISSION", "PROCESSING_RETRY",
+                             "MANUAL_INVESTIGATION"]
 SubmitOutcome = Literal["WAITING_MANAGER_APPROVAL", "NEEDS_RESUBMISSION", "PROCESSING_RETRY", "MANUAL_INVESTIGATION"]
 
 
@@ -144,13 +146,25 @@ class QueueItemOut(ReviewStateOut):
     file_name: str
     mime_type: str
     uploaded_by: str
+    submitted_by: list[str] = Field(description="Requester đã gửi hồ sơ này trong lô (người gọi được xem)")
+    assigned_to: str | None = Field(description="Reviewer xử lý gần nhất; null = chưa ai nhận")
+    document_type: str = Field(description="Loại chứng từ của lần trích xuất mới nhất; unknown nếu chưa xác định")
     received_at: str | None
+
+
+class QueueFilterOptionsOut(BaseModel):
+    """Giá trị đang có trong queue để dựng bộ lọc; chỉ tính hồ sơ người gọi được xem."""
+    requesters: list[str]
+    assignees: list[str]
+    document_types: list[str]
+    review_statuses: list[str]
 
 
 class QueueListOut(BaseModel):
     queue: str
     total: int
     items: list[QueueItemOut]
+    filter_options: QueueFilterOptionsOut | None = Field(default=None, description="Chỉ có khi include_options=true")
 
 
 class StatusCountsOut(BaseModel):
@@ -222,6 +236,13 @@ class RequesterNoteOut(BaseModel):
     created_at: str | None
 
 
+class IdentityCollisionOut(BaseModel):
+    document_id: str | None = Field(description="null khi người gọi không được xem chứng từ kia")
+    file_name: str | None
+    review_status: str | None
+    same_amount: bool | None = Field(description="Tổng tiền hai chứng từ có bằng nhau; null = không so được")
+
+
 class ReviewDetailOut(ReviewStateOut):
     requester_notes: list[RequesterNoteOut] = Field(description="Ghi chú của Requester: lúc tiếp nhận và lúc gửi lại")
     flagged_fields: list[str] = Field(description="Các trường Requester đánh dấu cần kiểm tra")
@@ -235,6 +256,10 @@ class ReviewDetailOut(ReviewStateOut):
     fields: list[ReviewFieldOut]
     validations: list[ValidationOut]
     changes: list[ReviewChangeOut]
+    data_version: str | None = Field(description="Mã băm dữ liệu hiện tại (bản gốc, lần trích xuất, giá trị hiệu lực)")
+    submitted_version: str | None = Field(description="Mã băm dữ liệu lúc Reviewer gửi Manager lần gần nhất")
+    identity_collisions: list[IdentityCollisionOut] = Field(
+        description="Chứng từ khác có cùng MST người bán, ký hiệu và số hóa đơn")
 
 
 # ---------------------------------------------------------------- helpers
@@ -306,7 +331,22 @@ def _require_requester_decision(doc: Document) -> None:
         raise ApiError("review_not_allowed", document_id=doc.id)
 
 
-def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
+def collisions_out(db: Session, user: User, doc: Document) -> list[IdentityCollisionOut]:
+    """Xung đột định danh; chứng từ ngoài phạm vi người gọi chỉ báo là có, không lộ mã hay tên file."""
+    out = []
+    for collision in review_integrity.identity_collisions(db, doc):
+        other = collision.document
+        try:
+            document_for(db, user, other.id)
+        except ApiError:
+            out.append(IdentityCollisionOut(document_id=None, file_name=None, review_status=None, same_amount=None))
+            continue
+        out.append(IdentityCollisionOut(document_id=other.id, file_name=other.original_name,
+                                        review_status=other.review_status, same_amount=collision.same_amount))
+    return out
+
+
+def review_detail(db: Session, doc: Document, user: User) -> ReviewDetailOut:
     run = review.latest_run(db, doc.id)
     fields, validations, summary = [], [], None
     if run is not None:
@@ -372,7 +412,11 @@ def review_detail(db: Session, doc: Document) -> ReviewDetailOut:
         validations=validations,
         changes=[ReviewChangeOut(id=c.id, review_case_id=c.review_case_id, extracted_field_id=c.extracted_field_id,
                                  field_name=c.field_name, old_value=c.old_value, new_value=c.new_value,
-                                 reason=c.reason, actor=c.actor, created_at=_iso(c.created_at)) for c in changes],
+                                 reason=c.reason, actor=c.actor, created_at=_iso(c.created_at)) for c in changes
+                 if c.field_name != review_integrity.SUBMITTED_VERSION],
+        data_version=review_integrity.data_version(db, doc, run),
+        submitted_version=review_integrity.submitted_version(db, doc.id),
+        identity_collisions=collisions_out(db, user, doc),
     )
 
 
@@ -659,11 +703,7 @@ def reprocess_document(document_id: str, db: Session = Depends(get_db),
     if active is not None:
         job = active
     else:
-        latest_job = review.latest_job(db, doc.id)
-        document_type = (run.metadata_json or {}).get("document_type") if run else None
-        if (doc.status != "needs_review" or run is None or latest_job is None
-                or latest_job.status != review.jobs.JobStatus.SUCCEEDED
-                or run.status not in ("succeeded", "needs_review") or document_type != "unknown"):
+        if not review.can_reprocess(db, doc):
             reject_with_audit(
                 db, ApiError("review_blocked", document_id=doc.id),
                 client_id=doc.client_id, entity_type="document", entity_id=doc.id,
@@ -717,15 +757,26 @@ def engagement_review_status(client_id: str, engagement_id: str, db: Session = D
                                      **total.model_dump())
 
 
-@router.get("/review-queues/{queue}", response_model=QueueListOut)
-def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: str | None = None,
-               batch_id: str | None = None, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
-               db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Danh sách hồ sơ trong một queue, chỉ trong phạm vi người dùng được xem.
+def _document_type_column():
+    """Loại chứng từ của lần trích xuất mới nhất (cùng thứ tự với review.latest_run)."""
+    latest = (select(ExtractionRun.metadata_json["document_type"].as_string())
+              .where(ExtractionRun.document_id == Document.id)
+              .order_by(ExtractionRun.started_at.desc(), ExtractionRun.id.desc()).limit(1)
+              .correlate(Document).scalar_subquery())
+    return func.coalesce(latest, "unknown")
 
-    NEEDS_RESUBMISSION là danh sách trả về Requester (theo `review_status`), không phải queue của Reviewer.
-    """
-    # Lọc theo khách hàng / lô mà người gọi không được xem -> 404, giống như ID không tồn tại
+
+def _assignee_column():
+    """Reviewer nhận hồ sơ gần nhất. Lần Manager trả về mở case chưa có người nhận nên vẫn giữ người xử lý trước."""
+    return (select(ReviewCase.assigned_to)
+            .where(ReviewCase.document_id == Document.id, ReviewCase.assigned_to.is_not(None))
+            .order_by(ReviewCase.created_at.desc(), ReviewCase.id.desc()).limit(1)
+            .correlate(Document).scalar_subquery())
+
+
+def _queue_scope(db: Session, user: User, queue: str, client_id: str | None, engagement_id: str | None,
+                 batch_id: str | None) -> list:
+    """Điều kiện chung của queue. Lọc theo khách hàng / lô không được xem -> 404, giống như ID không tồn tại."""
     if client_id and client_id not in client_ids_with_access(user):
         raise ApiError("not_found")
     if batch_id:
@@ -741,16 +792,77 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
         where.append(Batch.engagement_id == engagement_id)
     if batch_id:
         where.append(Submission.batch_id == batch_id)
-    rows_q = (select(Document, Submission.batch_id, Batch.client_id, Batch.engagement_id)
+    return where
+
+
+def _filter_options(db: Session, scope: list) -> QueueFilterOptionsOut:
+    """Giá trị đang có trong cùng phạm vi (khách hàng, engagement, lô), chưa áp các bộ lọc còn lại."""
+    def values(column) -> list[str]:
+        found = db.scalars(select(column).select_from(Document)
+                           .join(Submission, Submission.document_id == Document.id)
+                           .join(Batch, Batch.id == Submission.batch_id).where(*scope).distinct())
+        return sorted(value for value in found if value is not None)
+
+    return QueueFilterOptionsOut(requesters=values(Submission.actor), assignees=values(_assignee_column()),
+                                 document_types=values(_document_type_column()),
+                                 review_statuses=values(func.coalesce(Document.review_status, "NONE")))
+
+
+@router.get("/review-queues/{queue}", response_model=QueueListOut)
+def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: str | None = None,
+               batch_id: str | None = None,
+               document_type: str | None = Query(None, max_length=64),
+               review_status: ReviewStatusFilter | None = None,
+               requester: str | None = Query(None, max_length=128, description="Người gửi hồ sơ"),
+               assignee: str | None = Query(None, max_length=128, description="Reviewer xử lý gần nhất"),
+               unassigned: bool = Query(False, description="Chỉ hồ sơ chưa Reviewer nào nhận"),
+               q: str | None = Query(None, max_length=255, description="Tên file, mã chứng từ hoặc người gửi"),
+               include_options: bool = Query(False, description="Trả kèm các giá trị để dựng bộ lọc"),
+               limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+               db: Session = Depends(get_db), user: User = Depends(current_user)):
+    """Danh sách hồ sơ trong một queue, chỉ trong phạm vi người dùng được xem.
+
+    Mọi bộ lọc chạy trong truy vấn, trước khi đếm `total` và phân trang. Thứ tự cố định theo ngày nhận, mã hồ sơ
+    và mã lô nên các trang không lặp hay sót hồ sơ.
+    NEEDS_RESUBMISSION là danh sách trả về Requester (theo `review_status`), không phải queue của Reviewer.
+    """
+    where = _queue_scope(db, user, queue, client_id, engagement_id, batch_id)
+    options = _filter_options(db, where) if include_options else None
+    type_col, assignee_col = _document_type_column(), _assignee_column()
+    if document_type:
+        where.append(type_col == document_type)
+    if review_status:
+        where.append(Document.review_status.is_(None) if review_status == "NONE"
+                     else Document.review_status == review_status)
+    if requester:
+        where.append(Submission.actor == requester)
+    if unassigned:
+        where.append(assignee_col.is_(None))
+    elif assignee:
+        where.append(assignee_col == assignee)
+    if q and q.strip():
+        term = q.strip()
+        where.append(or_(Document.original_name.icontains(term, autoescape=True), Document.id == term,
+                         Submission.actor.icontains(term, autoescape=True)))
+    rows_q = (select(Document, Submission.batch_id, Batch.client_id, Batch.engagement_id,
+                     type_col.label("document_type"), assignee_col.label("assigned_to"))
               .join(Submission, Submission.document_id == Document.id).join(Batch, Batch.id == Submission.batch_id)
               .where(*where).distinct())
     total = db.scalar(select(func.count()).select_from(rows_q.subquery())) or 0
     rows = db.execute(rows_q.order_by(Document.received_at, Document.id, Submission.batch_id)
                       .limit(limit).offset(offset)).all()
-    return QueueListOut(queue=queue, total=total, items=[QueueItemOut(
+    senders: dict[tuple[str, str], set[str]] = {}
+    if rows:
+        for doc_id, b_id, actor in db.execute(
+                select(Submission.document_id, Submission.batch_id, Submission.actor)
+                .join(Batch, Batch.id == Submission.batch_id)
+                .where(visible_documents_condition(user), Submission.document_id.in_({row[0].id for row in rows}))):
+            senders.setdefault((doc_id, b_id), set()).add(actor)
+    return QueueListOut(queue=queue, total=total, filter_options=options, items=[QueueItemOut(
         **_state(doc), batch_id=b_id, client_id=c_id, engagement_id=e_id, file_name=doc.original_name,
-        mime_type=doc.mime_type, uploaded_by=doc.uploaded_by, received_at=_iso(doc.received_at))
-        for doc, b_id, c_id, e_id in rows])
+        mime_type=doc.mime_type, uploaded_by=doc.uploaded_by, submitted_by=sorted(senders.get((doc.id, b_id), ())),
+        assigned_to=assigned_to, document_type=doc_type, received_at=_iso(doc.received_at))
+        for doc, b_id, c_id, e_id, doc_type, assigned_to in rows])
 
 
 # ---------------------------------------------------------------- màn hình Reviewer
@@ -759,7 +871,7 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
 def get_review(document_id: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Kết quả trích xuất (gốc, đã sửa), độ tin cậy, validation hiện tại và lịch sử sửa của hồ sơ."""
     doc = document_for(db, user, document_id)
-    return review_detail(db, doc)
+    return review_detail(db, doc, user)
 
 
 @router.patch("/documents/{document_id}/fields/{field_id}", response_model=ReviewDetailOut)
@@ -767,8 +879,9 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
                   user: User = Depends(current_user)):
     """Lưu nháp một lần sửa: giữ giá trị trích xuất gốc, ghi lịch sử, chạy lại kiểm tra G4T-29/G4T-30."""
     doc = document_for(db, user, document_id)
+    review_integrity.lock_document(db, doc)
     run = review.latest_run(db, doc.id)
-    field = db.get(ExtractedField, field_id)
+    field = db.get(ExtractedField, field_id, populate_existing=True)
     if run is None or field is None or field.extraction_run_id != run.id:
         raise ApiError("not_found")
     try:
@@ -809,7 +922,7 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     db.commit()
     log_audit(action="field_corrected", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
-    return review_detail(db, doc)
+    return review_detail(db, doc, user)
 
 
 @router.post("/documents/{document_id}/ready-for-review", response_model=ReviewDetailOut)
@@ -817,6 +930,7 @@ def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session 
                           user: User = Depends(current_user)):
     """Reviewer xác nhận tường minh hồ sơ đã đối chiếu và đưa vào Ready for review."""
     doc = document_for(db, user, document_id)
+    review_integrity.lock_document(db, doc)
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
         _require_reviewable(doc)
@@ -847,14 +961,18 @@ def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session 
     db.commit()
     log_audit(action="review_marked_ready", outcome="success", entity_type="document",
               entity_id=doc.id, correlation_id=cid)
-    return review_detail(db, doc)
+    return review_detail(db, doc, user)
 
 
 @router.post("/documents/{document_id}/submit-review", response_model=ReviewDetailOut)
 def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(get_db),
                   user: User = Depends(current_user)):
-    """Gửi kết quả review. Gửi Manager chỉ khi không còn kiểm tra chặn và hồ sơ không ở PROCESSING_ERROR."""
+    """Gửi kết quả review. Gửi Manager chỉ khi không còn kiểm tra chặn và hồ sơ không ở PROCESSING_ERROR.
+
+    Lúc gửi Manager, phiên bản dữ liệu (mã băm) được ghi lại; Manager chỉ duyệt được đúng phiên bản đó.
+    """
     doc = document_for(db, user, document_id)
+    review_integrity.lock_document(db, doc)
     run = review.latest_run(db, doc.id)
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
@@ -892,8 +1010,11 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
              review.PROCESSING_RETRY: review.PROCESSING_ERROR}.get(body.outcome, doc.review_queue)
     case = _open_case(db, doc, user)
     case.status, case.closed_at = body.outcome.lower(), _now()
+    version = (review_integrity.record_submitted_version(db, doc, case, run, user.name)
+               if body.outcome == review.WAITING_MANAGER_APPROVAL else None)
     cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id, action="review_submitted",
                     actor=user.name, data={"outcome": body.outcome, "review_case_id": case.id,
+                                           "data_version": version,
                                            "has_note": bool((body.note or "").strip())})
     if body.note and body.note.strip():
         db.add(ReviewChange(review_case_id=case.id, extracted_field_id=None, field_name="__review_note__",
@@ -903,5 +1024,5 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
     db.commit()
     log_audit(action="review_submitted", outcome="success", entity_type="document", entity_id=doc.id,
               correlation_id=cid)
-    return review_detail(db, doc)
+    return review_detail(db, doc, user)
     
