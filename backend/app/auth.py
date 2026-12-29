@@ -20,7 +20,7 @@ import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from .db import get_db
 from .errors import ApiError
@@ -169,7 +169,9 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bea
         raise ApiError("unauthenticated")
     user_id, claims = _verify_token_claims(credentials.credentials.strip())
     account = db.get(UserAccount, user_id)
-    credential = db.get(UserCredential, user_id)
+    credential = db.get(UserCredential, user_id, options=[load_only(
+        UserCredential.user_id, UserCredential.is_active
+    )])
     if (account and not account.is_active) or (credential and not credential.is_active):
         raise ApiError("unauthenticated")
     if account:

@@ -2508,6 +2508,12 @@ components:
         is_active:
           type: boolean
           title: Is Active
+        locked_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Locked Until
         login_type:
           type: string
           title: Login Type
@@ -5261,6 +5267,8 @@ components:
             writeOnly: true
           - type: 'null'
           title: Password
+          description: Không được gửi; mật khẩu do người vận hành độc lập hoặc IdP
+            cấp.
       additionalProperties: false
       type: object
       required:

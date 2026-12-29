@@ -36,6 +36,7 @@ ERRORS: dict[str, tuple[int, str]] = {
     "role_already_granted": (409, "Người dùng đã có vai trò đang hiệu lực trong engagement này."),
     "user_exists": (409, "Tên tài khoản đã tồn tại."),
     "invalid_account": (400, "Thông tin tài khoản hoặc phạm vi phân quyền không hợp lệ."),
+    "credential_operator_only": (403, "Mật khẩu chỉ được cấp bởi người vận hành độc lập hoặc hệ thống xác thực."),
     "system_role_operator_only": (403, "Role administrator chỉ được cấp/thu hồi bằng công cụ vận hành."),
     "invalid_credentials": (401, "Tên đăng nhập hoặc mật khẩu không chính xác."),
     "review_not_allowed": (409, "Hồ sơ không ở bước review (đã gửi Manager, đã duyệt hoặc không thuộc queue nào)."),

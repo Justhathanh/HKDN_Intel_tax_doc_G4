@@ -1,6 +1,7 @@
 """G4T-107 user lifecycle. Enterprise role policy stays in authz.py."""
 import os
 import re
+from collections import defaultdict
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -10,16 +11,16 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, SecretStr
 from sqlalchemy import func, select, union
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
-from .audit import add_audit, log_audit
+from .audit import log_audit
 from .auth import User, current_user
 from .authz import ROLE_PERMISSIONS, SYSTEM_PERMISSIONS, USER_MANAGE, require_system
 from .db import get_db
 from .domain_models import SystemAuditLog
 from .errors import ApiError
-from .models import Engagement, UserAccount, UserCredential, UserEngagementRole, UserSystemRole
-from .passwords import hash_password
+from .models import UserAccount, UserCredential, UserEngagementRole, UserSystemRole
+from .passwords import active_lock_until
 from .system_audit import add_system_audit, commit_system_audit
 
 
@@ -97,7 +98,8 @@ class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     user_id: str = Field(min_length=1, max_length=128)
     display_name: str | None = Field(default=None, max_length=255)
-    password: SecretStr | None = None
+    # Kept in the input contract to return an audited, explicit denial to older clients.
+    password: SecretStr | None = Field(default=None, description="Không được gửi; mật khẩu do người vận hành độc lập hoặc IdP cấp.")
 
 class AccountRoleOut(BaseModel):
     id: int
@@ -119,6 +121,7 @@ class AdminUserOut(BaseModel):
     user_id: str
     display_name: str | None
     is_active: bool
+    locked_until: datetime | None = None
     login_type: str
     system_roles: list[str]
     system_permissions: list[str]
@@ -141,6 +144,7 @@ def _account_json(uid, account, credential, roles, system_roles):
         user_id=uid,
         display_name=account.display_name if account else None,
         is_active=active,
+        locked_until=active_lock_until(credential.locked_until) if credential else None,
         login_type="password" if credential else "external_or_unprovisioned",
         system_roles=system_roles,
         system_permissions=sorted({
@@ -158,12 +162,34 @@ def _account_json(uid, account, credential, roles, system_roles):
         ],
     )
 
+def _outputs(db: Session, uids: list[str]) -> list[dict]:
+    """Bulk load page metadata; never load password hashes to build the list."""
+    if not uids:
+        return []
+    accounts = {a.user_id: a for a in db.scalars(
+        select(UserAccount).where(UserAccount.user_id.in_(uids))
+    )}
+    credentials = {c.user_id: c for c in db.scalars(
+        select(UserCredential).options(load_only(
+            UserCredential.user_id, UserCredential.is_active, UserCredential.locked_until
+        )).where(UserCredential.user_id.in_(uids))
+    )}
+    roles = defaultdict(list)
+    for grant in db.scalars(select(UserEngagementRole).where(
+        UserEngagementRole.user_id.in_(uids), UserEngagementRole.revoked_at.is_(None)
+    ).order_by(UserEngagementRole.id)):
+        roles[grant.user_id].append(grant)
+    system = defaultdict(list)
+    for uid, role in db.execute(select(UserSystemRole.user_id, UserSystemRole.role).where(
+        UserSystemRole.user_id.in_(uids), UserSystemRole.revoked_at.is_(None)
+    ).order_by(UserSystemRole.user_id, UserSystemRole.role)):
+        system[uid].append(role)
+    return [_account_json(uid, accounts.get(uid), credentials.get(uid), roles[uid], system[uid])
+            for uid in uids]
+
+
 def _output(db, uid):
-    roles = db.scalars(select(UserEngagementRole).where(UserEngagementRole.user_id == uid,
-              UserEngagementRole.revoked_at.is_(None)).order_by(UserEngagementRole.id)).all()
-    system = db.scalars(select(UserSystemRole.role).where(UserSystemRole.user_id == uid,
-              UserSystemRole.revoked_at.is_(None))).all()
-    return _account_json(uid, db.get(UserAccount, uid), db.get(UserCredential, uid), roles, system)
+    return _outputs(db, [uid])[0]
 
 
 @router.get("/users", response_model=AdminUsersOut)
@@ -173,7 +199,7 @@ def list_users(db: Session = Depends(get_db), user: User = Depends(current_user)
     ids = _known_ids()
     total = db.scalar(select(func.count()).select_from(ids))
     selected = db.scalars(select(ids.c.user_id).order_by(ids.c.user_id).limit(limit).offset(offset)).all()
-    return {"items": [_output(db, uid) for uid in selected], "total": total,
+    return {"items": _outputs(db, selected), "total": total,
             "auth_mode": "oidc" if os.getenv("AUTH_JWKS_URL") else "password",
             "role_permissions": {r: sorted(p) for r, p in ROLE_PERMISSIONS.items()},
             "system_role_permissions": {r: sorted(p) for r, p in SYSTEM_PERMISSIONS.items()}}
@@ -185,35 +211,28 @@ def create_user(body: UserCreate, response: Response, db: Session = Depends(get_
     action = "user_created"
     _require(db, user, action)
 
-    uid = body.user_id.strip()
-    if not USERNAME.fullmatch(uid) or uid != body.user_id:
+    raw_uid = body.user_id.strip()
+    if not USERNAME.fullmatch(raw_uid) or raw_uid != body.user_id:
         _deny(db, user.name, "-", action, "invalid_account")
-    if _known(db, uid):
-        _deny(db, user.name, uid, action, "user_exists")
-
-    oidc = bool(os.getenv("AUTH_JWKS_URL"))
-    if oidc and body.password is not None:
-        _deny(db, user.name, "-", action, "invalid_account")
-
-    hashed = None
-    if not oidc:
-        try:
-            hashed = hash_password(body.password.get_secret_value() if body.password else "")
-        except ValueError:
-            _deny(db, user.name, "-", action, "invalid_account")
+    uid = raw_uid.lower()
+    # Reject any caller-chosen credential in every auth mode, including password mode.
+    if body.password is not None:
+        _deny(db, user.name, "-", action, "credential_operator_only")
+    # Preserve existing principal IDs exactly, but do not introduce a case-only alias.
+    ids = _known_ids()
+    if db.scalar(select(ids.c.user_id).where(func.lower(ids.c.user_id) == uid).limit(1)) is not None:
+        _deny(db, user.name, "-", action, "user_exists")
 
     db.add(UserAccount(
         user_id=uid,
         display_name=(body.display_name or "").strip() or None,
     ))
-    if hashed:
-        db.add(UserCredential(user_id=uid, password_hash=hashed))
 
     try:
         db.flush()
         cid = add_system_audit(
             db, actor=user.name, target=uid, action=action,
-            login_type="oidc" if oidc else "password"
+            login_type="external_or_unprovisioned"
         )
         db.commit()
     except IntegrityError:
@@ -223,7 +242,7 @@ def create_user(body: UserCreate, response: Response, db: Session = Depends(get_
     response.headers["X-Correlation-ID"] = cid
     log_audit(
         action=action, outcome="success", entity_type="user_account",
-        entity_id=uid, correlation_id=cid
+        entity_id="-", correlation_id=cid
     )
     return _output(db, uid)
 

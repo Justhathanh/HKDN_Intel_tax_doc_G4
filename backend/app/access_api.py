@@ -41,7 +41,7 @@ from .models import (
     UserCredential,
     UserAccount,
 )
-from .passwords import verify_password, verify_dummy_password
+from .passwords import active_lock_until, verify_password, verify_dummy_password
 router = APIRouter()
 DEV_TOKEN_TTL_MINUTES = 60
 
@@ -379,9 +379,6 @@ def _log_role_change(grant_id: int, action: str, correlation_id: str) -> None:
 @router.post("/admin/engagement-roles", status_code=201, response_model=GrantOut, tags=["admin"])
 def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
     user_id = body.user_id.strip()
-    account = db.get(UserAccount, user_id)
-    credential = db.get(UserCredential, user_id)
-
     role = body.role
     audit_role = role
     data = _role_change_data(user_id, body.engagement_id, audit_role)
@@ -410,9 +407,14 @@ def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db),
     if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
         raise ApiError("not_found")
 
+    # Same lock order as account status updates. Do not race grant against deactivation.
+    account = db.get(UserAccount, user_id, with_for_update=True)
+    credential = db.get(UserCredential, user_id, with_for_update=True)
     if account is None or not account.is_active:
         reject_with_audit(db, ApiError("forbidden"), **audit)
-    if credential is not None and not credential.is_active:
+    if credential is not None and (
+        not credential.is_active or active_lock_until(credential.locked_until) is not None
+    ):
         reject_with_audit(db, ApiError("forbidden"), **audit)
 
     if user_id == user.name:
