@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
+import TablePagination, { useTablePagination } from "../../components/TablePagination";
+import { useConfirm } from "../../components/ConfirmationProvider";
+import ExpandableText from "../../components/ExpandableText";
 import { createClient, listClients } from "../../services/clientService";
 
 const TAX_ID_PATTERN = /^\d{10}(?:-\d{3})?$/;
@@ -12,6 +15,7 @@ const validateTaxId = (value) => {
 };
 
 export default function Clients({ me }) {
+  const confirmAction = useConfirm();
   const [clients, setClients] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -27,6 +31,12 @@ async function submitCreate(event) {
     const taxError = validateTaxId(form.tax_id);
     if (!form.name.trim()) { setFormError("Vui lòng nhập tên khách hàng."); return; }
     if (taxError) { setFormError(taxError); return; }
+    const confirmed = await confirmAction({
+      title: "Xác nhận thêm khách hàng",
+      message: `Bạn có muốn thêm khách hàng ${form.name.trim()} không?`,
+      confirmText: "Thêm khách hàng",
+    });
+    if (!confirmed) return;
     setCreating(true); setFormError(""); setNotice(""); setError("");
     try {
       await createClient(form);
@@ -50,6 +60,7 @@ async function submitCreate(event) {
   }, []);
 
   const filtered = useMemo(() => clients.filter(client => matchesSearch(search, client.name, client.tax_id, client.id)), [clients, search]);
+  const pager = useTablePagination(filtered, search);
 
   return (
     <section>
@@ -67,10 +78,10 @@ async function submitCreate(event) {
       {notice && <div className="notice success" role="status">{notice}</div>}
       {showCreate && canCreate && <div className="panel">
         <h2>Thêm khách hàng</h2>
-        <form className="g107-form" onSubmit={submitCreate}>
-          <label>Tên khách hàng<input required maxLength={255} value={form.name}
+        <form className="client-create-form" onSubmit={submitCreate}>
+          <label><span>Tên khách hàng<span className="required-marker"> (*)</span></span><input required maxLength={255} value={form.name}
             onChange={e => setForm({ ...form, name: e.target.value })} /></label>
-          <label>Mã số thuế<input required inputMode="numeric" maxLength={14}
+          <label><span>Mã số thuế<span className="required-marker"> (*)</span></span><input required inputMode="numeric" maxLength={14}
             placeholder="0312345678 hoặc 0312345678-001" value={form.tax_id}
             aria-invalid={Boolean(validateTaxId(form.tax_id) && form.tax_id)}
             onChange={e => setForm({ ...form, tax_id: e.target.value })} /></label>
@@ -119,19 +130,19 @@ async function submitCreate(event) {
                 </tr>
               </thead>
               <tbody role="rowgroup">
-                {filtered.map((client, index) => (
+                {pager.items.map((client, index) => (
                   <tr role="row" key={client.id}>
-                    <td role="cell" data-label="STT">{index + 1}</td>
-                    <td role="cell" data-label="Khách hàng"><strong>{client.name}</strong></td>
+                    <td role="cell" data-label="STT">{pager.offset + index + 1}</td>
+                    <td role="cell" data-label="Khách hàng"><strong><ExpandableText>{client.name}</ExpandableText></strong></td>
                     <td role="cell" data-label="Mã số thuế">{client.tax_id}</td>
                     <td role="cell" data-label="Engagement">
                       {client.engagements?.length
-                        ? client.engagements.map((item) => item.engagement_id).join(", ")
+                        ? <ExpandableText>{client.engagements.map((item) => item.engagement_id).join(", ")}</ExpandableText>
                         : "Chưa có phân công"}
                     </td>
                     <td role="cell" data-label="Vai trò được cấp">
                       {client.engagements?.length
-                        ? [...new Set(client.engagements.flatMap((item) => item.my_roles || []))].join(", ")
+                        ? <ExpandableText>{[...new Set(client.engagements.flatMap((item) => item.my_roles || []))].join(", ")}</ExpandableText>
                         : "—"}
                     </td>
                   </tr>
@@ -143,6 +154,13 @@ async function submitCreate(event) {
             </table>
           </div>
         )}
+        {!loading && !error && <TablePagination
+          total={pager.total}
+          offset={pager.offset}
+          limit={pager.limit}
+          onPageChange={pager.setOffset}
+          onPageSizeChange={pager.setLimit}
+        />}
       </div>
     </section>
   );

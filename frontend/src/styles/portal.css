@@ -223,11 +223,65 @@
   margin-bottom: 30px;
 }
 
+.loginform input {
+  width: 100%;
+  height: 54px;
+  margin-top: 10px;
+  padding: 0 16px;
+  border: 1px solid #dbe3ef;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #172b4d;
+}
+
+.loginform input:focus {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 4px #2563eb15;
+  outline: none;
+}
+
+.password-field {
+  position: relative;
+  display: block;
+}
+
+.password-field input {
+  padding-right: 52px;
+}
+
+.loginform .password-field button.password-toggle {
+  position: absolute;
+  top: 10px;
+  right: 5px;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-height: 44px;
+  margin: 5px 0 0;
+  padding: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: #64748b;
+  box-shadow: none;
+}
+
+.loginform .password-field button.password-toggle:hover {
+  transform: none;
+  background: #eaf1fc;
+  box-shadow: none;
+}
+
 .loginform label {
   display: block;
   color: #334155;
   font-size: 14px;
   font-weight: 600;
+}
+
+.required-marker {
+  color: #dc2626;
+  font-weight: 700;
+  white-space: nowrap;
 }
 
 .loginform select {
@@ -271,6 +325,21 @@
 
 .loginform button:active {
   transform: translateY(0);
+}
+
+.loginform button.login-link {
+  min-height: auto;
+  margin-top: 14px;
+  padding: 8px;
+  background: transparent;
+  color: #2563eb;
+  box-shadow: none;
+}
+
+.loginform button.login-link:hover {
+  transform: none;
+  box-shadow: none;
+  text-decoration: underline;
 }
 
 @media (max-width: 900px) {
@@ -392,6 +461,98 @@ nav a.active svg {
 
 .sidebar-profile small {
   font-size: 11px;
+}
+
+.sidebar-collapse {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  color: #dbeafe;
+  background: transparent;
+  border: 1px solid #ffffff24;
+  text-align: left;
+}
+
+.sidebar-collapse:hover {
+  background: #ffffff12;
+}
+
+.sidebar-collapse:focus-visible {
+  outline: 2px solid #93c5fd;
+  outline-offset: 3px;
+}
+
+.shell > aside.sidebar-collapsed {
+  width: 78px;
+  padding-inline: 10px;
+}
+
+.sidebar-collapsed .brand {
+  justify-content: center;
+  padding-inline: 0;
+}
+
+.sidebar-collapsed .sidebar-brand-text,
+.sidebar-collapsed .navlabel,
+.sidebar-collapsed .sidebar-link-label,
+.sidebar-collapsed .sidebar-collapse span {
+  display: none;
+}
+
+.sidebar-collapsed nav a {
+  display: flex;
+  justify-content: center;
+  padding-inline: 8px;
+}
+
+.sidebar-collapsed footer {
+  padding-inline: 0;
+}
+
+.sidebar-collapsed .sidebar-collapse {
+  justify-content: center;
+  padding-inline: 8px;
+}
+
+.sidebar-collapsed + .workspace {
+  min-width: 0;
+}
+
+.table-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-top: 16px;
+  color: #64748b;
+  font-size: 13px;
+}
+
+.table-pagination-controls,
+.table-pagination-controls label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.table-pagination-controls select {
+  min-width: 72px;
+  padding: 7px 9px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: #172b45;
+}
+
+.table-pagination-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 36px;
+  padding: 7px !important;
 }
 
 /* HEADER */

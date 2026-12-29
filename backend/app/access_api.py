@@ -5,7 +5,7 @@
 - `GET /me`: danh tính, role và quyền theo từng engagement để frontend ẩn/hiện menu. Frontend KHÔNG tự quyết
   quyền: backend vẫn kiểm lại ở từng API.
 - `GET /clients`: administrator thấy mọi khách hàng; người khác chỉ thấy khách hàng/engagement được giao.
-- `/admin/...`: administrator tạo engagement, cấp và thu hồi role trong engagement. Role administrator chỉ cấp
+- `/admin/...`: administrator tạo engagement, cấp, cập nhật và thu hồi role trong engagement. Role administrator chỉ cấp
   bằng script `python -m scripts.grant_system_admin` (không có API tự nâng quyền).
 """
 import os
@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -41,7 +41,8 @@ from .models import (
     UserCredential,
     UserAccount,
 )
-from .passwords import verify_password, verify_dummy_password
+from .passwords import hash_password, verify_password, verify_dummy_password
+from .system_audit import notify_active_admins
 router = APIRouter()
 DEV_TOKEN_TTL_MINUTES = 60
 
@@ -62,10 +63,14 @@ class TokenOut(BaseModel):
     access_token: str
     token_type: str = "Bearer"
     expires_in: int
+    password_change_required: bool = False
 
 class PasswordLoginIn(BaseModel):
     username: str = Field(min_length=1, max_length=128)
     password: str = Field(min_length=1, max_length=128)
+
+class PasswordChangeIn(BaseModel):
+    new_password: SecretStr = Field(min_length=12, max_length=128)
 
 class EngagementAccessOut(BaseModel):
     client_id: str
@@ -77,6 +82,7 @@ class EngagementAccessOut(BaseModel):
 
 class MeOut(BaseModel):
     user_id: str
+    display_name: str | None = None
     system_roles: list[str]
     system_permissions: list[str]
     engagements: list[EngagementAccessOut]
@@ -116,6 +122,12 @@ class GrantIn(BaseModel):
     client_id: str
     engagement_id: str
     role: str
+
+
+class GrantUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    role: str = Field(min_length=1, max_length=32)
 
 
 class GrantOut(BaseModel):
@@ -230,7 +242,48 @@ def password_login(
     db.commit()
 
     return TokenOut(
-        access_token=issue_dev_token(username, DEV_TOKEN_TTL_MINUTES, token_version=account.token_version if account else 0),
+        access_token=issue_dev_token(
+            username,
+            DEV_TOKEN_TTL_MINUTES,
+            token_version=account.token_version if account else 0,
+            password_change_required=credential.must_change_password,
+        ),
+        expires_in=DEV_TOKEN_TTL_MINUTES * 60,
+        password_change_required=credential.must_change_password,
+    )
+
+@router.post("/auth/password/change", response_model=TokenOut, tags=["auth"])
+def change_temporary_password(
+    body: PasswordChangeIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+) -> TokenOut:
+    account = db.get(UserAccount, user.name, with_for_update=True)
+    credential = db.get(UserCredential, user.name, with_for_update=True)
+    if account is None or credential is None or not credential.is_active or not account.is_active:
+        raise ApiError("unauthenticated")
+    if not credential.must_change_password:
+        raise ApiError("password_change_not_required")
+
+    new_password = body.new_password.get_secret_value()
+    if verify_password(new_password, credential.password_hash):
+        raise ApiError("password_must_be_different")
+
+    now = datetime.now(timezone.utc)
+    credential.password_hash = hash_password(new_password)
+    credential.must_change_password = False
+    credential.failed_attempts = 0
+    credential.locked_until = None
+    credential.password_changed_at = now
+    account.token_version += 1
+    db.commit()
+
+    return TokenOut(
+        access_token=issue_dev_token(
+            user.name,
+            DEV_TOKEN_TTL_MINUTES,
+            token_version=account.token_version,
+        ),
         expires_in=DEV_TOKEN_TTL_MINUTES * 60,
     )
 
@@ -278,13 +331,20 @@ def dev_token(
     if (account and not account.is_active) or (credential and not credential.is_active):
         raise ApiError("forbidden")
     return TokenOut(
-        access_token=issue_dev_token(user_id, DEV_TOKEN_TTL_MINUTES, token_version=account.token_version if account else 0),
+        access_token=issue_dev_token(
+            user_id,
+            DEV_TOKEN_TTL_MINUTES,
+            token_version=account.token_version if account else 0,
+            password_change_required=credential.must_change_password if credential else False,
+        ),
         expires_in=DEV_TOKEN_TTL_MINUTES * 60,
+        password_change_required=credential.must_change_password if credential else False,
     )
 
 
 @router.get("/me", response_model=MeOut, tags=["auth"])
 def me(db: Session = Depends(get_db), user: User = Depends(current_user)) -> MeOut:
+    account = db.get(UserAccount, user.name)
     names = dict(db.execute(select(Client.id, Client.name).where(
         Client.id.in_(client_ids_with_access(user)))).all()) if user.engagement_roles else {}
     engagements = [
@@ -292,7 +352,8 @@ def me(db: Session = Depends(get_db), user: User = Depends(current_user)) -> MeO
                             permissions=sorted(engagement_permissions(user, c, e)))
         for (c, e), roles in sorted(user.engagement_roles.items())
     ]
-    return MeOut(user_id=user.name, system_roles=sorted(user.system_roles),
+    return MeOut(user_id=user.name, display_name=account.display_name if account else None,
+                 system_roles=sorted(user.system_roles),
                  system_permissions=sorted(system_permissions(user)), engagements=engagements)
 
 
@@ -339,6 +400,13 @@ def create_engagement(body: EngagementIn, response: Response, db: Session = Depe
                       created_by=user.name))
 
     correlation_id = add_audit(db, **audit)
+    client = db.get(Client, body.client_id)
+    notify_active_admins(
+        db,
+        notification_type="engagement_created",
+        title="Đã tạo hồ sơ dịch vụ",
+        message=f"Đã tạo Engagement {code} cho khách hàng {client.name}.",
+    )
     db.commit()
     log_audit(action="engagement_created", outcome="success", entity_type="engagement", entity_id=entity_id,
               correlation_id=correlation_id)
@@ -435,8 +503,77 @@ def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db),
 
     correlation_id = _record_role_change(db, grant, user.name, "role_granted")
     grant_id = grant.id
+    notify_active_admins(
+        db,
+        notification_type="role_granted",
+        title="Đã cấp vai trò",
+        message=f"Đã cấp vai trò {role} cho tài khoản {user_id}.",
+    )
     db.commit()
     _log_role_change(grant_id, "role_granted", correlation_id)
+    response.headers["X-Correlation-ID"] = correlation_id
+    db.refresh(grant)
+    return _grant_out(grant)
+
+
+@router.patch("/admin/engagement-roles/{grant_id}", response_model=GrantOut, tags=["admin"])
+def update_role(grant_id: int, body: GrantUpdate, response: Response,
+                db: Session = Depends(get_db), user: User = Depends(current_user)):
+    try:
+        require_system(user, ROLE_GRANT)
+    except ApiError as exc:
+        target = db.get(UserEngagementRole, grant_id)
+        if target is None:
+            reject_unrecorded(exc, action="role_updated", entity_type="user_engagement_role")
+        reject_with_audit(
+            db, exc, client_id=target.client_id, entity_type="user_engagement_role",
+            entity_id=str(target.id), action="role_updated", actor=user.name,
+            data=_role_change_data(target.user_id, target.engagement_id, target.role),
+        )
+
+    grant = db.get(UserEngagementRole, grant_id, with_for_update=True)
+    if grant is None or grant.revoked_at is not None:
+        raise ApiError("not_found")
+    if grant.user_id == user.name:
+        reject_with_audit(
+            db, ApiError("forbidden"), client_id=grant.client_id, entity_type="user_engagement_role",
+            entity_id=str(grant.id), action="role_updated", actor=user.name,
+            data=_role_change_data(grant.user_id, grant.engagement_id, grant.role),
+        )
+    if body.role not in ENGAGEMENT_ROLES:
+        reject_with_audit(
+            db, ApiError("invalid_role"), client_id=grant.client_id, entity_type="user_engagement_role",
+            entity_id=str(grant.id), action="role_updated", actor=user.name,
+            data=_role_change_data(grant.user_id, grant.engagement_id, grant.role),
+        )
+    if grant.role == body.role:
+        return _grant_out(grant)
+
+    previous_role = grant.role
+    grant.role = body.role
+    correlation_id = add_audit(
+        db,
+        client_id=grant.client_id,
+        entity_type="user_engagement_role",
+        entity_id=str(grant.id),
+        action="role_updated",
+        actor=user.name,
+        data={
+            "user_id": grant.user_id,
+            "engagement_id": grant.engagement_id,
+            "previous_role": previous_role,
+            "role": grant.role,
+            "active": True,
+        },
+    )
+    notify_active_admins(
+        db,
+        notification_type="role_updated",
+        title="Đã cập nhật vai trò",
+        message=f"Đã đổi vai trò của tài khoản {grant.user_id} thành {grant.role}.",
+    )
+    db.commit()
+    _log_role_change(grant.id, "role_updated", correlation_id)
     response.headers["X-Correlation-ID"] = correlation_id
     db.refresh(grant)
     return _grant_out(grant)
@@ -459,6 +596,12 @@ def revoke_role(grant_id: int, db: Session = Depends(get_db), user: User = Depen
         raise ApiError("not_found")
     grant.revoked_at = datetime.now(timezone.utc)
     correlation_id = _record_role_change(db, grant, user.name, "role_revoked")
+    notify_active_admins(
+        db,
+        notification_type="role_revoked",
+        title="Đã thu hồi vai trò",
+        message=f"Đã thu hồi vai trò {grant.role} của tài khoản {grant.user_id}.",
+    )
     db.commit()
     _log_role_change(grant_id, "role_revoked", correlation_id)
     return Response(status_code=204, headers={"X-Correlation-ID": correlation_id})

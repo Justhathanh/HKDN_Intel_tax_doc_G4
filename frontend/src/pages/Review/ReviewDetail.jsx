@@ -1,5 +1,6 @@
 
 import React, { useEffect, useState } from "react";
+import { useConfirm } from "../../components/ConfirmationProvider";
 
 import {
   getDocumentReview,
@@ -248,11 +249,12 @@ function FieldEditor({
       </label>
 
       <label>
-        Lý do chỉnh sửa
+        <span>Lý do chỉnh sửa<span className="required-marker"> (*)</span></span>
         <textarea
           value={reason}
           maxLength={1000}
           disabled={disabled}
+          required
           placeholder="Nhập lý do..."
           onChange={(event) =>
             setReason(event.target.value)
@@ -315,6 +317,7 @@ export default function ReviewDetail({
   onClose,
   onUpdated,
 }) {
+  const confirmAction = useConfirm();
   const documentId = document.document_id;
 
   const [detail, setDetail] = useState(null);
@@ -373,6 +376,12 @@ export default function ReviewDetail({
 
   async function handleSave(fieldId, value, reason) {
     if (busy || !reason.trim()) return false;
+    const confirmed = await confirmAction({
+      title: "Xác nhận cập nhật dữ liệu",
+      message: "Lưu giá trị chỉnh sửa và cập nhật kết quả kiểm tra cho chứng từ này?",
+      confirmText: "Lưu chỉnh sửa",
+    });
+    if (!confirmed) return false;
 
     setBusy(true);
     setError("");
@@ -420,9 +429,12 @@ export default function ReviewDetail({
       return;
     }
 
-    if (!window.confirm("Xác nhận gửi kết quả kiểm duyệt?")) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: "Xác nhận gửi kết quả kiểm duyệt",
+      message: "Bạn có chắc muốn gửi kết quả kiểm duyệt này không?",
+      confirmText: "Gửi kết quả",
+    });
+    if (!confirmed) return;
 
     setBusy(true);
     setError("");
@@ -643,11 +655,12 @@ export default function ReviewDetail({
               <h3>Kết quả kiểm duyệt</h3>
 
               <label>
-                Ghi chú / Lý do xử lý
+                <span>Ghi chú / Lý do xử lý<span className="required-marker"> (*)</span></span>
                 <textarea
                   value={note}
                   maxLength={2000}
                   disabled={busy}
+                  required
                   onChange={(event) =>
                     setNote(event.target.value)
                   }

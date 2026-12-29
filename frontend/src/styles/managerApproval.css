@@ -12,6 +12,8 @@
 .manager-approval-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .manager-approval-table th, .manager-approval-table td { padding: 0.75rem; border-bottom: 1px solid var(--border-color, #e2e8f0); text-align: left; vertical-align: top; }
 .manager-approval-table td small { display: block; margin-top: 0.25rem; overflow-wrap: anywhere; color: var(--muted, #64748b); }
+.trash-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.trash-actions .danger { background: #b91c1c; }
 .manager-error { color: #b91c1c !important; }
 .manager-warning { color: #a16207 !important; }
 .manager-eligible { color: #15803d; font-weight: 600; }

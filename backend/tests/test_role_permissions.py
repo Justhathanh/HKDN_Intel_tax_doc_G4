@@ -147,6 +147,10 @@ def test_admin_account_and_system_audit_routes_are_admin_only(api, world):
     assert users.status_code == 200 and any(x["user_id"] == "managed-user-1" for x in users.json()["items"])
     audit = api.get("/admin/system-audit", headers=admin)
     assert audit.status_code == 200
+    audit_page = api.get("/admin/system-audit?limit=1&offset=0&include_total=true", headers=admin)
+    assert audit_page.status_code == 200
+    assert audit_page.json()["total"] >= 1
+    assert len(audit_page.json()["items"]) == 1
 
 def test_administrator_does_not_see_document_content_by_default(api, world):
     w = world
@@ -312,6 +316,10 @@ def test_client_created_audit(api, world):
         headers=bearer(ADMIN),
     )
     assert response.status_code == 201, response.text
+    notifications = api.get("/admin/notifications", headers=bearer(ADMIN))
+    assert notifications.status_code == 200
+    assert any(item["notification_type"] == "client_created"
+               for item in notifications.json()["items"])
     client_id = response.json()["id"]
     correlation_id = response.headers["X-Correlation-ID"]
     assert str(UUID(correlation_id)) == correlation_id

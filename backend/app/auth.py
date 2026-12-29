@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import Depends
+from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -105,14 +105,26 @@ def verify_token(token: str) -> str:
     return _verify_token_claims(token)[0]
 
 
-def issue_dev_token(user_id: str, ttl_minutes: int = 60, *, token_version: int = 0) -> str:
+def issue_dev_token(
+    user_id: str,
+    ttl_minutes: int = 60,
+    *,
+    token_version: int = 0,
+    password_change_required: bool = False,
+) -> str:
     """Ký token HS256 cho môi trường phát triển/test. Không dùng khi đã cấu hình AUTH_JWKS_URL."""
     secret = _dev_secret()
     if secret is None or os.getenv("AUTH_JWKS_URL"):
         raise RuntimeError("Chưa cấu hình AUTH_JWT_SECRET (>= 32 ký tự) cho môi trường phát triển")
     now = datetime.now(timezone.utc)
-    return jwt.encode({"sub": user_id, "iss": _issuer(), "aud": _audience(), "iat": now,
-                       "account_version": token_version, "exp": now + timedelta(minutes=ttl_minutes)}, secret, algorithm="HS256")
+    claims = {"sub": user_id, "iss": _issuer(), "aud": _audience(), "iat": now,
+              "account_version": token_version, "exp": now + timedelta(minutes=ttl_minutes)}
+    if password_change_required:
+        claims["password_change_required"] = True
+    user_claim = _user_claim()
+    if user_claim != "sub":
+        claims[user_claim] = user_id
+    return jwt.encode(claims, secret, algorithm="HS256")
 
 
 @dataclass
@@ -163,7 +175,7 @@ def load_user(db: Session, user_id: str) -> User:
 _bearer = HTTPBearer(auto_error=False, description="Access token (JWT). Môi trường dev lấy ở POST /auth/dev-token.")
 
 
-def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
+def current_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
                  db: Session = Depends(get_db)) -> User:
     if credentials is None or credentials.scheme.lower() != "bearer" or not credentials.credentials.strip():
         raise ApiError("unauthenticated")
@@ -181,6 +193,8 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(_bea
                 raise ApiError("unauthenticated")
         elif claims.get("account_version", 0) != account.token_version:
             raise ApiError("unauthenticated")
+    if claims.get("password_change_required") is True and request.url.path != "/auth/password/change":
+        raise ApiError("password_change_required")
     return load_user(db, user_id)
 
 

@@ -47,19 +47,13 @@ function AdminDashboardOverview() {
           <p>Thống kê vận hành toàn hệ thống</p>
           <span>Chỉ hiển thị dữ liệu tổng hợp.</span>
         </div>
-      </div>
-
-      <div className="panel">
-        <div className="toolbar">
-          <span>Nguồn dữ liệu: Backend API</span>
-          <button
-            className="secondary"
-            disabled={loading}
-            onClick={() => setRefresh(v => v + 1)}
-          >
-            Làm mới dữ liệu
-          </button>
-        </div>
+        <button
+          className="secondary"
+          disabled={loading}
+          onClick={() => setRefresh(v => v + 1)}
+        >
+          Làm mới dữ liệu
+        </button>
       </div>
 
       {loading && <div className="notice">Đang tải thống kê...</div>}
@@ -72,7 +66,6 @@ function AdminDashboardOverview() {
               <div className="panel stat" key={label}>
                 <p>{label}</p>
                 <strong>{value ?? "—"}</strong>
-                <small>Dữ liệu thực từ Backend</small>
               </div>
             ))}
           </div>

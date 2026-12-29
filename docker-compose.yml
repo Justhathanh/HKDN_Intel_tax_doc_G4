@@ -39,6 +39,10 @@ services:
       AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Dat AUTH_JWT_SECRET (>= 32 ky tu) trong file .env o thu muc goc}
       AUTH_DEV_LOGIN: ${AUTH_DEV_LOGIN:-1}
       AUTH_DEV_USERS: ${AUTH_DEV_USERS:-}
+      SMTP_HOST: ${SMTP_HOST:-smtp.gmail.com}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_APP_PASSWORD: ${SMTP_APP_PASSWORD:-}
     volumes: [originals:/data/originals]
     ports: ["8000:8000"]
     depends_on:

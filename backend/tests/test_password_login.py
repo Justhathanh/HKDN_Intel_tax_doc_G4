@@ -35,6 +35,7 @@ def world(api):
 def test_correct_password_returns_token_for_that_user(api, world):
     r = _login(api, "req-a")
     assert r.status_code == 200 and r.json()["token_type"] == "Bearer"
+    assert r.json()["password_change_required"] is False
     me = api.get("/me", headers={"Authorization": f"Bearer {r.json()['access_token']}"}).json()
     assert me["user_id"] == "req-a" and me["engagements"][0]["roles"] == ["requester"]
 
@@ -51,6 +52,31 @@ def test_account_locks_after_five_failures(api, world):
         assert _login(api, "rev-a", "Sai-mat-khau-2026").status_code == 401
     assert _err(_login(api, "rev-a")) == (401, "invalid_credentials")  # đúng mật khẩu vẫn bị chặn khi đang khóa
     assert _login(api, "req-a").status_code == 200  # tài khoản khác không bị ảnh hưởng
+
+
+def test_admin_deactivation_blocks_login_and_revokes_existing_session(api, world):
+    admin = bearer(ADMIN)
+    login = _login(api, "req-a")
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    locked = api.patch(
+        "/admin/users/req-a/status",
+        headers=admin,
+        json={"is_active": False},
+    )
+
+    assert locked.status_code == 200
+    assert locked.json()["is_active"] is False
+    assert _err(_login(api, "req-a")) == (401, "invalid_credentials")
+    assert api.get("/me", headers=headers).status_code == 401
+
+    unlocked = api.patch(
+        "/admin/users/req-a/status",
+        headers=admin,
+        json={"is_active": True},
+    )
+    assert unlocked.status_code == 200
+    assert _login(api, "req-a").status_code == 200
 
 
 def test_success_resets_failed_attempts(api, world):

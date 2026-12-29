@@ -109,13 +109,22 @@ ADMIN_ROUTES = {
     ("GET", "/admin/settings/audit"),
     ("PATCH", "/admin/settings/{key}"),
     ("POST", "/clients"), ("POST", "/admin/engagements"), ("GET", "/admin/engagement-roles"),
-    ("POST", "/admin/engagement-roles"), ("DELETE", "/admin/engagement-roles/{grant_id}"),
+    ("POST", "/admin/engagement-roles"), ("PATCH", "/admin/engagement-roles/{grant_id}"),
+    ("DELETE", "/admin/engagement-roles/{grant_id}"),
     # G4T-107: quản lý tài khoản và nhật ký quản trị hệ thống
     ("GET", "/admin/users"),
     ("POST", "/admin/users"),
     ("PATCH", "/admin/users/{user_id}"),
     ("PATCH", "/admin/users/{user_id}/status"),
+    ("DELETE", "/admin/users/{user_id}"),
     ("GET", "/admin/system-audit"),
+    ("GET", "/admin/notifications"),
+    ("GET", "/admin/notifications/count"),
+    ("POST", "/admin/notifications/read-all"),
+    ("POST", "/tax-intelligence/rule-versions"),
+    ("DELETE", "/trash/submissions/{submission_id}/permanent"),
+    ("POST", "/trash/users/{user_id}/restore"),
+    ("DELETE", "/trash/users/{user_id}/permanent"),
 }
 # API không trả dữ liệu của một khách hàng cụ thể, hoặc tự lọc theo quyền. Lý do ghi bên cạnh.
 NO_TENANT_ROUTES = {
@@ -132,6 +141,22 @@ NO_TENANT_ROUTES = {
     ("GET", "/exports"): "tự giới hạn theo engagement và người tạo Export Job",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
     ("GET", "/approvals/pending"): "chỉ engagement người gọi có quyền duyệt; test ở test_reject_resubmit.py",
+    ("GET", "/admin/notifications"): "chỉ thông báo của admin đang đăng nhập; test ở test_password_reset.py",
+    ("GET", "/admin/notifications/count"): "chỉ số thông báo của admin đang đăng nhập; test ở test_password_reset.py",
+    ("POST", "/auth/password-reset/requests"): "yêu cầu chỉ nhắm tới tài khoản được nhập; test ở test_password_reset.py",
+    ("POST", "/auth/password-reset/confirm"): "token đặt lại mật khẩu dùng một lần; test ở test_password_reset.py",
+    ("POST", "/auth/password/change"): "chỉ đổi mật khẩu của principal hiện tại; test ở test_password_reset.py",
+    ("GET", "/tax-intelligence/scopes"): "chỉ trả batch trong các engagement hiện được cấp cho user",
+    ("GET", "/tax-intelligence/rule-versions"): "các phiên bản quy tắc dùng chung; quyền quản trị ghi được kiểm tra riêng",
+    ("GET", "/tax-intelligence/reconciliations"): "chỉ trả báo cáo trong phạm vi engagement hiện được cấp cho user",
+    ("GET", "/trash"): "admin xem tất cả; user chỉ xem upload họ xóa trong engagement còn quyền",
+}
+# Route có ID cần được phân quyền riêng; test nghiệp vụ tương ứng xác minh cách ly và quyền truy cập.
+SCOPED_ROUTES_TESTED_ELSEWHERE = {
+    ("GET", "/tax-intelligence/reconciliations/{report_id}"),
+    ("GET", "/tax-intelligence/reconciliations/{report_id}/evidence"),
+    ("POST", "/tax-intelligence/reconciliations"),
+    ("POST", "/trash/submissions/{submission_id}/restore"),
 }
 NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
                   "submission_id": None, "document_id": None}
@@ -174,7 +199,8 @@ def _app_routes() -> set[tuple[str, str]]:
 
 def test_every_route_is_classified():
     """API mới phải được xếp vào một nhóm ở trên (và có test phân quyền) trước khi merge."""
-    classified = set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES | set(NO_TENANT_ROUTES)
+    classified = (set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES |
+                  set(NO_TENANT_ROUTES) | SCOPED_ROUTES_TESTED_ELSEWHERE)
     missing = _app_routes() - classified
     assert not missing, f"API chưa có kiểm tra phân quyền: {sorted(missing)}"
     extra = classified - _app_routes()
