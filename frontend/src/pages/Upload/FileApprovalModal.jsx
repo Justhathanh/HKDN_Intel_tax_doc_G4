@@ -14,6 +14,7 @@ import {
   shouldPollInspection,
 } from "./inspectionEligibility.js";
 import { prepareOriginalPreview } from "./originalPreview.js";
+import { resolveFieldLabel } from "../../constants/fieldLabels.js";
 
 const labels = {
   tax_invoice: "Hóa đơn GTGT", sales_invoice: "Hóa đơn bán hàng",
@@ -559,7 +560,7 @@ export default function FileApprovalModal({
                   <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Trường dữ liệu</th><th role="columnheader" scope="col">Giá trị trích xuất</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Độ tin cậy</th></tr></thead>
                   <tbody role="rowgroup">{detail.fields.map((field) => (
                     <tr role="row" key={field.id}>
-                      <td role="cell" data-label="Trường dữ liệu"><code>{field.field_name}</code></td>
+                      <td role="cell" data-label="Trường dữ liệu"><code title={field.field_name}>{resolveFieldLabel(field.field_name)}</code></td>
                       <td role="cell" data-label="Giá trị trích xuất" className="g97-wrap">{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</td>
                       <td role="cell" data-label="Trạng thái">{label(field.field_status)}</td>
                       <td role="cell" data-label="Độ tin cậy">{field.confidence == null ? "—" : (field.confidence * 100).toFixed(1) + "%"}</td>
@@ -655,7 +656,7 @@ $1{selectedState?.unavailable && <p role="alert" className="g97-error">{selected
                                   else delete next[field.field_name];
                                   return next;
                                 })} />
-                              <code>{field.field_name}</code>
+                            <code title={field.field_name}>{resolveFieldLabel(field.field_name)}</code>
                             </label>
                             {Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name) && (
                               <input value={fieldIssues[field.field_name]} maxLength={500}
