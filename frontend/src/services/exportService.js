@@ -1,10 +1,15 @@
 import { API_BASE, ApiError, apiRequest } from "./api";
 import { clearSession, getAccessToken } from "../auth/oidc";
 
-export function createExport(batchId, format = "csv") {
+export function createExport(batchId, format = "csv", options = {}) {
   return apiRequest("/exports", {
     method: "POST",
-    body: JSON.stringify({ batch_id: batchId, format }),
+    body: JSON.stringify({
+      batch_id: batchId,
+      format,
+      spreadsheet_id: options.spreadsheetId || null,
+      sheet_name: options.sheetName || undefined,
+    }),
   });
 }
 

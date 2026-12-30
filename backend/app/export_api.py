@@ -1,17 +1,16 @@
-"""API export hồ sơ đã được Manager duyệt (epic G4T-60, phần backend của Sprint 4).
+"""API export hồ sơ đã được Manager duyệt (epic G4T-60, phần backend của Sprint 4; mở rộng G4T-114 Sprint 6).
 
 - Chỉ người có `export.create` trong đúng engagement của lô mới export được. Không có role trong engagement -> 404;
   có role nhưng thiếu quyền -> 403 (ghi audit `denied`). Phạm vi lấy từ lô trong database, không từ request.
 - Cổng duyệt: chỉ hồ sơ `APPROVED` (G4T-33) được đưa vào file. Không có bước tự export sau khi Reviewer gửi.
-  * Chỉ định `document_ids`: mọi hồ sơ phải thuộc lô (không thì 404) và đã APPROVED (không thì 409
+  - Chỉ định `document_ids`: mọi hồ sơ phải thuộc lô (không thì 404) và đã APPROVED (không thì 409
     `export_not_allowed`, kèm danh sách lý do trong audit).
-  * Không chỉ định: lấy mọi hồ sơ APPROVED của lô, hồ sơ còn lại ghi vào `excluded` kèm lý do.
-- Định dạng: `csv` và `json`. CSV chống CSV injection (ô bắt đầu bằng = + - @ tab, CR được thêm dấu `'`); MST và số
-  hóa đơn luôn là chuỗi, không mất số 0 đầu. JSON kèm provenance (sha256 file gốc, lần trích xuất, người duyệt).
-  PDF report để ticket sau.
-- Mỗi lần export lưu manifest (engagement, lô, hồ sơ, hồ sơ bị loại, người export, thời gian, định dạng, checksum)
-  vào `export_jobs`. Audit: `export_requested`, `export_completed`, `export_failed`, `export_downloaded`.
-- Giá trị xuất là giá trị hiệu lực: giá trị Reviewer sửa nếu có, không thì giá trị đã chuẩn hóa.
+- Không chỉ định: lấy mọi hồ sơ APPROVED của lô, hồ sơ còn lại ghi vào `excluded` kèm lý do.
+- Định dạng: `csv`, `json` và `google_sheets`. CSV chống CSV injection; MST và số hóa đơn luôn là chuỗi.
+  JSON tách `page_text` thành section riêng. Google Sheets đồng bộ idempotent qua adapter `google_sheets.py`.
+- Mỗi lần export lưu manifest (engagement, lô, hồ sơ, hồ sơ bị loại, người export, thời gian, định dạng, checksum,
+  target_url, reconciliation) vào `export_jobs`. Audit: `export_requested`, `export_completed`, `export_failed`,
+  `export_downloaded`.
 """
 import csv
 import hashlib
@@ -34,6 +33,7 @@ from .authz import DOCUMENT_READ, EXPORT_CREATE, batch_for, engagement_permissio
 from .db import get_db
 from .domain_models import ApprovalRecord, ExportJob
 from .errors import ApiError
+from .google_sheets import DEFAULT_DATA_TAB, DEFAULT_PAGE_TEXT_TAB, export_to_google_sheets
 from .models import Batch, Document, Submission
 from .review_api import _iso
 from .storage import OriginalExists
@@ -52,7 +52,9 @@ class ExportIn(BaseModel):
     batch_id: str = Field(min_length=1, max_length=36)
     document_ids: list[str] | None = Field(default=None, max_length=500,
                                            description="null = mọi hồ sơ APPROVED trong lô")
-    format: Literal["csv", "json"] = "csv"
+    format: Literal["csv", "json", "google_sheets"] = "csv"
+    spreadsheet_id: str | None = Field(default=None, description="Bỏ trống để tạo Spreadsheet mới")
+    sheet_name: str = Field(default=DEFAULT_DATA_TAB, max_length=100)
 
 
 class ExcludedOut(BaseModel):
@@ -74,6 +76,8 @@ class ExportOut(BaseModel):
     created_at: str | None
     finished_at: str | None
     error_message: str | None
+    target_url: str | None = None
+    reconciliation: dict | None = None
 
 
 def _now() -> datetime:
@@ -92,6 +96,24 @@ def _approval(db: Session, doc: Document) -> ApprovalRecord | None:
     return db.scalars(select(ApprovalRecord).where(ApprovalRecord.document_id == doc.id,
                                                    ApprovalRecord.decision == "approved")
                       .order_by(ApprovalRecord.decided_at.desc(), ApprovalRecord.id.desc()).limit(1)).first()
+
+
+def _split_page_text(docs_rows: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Tách page_text khỏi dữ liệu trường (fields) để xuất riêng theo từng định dạng."""
+    clean_rows, page_text_rows = [], []
+    for r in docs_rows:
+        fields = {}
+        for k, v in r["fields"].items():
+            if k == "page_text" or k.startswith("page_text_"):
+                page_text_rows.append({
+                    "document_id": r["meta"]["document_id"],
+                    "page_number": k.replace("page_text_", "") if "_" in k else "1",
+                    "page_text": "" if v is None else str(v),
+                })
+            else:
+                fields[k] = v
+        clean_rows.append({**r, "fields": fields})
+    return clean_rows, page_text_rows
 
 
 def _rows(db: Session, batch: Batch, docs: list[Document]) -> tuple[list[str], list[dict]]:
@@ -125,11 +147,16 @@ def render_csv(field_names: list[str], rows: list[dict]) -> bytes:
     return ("\ufeff" + out.getvalue()).encode("utf-8")  # BOM để Excel đọc đúng tiếng Việt
 
 
-def render_json(manifest: dict, rows: list[dict]) -> bytes:
+def render_json(manifest: dict, rows: list[dict], page_text_rows: list[dict] | None = None) -> bytes:
     documents = [{**row["meta"], "approval_status": review.APPROVED,
                   "fields": {k: (None if v is None else str(v)) for k, v in sorted(row["fields"].items())},
                   "corrected_fields": row["corrected"]} for row in rows]
-    return json.dumps({"manifest": manifest, "documents": documents}, ensure_ascii=False, indent=2).encode("utf-8")
+    payload = {
+        "manifest": manifest,
+        "documents": documents,
+        "page_text": page_text_rows or [],
+    }
+    return json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
 
 
 def _store_export(client_id: str, data: bytes) -> tuple[str, str]:
@@ -137,7 +164,6 @@ def _store_export(client_id: str, data: bytes) -> tuple[str, str]:
 
     digest = hashlib.sha256(data).hexdigest()
     try:
-        # Kho ghi một lần chỉ nhận khóa <client_id>/<sha256> (G4T-36/37): file export cũng định danh theo mã băm nội dung.
         key = store.put(client_id, digest, data)
     except OriginalExists as exc:  # cùng nội dung -> cùng file, dùng lại
         key = str(exc)
@@ -146,12 +172,23 @@ def _store_export(client_id: str, data: bytes) -> tuple[str, str]:
 
 def _out(job: ExportJob) -> ExportOut:
     manifest = job.manifest or {}
-    return ExportOut(id=job.id, client_id=job.client_id, engagement_id=job.engagement_id, batch_id=job.batch_id,
-                     format=job.export_format, status=job.status, requested_by=job.requested_by,
-                     document_ids=manifest.get("document_ids", []),
-                     excluded=[ExcludedOut(**e) for e in manifest.get("excluded", [])], checksum=job.checksum,
-                     created_at=_iso(job.created_at), finished_at=_iso(job.finished_at),
-                     error_message=job.error_message)
+    return ExportOut(
+        id=job.id,
+        client_id=job.client_id,
+        engagement_id=job.engagement_id,
+        batch_id=job.batch_id,
+        format=job.export_format,
+        status=job.status,
+        requested_by=job.requested_by,
+        document_ids=manifest.get("document_ids", []),
+        excluded=[ExcludedOut(**e) for e in manifest.get("excluded", [])],
+        checksum=job.checksum,
+        created_at=_iso(job.created_at),
+        finished_at=_iso(job.finished_at),
+        error_message=job.error_message,
+        target_url=manifest.get("target_url"),
+        reconciliation=manifest.get("reconciliation"),
+    )
 
 
 def _deny(db: Session, exc: ApiError, batch: Batch, user: User, data: dict | None = None):
@@ -162,7 +199,6 @@ def _deny(db: Session, exc: ApiError, batch: Batch, user: User, data: dict | Non
 
 def _select_documents(db: Session, batch: Batch, user: User, body: ExportIn) -> tuple[list[Document], list[dict]]:
     docs = _batch_documents(db, batch)
-    # Requester chỉ được export các hồ sơ do chính mình gửi trong batch; Manager có thể export toàn engagement.
     perms = engagement_permissions(user, batch.client_id, batch.engagement_id)
     if DOCUMENT_READ not in perms:
         own_ids = set(db.scalars(
@@ -223,7 +259,7 @@ def list_exports(batch_id: str | None = None, limit: int = Query(50, ge=1, le=20
 
 @router.post("/exports", response_model=ExportOut, status_code=201)
 def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = Depends(current_user)):
-    """Tạo export cho một lô (cả lô hoặc tập hồ sơ đã duyệt). File được tạo ngay và tải qua /exports/{id}/download."""
+    """Tạo export cho một lô (csv, json, hoặc đồng bộ trực tiếp google_sheets)."""
     batch, perms = batch_for(db, user, body.batch_id)
     if EXPORT_CREATE not in perms:
         _deny(db, ApiError("forbidden"), batch, user)
@@ -245,16 +281,47 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
                 "requested_by": user.name, "requested_at": _iso(_now()),
                 "document_ids": [d.id for d in included], "excluded": excluded,
                 "documents": [{"document_id": d.id, "file_sha256": d.sha256} for d in included]}
+    extra_manifest = {}
     try:
-        names, rows = _rows(db, batch, included)
-        data = render_csv(names, rows) if body.format == "csv" else render_json(manifest, rows)
-        job.storage_key, job.checksum = _store_export(batch.client_id, data)
-        job.status, action = "completed", "export_completed"
+        names, raw_rows = _rows(db, batch, included)
+        clean_rows, page_text_rows = _split_page_text(raw_rows)
+        clean_names = sorted({k for r in clean_rows for k in r["fields"].keys()})
+        if body.format == "google_sheets":
+            result = export_to_google_sheets(
+                title=f"THTAX-Export-{batch.id}-{job.id[:8]}",
+                meta_columns=META_COLUMNS,
+                field_names=clean_names,
+                rows=clean_rows,
+                page_text_rows=page_text_rows,
+                spreadsheet_id=body.spreadsheet_id,
+                sheet_name=body.sheet_name or DEFAULT_DATA_TAB,
+                page_text_tab=DEFAULT_PAGE_TEXT_TAB,
+                rejected=excluded,
+            )
+            extra_manifest = {
+                "target_url": result["spreadsheet_url"],
+                "spreadsheet_id": result["spreadsheet_id"],
+                "sheet_name": result["sheet_name"],
+                "page_text_tab": result["page_text_tab"],
+                "reconciliation": result["reconciliation"],
+            }
+            job.checksum = hashlib.sha256(
+                json.dumps(result, sort_keys=True, ensure_ascii=False).encode("utf-8")
+            ).hexdigest()
+            job.status, action = "completed", "export_completed"
+        elif body.format == "csv":
+            data = render_csv(names, raw_rows)
+            job.storage_key, job.checksum = _store_export(batch.client_id, data)
+            job.status, action = "completed", "export_completed"
+        else:
+            data = render_json(manifest, clean_rows, page_text_rows)
+            job.storage_key, job.checksum = _store_export(batch.client_id, data)
+            job.status, action = "completed", "export_completed"
     except Exception as exc:  # noqa: BLE001 - ghi nhận thất bại thay vì trả 500 không dấu vết
         logger.warning("export_failed export_id=%s error=%s", job.id, type(exc).__name__)
         job.status, job.error_message, action = "failed", "export_render_failed", "export_failed"
     job.finished_at = _now()
-    job.manifest = {**manifest, "checksum_sha256": job.checksum}
+    job.manifest = {**manifest, **extra_manifest, "checksum_sha256": job.checksum}
     add_audit(db, client_id=batch.client_id, entity_type="export_job", entity_id=job.id, action=action,
               actor=user.name, outcome="success" if job.status == "completed" else "failure", correlation_id=cid,
               data={"checksum": job.checksum, "documents": len(included)})
@@ -274,7 +341,6 @@ def _export_for(db: Session, user: User, export_id: str) -> ExportJob:
     if EXPORT_CREATE not in perms:
         reject_with_audit(db, ApiError("forbidden"), client_id=job.client_id, entity_type="export_job",
                           entity_id=job.id, action="export_downloaded", actor=user.name)
-    # Requester chỉ được xem/tải Export Job do chính mình tạo; Manager được xem toàn engagement.
     if DOCUMENT_READ not in perms and job.requested_by != user.name:
         raise ApiError("not_found")
     return job

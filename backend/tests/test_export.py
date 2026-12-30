@@ -191,3 +191,57 @@ def test_render_failure_is_recorded(api, world, monkeypatch):
 def test_safe_cell():
     assert [export_api.safe_cell(v) for v in ("=1+1", "+84", "-5", "@a", "\tx", "0101", None, "ABC")] == \
         ["'=1+1", "'+84", "'-5", "'@a", "'\tx", "0101", "", "ABC"]
+def test_google_sheets_mock_export_and_reconciliation(api, world, monkeypatch):
+    """Kiểm tra xuất Google Sheets ở chế độ mock: có target_url, reconciliation và không thiếu chứng từ."""
+    monkeypatch.setenv("GOOGLE_SHEETS_MOCK", "1")
+    _approve(api, world["batch_a1"])
+
+    r = _export(api, world["batch_a1"], format="google_sheets", sheet_name="approved_docs")
+    assert r.status_code == 201, r.text
+    body = r.json()
+    assert body["status"] == "completed"
+    assert body["format"] == "google_sheets"
+    assert body["target_url"] and "docs.google.com/spreadsheets/d/" in body["target_url"]
+
+    recon = body["reconciliation"]
+    assert recon is not None
+    assert recon["expected_count"] == len(body["document_ids"])
+    assert recon["written_count"] == len(body["document_ids"])
+    assert recon["missing"] == []
+    assert recon["mismatch"] is False
+
+    assert _audits(body["id"], "export_completed")[-1].after_data["outcome"] == "success"
+
+
+def test_split_page_text_separates_from_fields():
+    """Đảm bảo page_text được tách khỏi dữ liệu trường (fields) khi xuất."""
+    sample_rows = [
+        {
+            "meta": {"document_id": "doc-1"},
+            "fields": {
+                "invoice_number": "0000123",
+                "page_text": "Noi dung trang 1",
+                "page_text_2": "Noi dung trang 2",
+            },
+            "corrected": [],
+        }
+    ]
+    clean_rows, page_text_rows = export_api._split_page_text(sample_rows)
+    assert "page_text" not in clean_rows[0]["fields"]
+    assert "page_text_2" not in clean_rows[0]["fields"]
+    assert clean_rows[0]["fields"]["invoice_number"] == "0000123"
+    assert len(page_text_rows) == 2
+    assert {p["page_text"] for p in page_text_rows} == {"Noi dung trang 1", "Noi dung trang 2"}
+
+
+def test_json_export_contains_separate_page_text_section(api, world):
+    """Xuất JSON phải có section `page_text` tách riêng ở cấp root."""
+    _approve(api, world["batch_a1"], [world["doc_req_a"]])
+    r = _export(api, world["batch_a1"], document_ids=[world["doc_req_a"]], format="json")
+    assert r.status_code == 201, r.text
+    data = json.loads(api.get(f"/exports/{r.json()['id']}/download", headers=bearer("req-a")).content)
+    assert "manifest" in data
+    assert "documents" in data
+    assert "page_text" in data
+    assert isinstance(data["page_text"], list)
+    
