@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { buildApproval, canApprove, describeExcluded } from "../src/pages/Approval/approvalRequest.js";
+import { roleMenus } from "../src/auth/permissions.js";
 import { changeLabel, collisionText, documentTypeLabel, isNote, reasonLabel, reviewStatusLabel, withCurrent }
   from "../src/pages/Review/workflowLabels.js";
 
@@ -53,4 +54,10 @@ test("chứng từ trùng ngoài phạm vi không lộ thông tin", () => {
 test("bộ lọc giữ giá trị đang chọn khi queue mới không có", () => {
   assert.deepEqual(withCurrent(["b"], "a"), ["a", "b"]);
   assert.deepEqual(withCurrent(["a"], ""), ["a"]);
+});
+
+test("Admin không có màn Reviewer, Manager hay chứng từ", () => {
+  for (const page of ["review", "approval", "documents", "upload", "exports", "jobs"]) {
+    assert.equal(roleMenus.administrator.includes(page), false, page);
+  }
 });
