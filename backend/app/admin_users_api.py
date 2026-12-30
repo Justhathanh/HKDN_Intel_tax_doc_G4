@@ -217,11 +217,11 @@ def create_user(body: UserCreate, response: Response, db: Session = Depends(get_
     uid = raw_uid.lower()
     # Reject any caller-chosen credential in every auth mode, including password mode.
     if body.password is not None:
-        _deny(db, user.name, "-", action, "credential_operator_only")
+        _deny(db, user.name, uid, action, "credential_operator_only")
     # Preserve existing principal IDs exactly, but do not introduce a case-only alias.
     ids = _known_ids()
     if db.scalar(select(ids.c.user_id).where(func.lower(ids.c.user_id) == uid).limit(1)) is not None:
-        _deny(db, user.name, "-", action, "user_exists")
+        _deny(db, user.name, uid, action, "user_exists")
 
     db.add(UserAccount(
         user_id=uid,

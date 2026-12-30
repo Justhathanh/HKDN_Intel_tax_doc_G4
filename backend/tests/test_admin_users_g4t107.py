@@ -131,17 +131,26 @@ def _system_denial(db, r, code):
     return audit
 
 
-def test_admin_cannot_provision_known_password_and_impersonate(api):
+def test_admin_cannot_provision_known_password_and_impersonate(api, caplog):
     world = build_world(api)
     admin = bearer(ADMIN)
-    r = api.post("/admin/users", headers=admin, json={
-        "user_id": "admin-made-reviewer", "password": PASSWORD,
-    })
+    with caplog.at_level("INFO"):
+        r = api.post("/admin/users", headers=admin, json={
+            "user_id": "Admin-Made-Reviewer", "password": PASSWORD,
+        })
     with SessionLocal() as db:
         audit = _system_denial(db, r, "credential_operator_only")
         assert audit.action == "user_created"
+        assert audit.target_user_id == "admin-made-reviewer"
         assert db.get(UserAccount, "admin-made-reviewer") is None
         assert db.get(UserCredential, "admin-made-reviewer") is None
+    lines = [record.getMessage() for record in caplog.records
+             if "audit_event action=user_created" in record.getMessage()
+             and r.headers["X-Correlation-ID"] in record.getMessage()]
+    assert len(lines) == 1
+    assert "entity_id=-" in lines[0]
+    assert "admin-made-reviewer" not in lines[0].lower()
+    assert PASSWORD not in caplog.text
     assert api.post("/admin/users", headers=admin, json={
         "user_id": "admin-made-reviewer",
     }).status_code == 201
@@ -194,8 +203,26 @@ def test_new_username_normalized_and_legacy_case_collision_denied(api):
     for alias in ["NEWUSER", "legacymixed", "ADMIN-1"]:
         conflict = api.post("/admin/users", headers=admin, json={"user_id": alias})
         assert conflict.status_code == 409
-        assert conflict.headers.get("X-Correlation-ID")
+        with SessionLocal() as db:
+            audit = db.scalar(select(SystemAuditLog).where(
+                SystemAuditLog.correlation_id == conflict.headers["X-Correlation-ID"]))
+            assert audit is not None
+            assert audit.action == "user_created"
+            assert audit.outcome == "conflict"
+            assert audit.details["error_code"] == "user_exists"
+            assert audit.target_user_id == alias.lower()
+    invalid_uid = "Invalid User"
+    invalid = api.post("/admin/users", headers=admin, json={"user_id": invalid_uid})
+    assert invalid.status_code == 400
+    assert invalid.json()["error_code"] == "invalid_account"
+    assert invalid_uid not in invalid.text
     with SessionLocal() as db:
+        audit = db.scalar(select(SystemAuditLog).where(
+            SystemAuditLog.correlation_id == invalid.headers["X-Correlation-ID"]))
+        assert audit is not None
+        assert audit.outcome == "denied"
+        assert audit.details["error_code"] == "invalid_account"
+        assert audit.target_user_id == "-"
         assert db.get(UserAccount, "LegacyMixed") is not None
         assert db.get(UserAccount, "NewUser") is None
 
@@ -262,7 +289,8 @@ def test_oidc_admin_cannot_submit_password(api, oidc):
         "user_id": "oidc-new", "password": PASSWORD,
     })
     with SessionLocal() as db:
-        _system_denial(db, denied, "credential_operator_only")
+        audit = _system_denial(db, denied, "credential_operator_only")
+        assert audit.target_user_id == "oidc-new"
     created = api.post("/admin/users", headers=admin, json={"user_id": "OIDC-New"})
     assert created.status_code == 201 and created.json()["user_id"] == "oidc-new"
     assert api.post("/auth/login", json={"username": "oidc-new", "password": PASSWORD}).status_code == 404
