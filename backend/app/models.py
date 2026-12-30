@@ -178,6 +178,11 @@ class UserAccount(Base):
             sqlite_where=text("email IS NOT NULL"),
             postgresql_where=text("email IS NOT NULL"),
         ),
+        Index(
+            "ix_user_accounts_deleted_at_deleted_by",
+            "deleted_at",
+            "deleted_by",
+        ),
     )
 
     user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
