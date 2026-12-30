@@ -74,9 +74,9 @@ Không cấu hình khóa nào thì mọi request bị 401 (không có chế đ�
 
 | Quyền | requester | reviewer | engagement_manager | administrator (hệ thống) |
 |---|:-:|:-:|:-:|:-:|
-| Tạo lô, upload trong engagement được giao | ✔ | | ✔ | |
-| Xem hồ sơ / job / manifest | chỉ hồ sơ **mình gửi** | cả engagement | cả engagement | **không** (phải được cấp role engagement) |
-| Retry thủ công job dead letter | 403 | 403 | ✔ | |
+| Tạo lô, upload trong engagement được giao | ✔ | | ✔ | ✔ mọi khách hàng |
+| Xem hồ sơ / job / manifest | chỉ hồ sơ **mình gửi** | cả engagement | cả engagement | ✔ mọi khách hàng |
+| Sửa/review, triage, duyệt, retry và export | theo quyền requester | reviewer | engagement_manager | ✔ mọi khách hàng |
 | Tạo khách hàng, thêm pháp nhân | | | | ✔ |
 | Tạo engagement, cấp/thu hồi role engagement | | | | ✔ |
 | Xem danh sách mọi khách hàng | chỉ khách hàng được giao | chỉ khách hàng được giao | chỉ khách hàng được giao | ✔ |
@@ -182,7 +182,7 @@ MST giả lập), nên mỗi requester upload được hóa đơn của chính c
 | `demo.requester3` | requester | chỉ CÔNG TY CỔ PHẦN LOGISTICS MẪU THỬ HẢI PHÒNG (0201889900) |
 | `demo.reviewer` | reviewer (kiểm tra, xác nhận dữ liệu) | cả 3 công ty |
 | `demo.manager` | engagement_manager (quản lý engagement, xung đột, ngoại lệ) | cả 3 công ty |
-| `demo.admin` | administrator (quản trị hệ thống) | xem tổng quát mọi công ty, tạo công ty, cấp quyền; không mặc định xem hồ sơ |
+| `demo.admin` | administrator (superuser) | mọi trang và thao tác nghiệp vụ trên mọi công ty, gồm xem/sửa chứng từ |
 
 Lần đăng nhập đầu, mỗi tài khoản phải quét mã QR bằng app OTP (Google/Microsoft Authenticator). `--skip-mfa` chỉ dùng
 khi test giao diện cục bộ, không dùng cho buổi demo.
@@ -203,7 +203,7 @@ Cấp administrator lẻ: `docker compose exec api python -m scripts.grant_syste
 - `tests/test_tenant_isolation.py`: khác khách hàng ở mọi API có ID → 404 giống hệt ID không tồn tại; header cũ không
   còn tác dụng; test phủ route (API mới chưa xếp nhóm thì CI đỏ).
 - `tests/test_role_permissions.py`: từng role trong cùng khách hàng (requester chỉ thấy hồ sơ mình gửi, reviewer không
-  retry, engagement khác cùng khách hàng không thấy, file trùng giữa engagement, administrator không xem nội dung,
+  retry, engagement khác cùng khách hàng không thấy, file trùng giữa engagement, administrator có quyền superuser toàn cục,
   cấp/thu hồi có hiệu lực ngay), token sai/hết hạn/không ký.
 - Các test viết trước G4T-94 vẫn gửi `X-User` / `X-Client-Ids`; `tests/conftest.py` (`LegacyHeaderClient`) đổi chúng
   thành token thật + role engagement_manager. Lớp này chỉ có trong test.
@@ -217,8 +217,8 @@ Cấp administrator lẻ: `docker compose exec api python -m scripts.grant_syste
 2. **Reviewer yêu cầu retry:** reviewer gửi yêu cầu retry kèm lý do, **không tự retry**; engagement_manager quyết định và
    retry trong engagement được giao. Hiện reviewer gọi retry nhận 403 (đúng). Cần thêm API yêu cầu retry (lưu lý do,
    người yêu cầu, trạng thái chờ duyệt) ở task sau.
-3. **Administrator:** không mặc định xem hồ sơ (đã làm). **Chưa làm** truy cập khẩn cấp; nếu cần thì phải giới hạn thời
-   gian, có lý do và ghi audit.
+3. **Administrator:** theo yêu cầu người dùng mới nhất, quyền superuser toàn cục bao gồm xem và sửa chứng từ ở mọi khách hàng.
+   Quyết định này thay thế policy hẹp được ghi trước đó trong G4T-94 và G4T-107.
 4. **Thêm pháp nhân:** chỉ administrator (đã làm); engagement_manager chưa có quyền.
 5. **Administrator tạo tài khoản đăng nhập ngay trên giao diện** (thêm requester cho công ty mới): chưa có API; hiện
    tạo bằng `scripts.keycloak_create_user`. Muốn làm cần client service account của Keycloak cho backend.

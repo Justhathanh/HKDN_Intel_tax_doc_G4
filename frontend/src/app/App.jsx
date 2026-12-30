@@ -1,12 +1,12 @@
 ﻿import AdminDashboard from "../pages/Dashboard/AdminDashboard";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate,
+  BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams,
 } from "react-router-dom";
 import {
   Activity, ArrowUpRight, Building2, ChevronLeft, ChevronRight, Database,
   Eye, EyeOff, FileCheck, FileDown, Files, History, LayoutDashboard, Menu, X, ShieldCheck,
-  Trash2, UploadCloud, Users,
+  Trash2, UploadCloud, Users, CircleHelp,
 } from "lucide-react";
 import { roleLabels, roleMenus, pages } from "../auth/permissions";
 import {
@@ -33,6 +33,7 @@ import Engagements from "../pages/Engagements/Engagements";
 import AdminUsers from "../pages/AdminUsers/AdminUsers";
 import TaxIntelligence from "../pages/TaxIntelligence/TaxIntelligence";
 import Trash from "../pages/Trash/Trash";
+import AiAssistant from "../components/AiAssistant";
 import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
 import { useConfirm } from "../components/ConfirmationProvider";
@@ -98,7 +99,23 @@ const icons = {
   trash: Trash2,
 };
 
+const pageHelp = {
+  dashboard: "Xem tổng quan hoạt động tiếp nhận, xử lý và tình trạng dữ liệu trong phạm vi tài khoản.",
+  clients: "Tìm khách hàng theo tên, mã số thuế hoặc mã nội bộ. Chọn một dòng để xem thông tin khách hàng.",
+  upload: "Chọn khách hàng, hồ sơ dịch vụ và tải chứng từ. Kiểm tra tên file, định dạng và kết quả tiếp nhận trước khi gửi.",
+  documents: "Theo dõi chứng từ theo trạng thái, người gửi và thời điểm. Dùng ô tìm kiếm để lọc hoặc mở chi tiết.",
+  jobs: "Xem lịch sử xử lý, kết quả OCR/xử lý nền và mã lỗi. Chỉ dữ liệu trong phạm vi tài khoản được phép xem.",
+  review: "Kiểm tra dữ liệu trích xuất, sửa trường có sai lệch và gửi kết quả cho quản lý phê duyệt.",
+  approval: "Xem hồ sơ chờ duyệt, kiểm tra gói bằng chứng và phê duyệt hoặc trả lại đúng phạm vi được giao.",
+  exports: "Tạo/tải gói dữ liệu đã được phê duyệt. Chỉ chứng từ hợp lệ trong phạm vi quyền mới được xuất.",
+  engagements: "Tạo và quản lý hồ sơ dịch vụ theo khách hàng; phân công vai trò nghiệp vụ trong từng hồ sơ.",
+  permissions: "Quản lý tài khoản, trạng thái hoạt động và vai trò theo khách hàng/hồ sơ. Cấp quyền hệ thống chỉ qua công cụ vận hành.",
+  "tax-intelligence": "Chọn lô hồ sơ, kỳ hóa đơn và bảng kê CSV để đối soát. Kết quả chỉ là tín hiệu hỗ trợ rà soát, không thay thế kết luận cơ quan thuế.",
+  trash: "Khôi phục dữ liệu đã chuyển vào thùng rác hoặc xóa vĩnh viễn nếu có quyền quản trị.",
+};
+
 function rolesFor(me) {
+  if (me?.system_roles?.includes("administrator")) return [...new Set(me.system_roles)];
   return [...new Set([
     ...(me?.system_roles || []),
     ...(me?.engagements || []).flatMap((item) => item.roles || []),
@@ -1381,6 +1398,7 @@ function DocumentDetail({ item, onClose }) {
 
 function DocumentsPage({ me, setActiveBatch }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [inspection, setInspection] = useState(null);
   const [returned, setReturned] = useState(null);
   const [returnedOffset, setReturnedOffset] = useState(0);
@@ -1414,6 +1432,12 @@ function DocumentsPage({ me, setActiveBatch }) {
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const requestedDocumentId = searchParams.get("document_id");
+
+  useEffect(() => {
+    const requestedSearch = searchParams.get("search")?.trim();
+    if (requestedSearch) setSearch(requestedSearch);
+  }, [searchParams]);
   async function load() {
     setLoading(true);
     setError("");
@@ -1475,6 +1499,18 @@ function DocumentsPage({ me, setActiveBatch }) {
 
     return matchesKeyword && matchesFilter;
   });
+
+  useEffect(() => {
+    if (!requestedDocumentId || loading) return;
+    const timer = window.setTimeout(() => {
+      const row = document.querySelector(`[data-document-id="${CSS.escape(requestedDocumentId)}"]`);
+      if (!row) return;
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.classList.add("ai-target-row");
+      window.setTimeout(() => row.classList.remove("ai-target-row"), 3000);
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [requestedDocumentId, loading, search, offset, limit]);
 
   return (
     <section>
@@ -1558,7 +1594,7 @@ function DocumentsPage({ me, setActiveBatch }) {
               </thead>
               <tbody role="rowgroup">
                 {visibleItems.map((item) => (
-                  <tr role="row" key={item.event_id || item.submission_id}>
+                  <tr role="row" key={item.event_id || item.submission_id} data-document-id={item.document_id}>
                     <td role="cell" data-label="Tên file">
                       <strong>{item.file_name}</strong>
                       <div className="muted">{formatBytes(item.size)}</div>
@@ -1848,9 +1884,11 @@ function Portal() {
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const menuButton = useRef(null);
   const sidebarClose = useRef(null);
   useEffect(() => { setSidebarOpen(false); }, [location.pathname]);
+  useEffect(() => { setHelpOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!sidebarOpen) return;
     sidebarClose.current?.focus();
@@ -2060,15 +2098,6 @@ function Portal() {
     <div className="shell">
       {sidebarOpen && <button type="button" className="ux-nav-backdrop" aria-label="Đóng menu" onClick={() => { setSidebarOpen(false); menuButton.current?.focus(); }} />}
       <aside id="workspace-navigation" className={`${sidebarOpen ? "ux-sidebar-open" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
-        <div className="brand">
-          <div className="logo">TH</div>
-          <div className="sidebar-brand-text">
-            <b>THTAX</b>
-            <small>Enterprise Platform</small>
-          </div>
-          <button ref={sidebarClose} type="button" className="ux-sidebar-close" aria-label="Đóng điều hướng" onClick={() => { setSidebarOpen(false); menuButton.current?.focus(); }}><X size={20} /></button>
-        </div>
-
         <div className="navlabel">KHÔNG GIAN LÀM VIỆC</div>
 
         <nav>
@@ -2106,14 +2135,31 @@ function Portal() {
               aria-expanded={sidebarOpen} aria-controls="workspace-navigation" onClick={() => setSidebarOpen(value => !value)}>
               {sidebarOpen ? <X size={22} /> : <Menu size={22} />}
             </button>
+            <div className="ux-header-brand" aria-label="THTAX">
+              <span className="ux-header-logo">TH</span>
+              <div className="ux-header-brand-text">
+                <strong>THTAX</strong>
+                <small>Enterprise Platform</small>
+              </div>
+            </div>
             <div className="breadcrumbs" aria-label="Đường dẫn trang">
               {currentPage === "dashboard" ? <span aria-current="page">Dashboard</span> : <><NavLink to="/">Dashboard</NavLink><ChevronRight size={15} aria-hidden="true" /><span aria-current="page">{pageName}</span></>}
             </div>
           </div>
           <div className="header-actions">
+            <button type="button" className="ux-help-trigger" aria-label="Hướng dẫn trang"
+              aria-expanded={helpOpen} aria-controls="ux-page-help"
+              title="Hướng dẫn trang" onClick={() => setHelpOpen(value => !value)}>
+              <CircleHelp size={20} aria-hidden="true" />
+            </button>
             <AccountMenu me={auth.me} roleLabels={roleLabels} roleNames={roleNames} onLogout={handleLogout} locationKey={location.pathname}/>
           </div>
         </header>
+        {helpOpen && <div className="ux-page-help" id="ux-page-help" role="status">
+          <strong>Hướng dẫn · {pageName}</strong>
+          <p>{pageHelp[currentPage] || "Chức năng này giúp thao tác trong phạm vi quyền tài khoản đã được cấp."}</p>
+          <button type="button" onClick={() => setHelpOpen(false)}>Đã hiểu</button>
+        </div>}
 
         <main>
           <Routes>
@@ -2176,6 +2222,7 @@ function Portal() {
             />
           </Routes>
         </main>
+        <AiAssistant />
       </div>
     </div>
   );

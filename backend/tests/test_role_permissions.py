@@ -152,11 +152,31 @@ def test_admin_account_and_system_audit_routes_are_admin_only(api, world):
     assert audit_page.json()["total"] >= 1
     assert len(audit_page.json()["items"]) == 1
 
-def test_administrator_does_not_see_document_content_by_default(api, world):
+def test_administrator_has_global_document_access(api, world):
     w = world
-    assert api.get(f"/documents/{w['doc_req_a']}", headers=bearer(ADMIN)).status_code == 404
-    assert api.get(f"/batches/{w['batch_a1']}/manifest", headers=bearer(ADMIN)).status_code == 404
-    assert api.post(f"/jobs/{w['job_dlq']}/retry", headers=bearer(ADMIN)).status_code == 404
+    admin = bearer(ADMIN)
+    assert api.get(f"/documents/{w['doc_req_a']}", headers=admin).status_code == 200
+    assert api.get(f"/batches/{w['batch_a1']}/manifest", headers=admin).status_code == 200
+    assert api.post(f"/jobs/{w['job_dlq']}/retry", headers=admin).status_code in (200, 201, 202)
+
+    triage = api.post(
+        f"/batches/{w['batch_a1']}/documents/{w['doc_req_a']}/triage",
+        headers=bearer("req-a"),
+        json={"decision": "INVALID", "field_issues": [{"field_name": "gross_total", "reason": "Kiểm tra"}]},
+    )
+    assert triage.status_code == 200, triage.text
+    review = api.get(f"/documents/{w['doc_req_a']}/review", headers=admin)
+    assert review.status_code == 200, review.text
+    field = next(item for item in review.json()["fields"] if item["field_name"] == "gross_total")
+    corrected = api.patch(
+        f"/documents/{w['doc_req_a']}/fields/{field['id']}",
+        headers=admin,
+        json={"value": "49500000", "reason": "Admin kiểm tra quyền superuser"},
+    )
+    assert corrected.status_code == 200, corrected.text
+    assert corrected.json()["fields"][
+        next(i for i, item in enumerate(corrected.json()["fields"]) if item["field_name"] == "gross_total")
+    ]["corrected_value"] == "49500000"
 
 
 def test_only_administrator_adds_tax_entities(api, world):
@@ -205,7 +225,13 @@ def test_me_returns_roles_and_permissions(api, world):
     assert (eng["client_name"], eng["engagement_id"], eng["roles"]) == ("Khach hang A", "E1", ["requester"])
     assert "job.retry" not in eng["permissions"] and "document.read_own" in eng["permissions"]
     admin = api.get("/me", headers=bearer(ADMIN)).json()
-    assert admin["system_roles"] == ["administrator"] and admin["engagements"] == []
+    assert admin["system_roles"] == ["administrator"]
+    assert len(admin["engagements"]) == 3
+    assert {"document.read", "document.review", "document.approve", "document.upload"} <= set(
+        admin["system_permissions"]
+    )
+    assert all({"requester", "reviewer", "engagement_manager"} <= set(scope["roles"])
+               for scope in admin["engagements"])
     assert "client.create" in admin["system_permissions"]
 
 

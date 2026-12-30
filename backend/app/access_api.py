@@ -26,7 +26,9 @@ from .authz import (
     ENGAGEMENT_MANAGE,
     ENGAGEMENT_ROLES,
     ROLE_GRANT,
+    ROLE_PERMISSIONS,
     client_ids_with_access,
+    engagement_scopes,
     engagement_permissions,
     require_system,
     system_permissions,
@@ -345,12 +347,18 @@ def dev_token(
 @router.get("/me", response_model=MeOut, tags=["auth"])
 def me(db: Session = Depends(get_db), user: User = Depends(current_user)) -> MeOut:
     account = db.get(UserAccount, user.name)
+    scopes = engagement_scopes(db, user)
     names = dict(db.execute(select(Client.id, Client.name).where(
-        Client.id.in_(client_ids_with_access(user)))).all()) if user.engagement_roles else {}
+        Client.id.in_({client_id for client_id, _ in scopes}))).all()) if scopes else {}
     engagements = [
-        EngagementAccessOut(client_id=c, client_name=names.get(c, ""), engagement_id=e, roles=sorted(roles),
+        EngagementAccessOut(
+            client_id=c,
+            client_name=names.get(c, ""),
+            engagement_id=e,
+            roles=sorted(user.engagement_roles.get((c, e), ()))
+            if not user.is_admin else list(ROLE_PERMISSIONS),
                             permissions=sorted(engagement_permissions(user, c, e)))
-        for (c, e), roles in sorted(user.engagement_roles.items())
+        for c, e in sorted(scopes)
     ]
     return MeOut(user_id=user.name, display_name=account.display_name if account else None,
                  system_roles=sorted(user.system_roles),
@@ -369,7 +377,10 @@ def list_clients(db: Session = Depends(get_db), user: User = Depends(current_use
     out = []
     for client in clients:
         engagements = [
-            EngagementOut(engagement_id=code, my_roles=sorted(user.engagement_roles.get((client.id, code), ())),
+            EngagementOut(
+                engagement_id=code,
+                my_roles=sorted(user.engagement_roles.get((client.id, code), ()))
+                if not user.is_admin else list(ROLE_PERMISSIONS),
                           name=name, status=status)
             for client_id, code, name, status in eng_rows
             if client_id == client.id and (see_all or (client.id, code) in user.engagement_roles)

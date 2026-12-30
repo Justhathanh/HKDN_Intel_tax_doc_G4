@@ -18,6 +18,7 @@ from .auth import User, current_user
 from .admin_users_api import router as admin_users_router
 from .access_api import router as access_router
 from .password_reset_api import router as password_reset_router
+from .ai_api import router as ai_router
 from .admin_api import router as admin_router
 from .settings_api import router as settings_router
 from .system_audit import notify_active_admins
@@ -40,6 +41,7 @@ from .authz import (
     client_for,
     document_for,
     engagement_permissions,
+    engagement_scopes,
     job_for,
     visible_documents_condition,
     require_engagement,
@@ -103,6 +105,7 @@ app.add_middleware(
 app.add_exception_handler(ApiError, api_error_handler)
 app.include_router(access_router)
 app.include_router(password_reset_router)
+app.include_router(ai_router)
 app.include_router(admin_router)
 app.include_router(admin_users_router)
 app.include_router(settings_router)
@@ -538,8 +541,11 @@ def list_submissions(
 
     cid = audit.correlation()
     # Submission history belongs to its uploader; document.read must not expose other users' uploads.
-    scope = and_(visible_documents_condition(user), Submission.actor == user.name,
-                 Submission.deleted_at.is_(None))
+    scope = and_(
+        visible_documents_condition(user),
+        Submission.deleted_at.is_(None),
+        *([] if user.is_admin else [Submission.actor == user.name]),
+    )
 
     total = db.scalar(
         select(func.count())
@@ -600,7 +606,7 @@ def list_workflow_history(
     """Lịch sử nghiệp vụ theo người thực hiện; không thay thế audit trail toàn hệ thống."""
     reviewer_scopes = []
     manager_scopes = []
-    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+    for client_id, engagement_id in engagement_scopes(db, user):
         permissions = engagement_permissions(user, client_id, engagement_id)
         scope = and_(Batch.client_id == client_id, Batch.engagement_id == engagement_id)
         if DOCUMENT_REVIEW in permissions:

@@ -6,7 +6,7 @@ export const roleLabels = {
 };
 
 export const roleMenus = {
-  administrator: ["clients", "engagements", "permissions", "tax-intelligence", "trash"],
+  administrator: ["clients", "upload", "documents", "jobs", "review", "approval", "exports", "engagements", "permissions", "tax-intelligence", "trash"],
   requester: ["clients", "upload", "documents", "jobs", "exports", "tax-intelligence", "trash"],
   reviewer: ["clients", "documents", "review", "jobs", "tax-intelligence", "trash"],
   engagement_manager: ["clients", "documents", "jobs", "engagements", "approval", "exports", "tax-intelligence", "trash"],

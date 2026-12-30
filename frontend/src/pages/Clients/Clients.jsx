@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
 import TablePagination, { useTablePagination } from "../../components/TablePagination";
@@ -16,6 +17,7 @@ const validateTaxId = (value) => {
 
 export default function Clients({ me }) {
   const confirmAction = useConfirm();
+  const [searchParams] = useSearchParams();
   const [clients, setClients] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
@@ -26,6 +28,13 @@ export default function Clients({ me }) {
   const [form, setForm] = useState({ name: "", tax_id: "" });
   const [formError, setFormError] = useState("");
   const canCreate = (me?.system_permissions || []).includes("client.create");
+  const requestedClientId = searchParams.get("client_id");
+
+  useEffect(() => {
+    const requestedSearch = searchParams.get("search")?.trim();
+    if (requestedSearch) setSearch(requestedSearch);
+  }, [searchParams]);
+
 async function submitCreate(event) {
     event.preventDefault();
     const taxError = validateTaxId(form.tax_id);
@@ -61,6 +70,18 @@ async function submitCreate(event) {
 
   const filtered = useMemo(() => clients.filter(client => matchesSearch(search, client.name, client.tax_id, client.id)), [clients, search]);
   const pager = useTablePagination(filtered, search);
+
+  useEffect(() => {
+    if (!requestedClientId || loading) return;
+    const timer = window.setTimeout(() => {
+      const row = document.querySelector(`[data-client-id="${CSS.escape(requestedClientId)}"]`);
+      if (!row) return;
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.classList.add("ai-target-row");
+      window.setTimeout(() => row.classList.remove("ai-target-row"), 3000);
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [requestedClientId, loading, search, pager.items]);
 
   return (
     <section>
@@ -131,7 +152,7 @@ async function submitCreate(event) {
               </thead>
               <tbody role="rowgroup">
                 {pager.items.map((client, index) => (
-                  <tr role="row" key={client.id}>
+                  <tr role="row" key={client.id} data-client-id={client.id}>
                     <td role="cell" data-label="STT">{pager.offset + index + 1}</td>
                     <td role="cell" data-label="Khách hàng"><strong><ExpandableText>{client.name}</ExpandableText></strong></td>
                     <td role="cell" data-label="Mã số thuế">{client.tax_id}</td>

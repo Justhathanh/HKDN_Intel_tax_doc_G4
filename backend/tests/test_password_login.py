@@ -151,7 +151,7 @@ def test_other_client_and_admin_see_no_submission_history(api, world):
     _, docs = _submission_docs(api, "mgr-b")
     assert docs == set()
 
-    assert api.get("/submissions", headers=bearer(ADMIN)).json()["total"] == 0
+    assert api.get("/submissions", headers=bearer(ADMIN)).json()["total"] > 0
     assert api.get(
         "/submissions", headers=bearer("khong-co-role")
     ).json()["total"] == 0

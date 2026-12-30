@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { apiRequest } from "../../services/api";
 import { listClients } from "../../services/clientService";
 import TablePagination, { useTablePagination } from "../../components/TablePagination";
@@ -31,6 +32,7 @@ function Scope({ value, onChange, clients }) {
 
 export default function AdminUsers({ me }) {
   const confirmAction = useConfirm();
+  const [searchParams] = useSearchParams();
   const [data, setData] = useState(null);
   const [clients, setClients] = useState([]);
   const [audit, setAudit] = useState([]);
@@ -50,6 +52,19 @@ export default function AdminUsers({ me }) {
   const [roleDrafts, setRoleDrafts] = useState({});
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const requestedAccountId = searchParams.get("account_id");
+
+  useEffect(() => {
+    if (!requestedAccountId || loading) return;
+    const timer = window.setTimeout(() => {
+      const row = document.querySelector(`[data-account-id="${CSS.escape(requestedAccountId)}"]`);
+      if (!row) return;
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.classList.add("ai-target-row");
+      window.setTimeout(() => row.classList.remove("ai-target-row"), 3000);
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [requestedAccountId, loading]);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [tab, setTab] = useState("users");
@@ -258,7 +273,7 @@ export default function AdminUsers({ me }) {
         <h2>Danh sách tài khoản ({data.total})</h2>
         <div className="scroll"><table className="thtax-table">
           <thead><tr><th>Tên đăng nhập</th><th>Tên hiển thị</th><th>Email</th><th>Role</th><th>Trạng thái</th><th>Quản lý</th></tr></thead>
-          <tbody>{data.items.map(u => <tr key={u.user_id}>
+          <tbody>{data.items.map(u => <tr key={u.user_id} data-account-id={u.user_id}>
             <td><strong><ExpandableText>{u.user_id}</ExpandableText></strong>{u.user_id === me.user_id && <div className="muted">Bạn</div>}</td>
             <td><ExpandableText>{u.display_name || "—"}</ExpandableText></td>
             <td><ExpandableText>{u.email || "—"}</ExpandableText></td>

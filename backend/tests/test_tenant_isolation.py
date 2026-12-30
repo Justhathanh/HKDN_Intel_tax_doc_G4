@@ -134,6 +134,7 @@ NO_TENANT_ROUTES = {
     ("POST", "/auth/login"): "đăng nhập qua OIDC",
     ("POST", "/auth/dev-token"): "đăng nhập môi trường dev (tắt thì 404)",
     ("GET", "/me"): "chỉ trả quyền của chính người gọi",
+    ("POST", "/ai/chat"): "tự tìm trong phạm vi dữ liệu của người gọi; test ở test_ai_assistant.py",
     ("GET", "/documents"): "tự lọc theo quyền trước phân trang; test ở test_security_sprint4.py",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
     ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
@@ -298,8 +299,9 @@ def test_dead_letter_list_is_scoped(api, world):
     w, _ = world
     own = api.get("/jobs/dead-letter", headers=bearer("mgr-a")).json()
     assert w["job_dlq"] in {i["job_id"] for i in own["items"]}
-    for user in ("mgr-b", "user-no-role", "admin-1"):
+    for user in ("mgr-b", "user-no-role"):
         assert api.get("/jobs/dead-letter", headers=bearer(user)).json() == {"total": 0, "items": []}
+    assert api.get("/jobs/dead-letter", headers=bearer("admin-1")).json()["total"] >= 1
 
 
 def test_manifest_only_lists_own_batch(api, world):

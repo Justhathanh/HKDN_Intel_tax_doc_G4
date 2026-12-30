@@ -26,16 +26,17 @@ def commit_system_audit(db, *, actor, target, action, outcome="success", **detai
 
 
 def notify_active_admins(db, *, notification_type, title, message):
-    admin_ids = db.scalars(
-        select(UserAccount.user_id)
-        .join(UserSystemRole, UserSystemRole.user_id == UserAccount.user_id)
-        .where(
-            UserSystemRole.role == "administrator",
-            UserSystemRole.revoked_at.is_(None),
-            UserAccount.is_active.is_(True),
-        )
-        .distinct()
-    ).all()
+    with db.no_autoflush:
+        admin_ids = db.scalars(
+            select(UserAccount.user_id)
+            .join(UserSystemRole, UserSystemRole.user_id == UserAccount.user_id)
+            .where(
+                UserSystemRole.role == "administrator",
+                UserSystemRole.revoked_at.is_(None),
+                UserAccount.is_active.is_(True),
+            )
+            .distinct()
+        ).all()
     for admin_id in admin_ids:
         db.add(SystemNotification(
             recipient_user_id=admin_id,

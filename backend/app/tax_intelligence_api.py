@@ -24,6 +24,7 @@ from .authz import (
     EXPORT_CREATE,
     batch_for,
     engagement_permissions,
+    engagement_scopes,
     require_system,
 )
 from .db import get_db
@@ -538,7 +539,7 @@ def _report_out(report: TaxReconciliation):
 @router.get("/scopes")
 def list_scopes(db: Session = Depends(get_db), user: User = Depends(current_user)):
     items = []
-    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+    for client_id, engagement_id in engagement_scopes(db, user):
         permissions = engagement_permissions(user, client_id, engagement_id)
         if not (permissions & {DOCUMENT_READ, DOCUMENT_READ_OWN, EXPORT_CREATE}):
             continue
@@ -683,7 +684,7 @@ def list_reconciliations(
     user: User = Depends(current_user),
 ):
     visible_batch_ids = set()
-    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+    for client_id, engagement_id in engagement_scopes(db, user):
         permissions = engagement_permissions(user, client_id, engagement_id)
         if not (permissions & {DOCUMENT_READ, DOCUMENT_READ_OWN, EXPORT_CREATE}):
             continue
@@ -694,7 +695,7 @@ def list_reconciliations(
         return []
     all_report_batch_ids = set()
     own_report_batch_ids = set()
-    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+    for client_id, engagement_id in engagement_scopes(db, user):
         permissions = engagement_permissions(user, client_id, engagement_id)
         if not (permissions & {DOCUMENT_READ, DOCUMENT_READ_OWN, EXPORT_CREATE}):
             continue
