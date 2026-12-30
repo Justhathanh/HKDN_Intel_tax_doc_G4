@@ -1,5 +1,7 @@
+import { resolveStatusLabel } from "../../constants/statusLabels.js";
 import React, { useEffect, useMemo, useState } from "react";
 import SearchForm from "../../components/SearchForm";
+import { resolveFieldLabel } from "../../constants/fieldLabels.js";
 import { matchesSearch } from "../../components/search.js";
 import {
   approveDocuments, getApprovalSummary, getManagerEngagementStatus, returnDocumentsToRequester,
@@ -7,6 +9,10 @@ import {
 import { getDocumentReview } from "../../services/reviewService";
 import { OriginalPreview } from "../Review/ReviewDetail";
 import "../../styles/managerApproval.css";
+import {
+  resolveValidationLabel,
+  resolveValidationStatus,
+} from "../../constants/validationLabels.js";
 
 function messageOf(error) {
   return error?.message || "Không thể thực hiện thao tác.";
@@ -63,7 +69,7 @@ function ManagerDocumentDetail({ document, onClose }) {
                         <th scope="col">Trường</th>
                         <th scope="col">OCR gốc</th>
                         <th scope="col">Giá trị ban đầu</th>
-                        <th scope="col">Reviewer chỉnh sửa</th>
+                        <th scope="col">Người rà soát chỉnh sửa</th>
                         <th scope="col">Giá trị hiệu lực</th>
                         <th scope="col">Nguồn</th>
                       </tr>
@@ -71,17 +77,17 @@ function ManagerDocumentDetail({ document, onClose }) {
                     <tbody role="rowgroup">
                       {(detail.fields || []).filter((field) => field.field_name !== "page_text").map((field) => (
                         <tr role="row" key={field.id}>
-                          <td data-label="Trường"><code>{field.field_name}</code></td>
+                          <td data-label="Trường"><code title={field.field_name}>{resolveFieldLabel(field.field_name)}</code></td>
                           <td data-label="OCR gốc">{field.raw_value ?? "—"}</td>
                           <td data-label="Giá trị ban đầu">{field.original_value ?? "—"}</td>
-                          <td data-label="Reviewer chỉnh sửa">
+                          <td data-label="Người rà soát chỉnh sửa">
                             {field.corrected_value ?? "Chưa chỉnh sửa"}
                           </td>
                           <td data-label="Giá trị hiệu lực">
                             <strong>{field.effective_value ?? "—"}</strong>
                           </td>
                           <td data-label="Nguồn">
-                            {field.extraction_method || "—"}
+                            {resolveStatusLabel(field.extraction_method, "—")}
                             {field.confidence != null
                               ? ` · ${Math.round(field.confidence * 100)}%`
                               : ""}
@@ -94,21 +100,33 @@ function ManagerDocumentDetail({ document, onClose }) {
               </section>
             </div>
             <section className="manager-detail-section">
-              <h3>Validation</h3>
-              {!(detail.validations || []).length ? <p className="empty">Không có bản ghi validation.</p> : (
+              <h3>Kiểm tra dữ liệu</h3>
+              {!(detail.validations || []).length ? <p className="empty">Không có kết quả kiểm tra dữ liệu.</p> : (
                 <ul>{detail.validations.map((item) => <li key={item.id}>
-                  <strong>{item.rule_code}</strong> · {item.status} · {item.message || "—"}
+                  <strong title={item.rule_code}>
+                    {resolveValidationLabel(item.rule_code)}
+                  </strong>
+                  {" · "}
+                  {resolveValidationStatus(item.status)}
+                  {" · "}
+                  {item.message || "—"}
                 </li>)}</ul>
               )}
-              <p>Blocking: {(detail.blocking || []).join(", ") || "Không có"} · Cảnh báo: {(detail.warnings || []).join(", ") || "Không có"}</p>
+              <p>
+                Lỗi cần xử lý:{" "}
+                {(detail.blocking || []).map(resolveValidationLabel).join(", ") || "Không có"}
+                {" · "}
+                Cảnh báo:{" "}
+                {(detail.warnings || []).map(resolveValidationLabel).join(", ") || "Không có"}
+              </p>
             </section>
             <section className="manager-detail-section">
-              <h3>Lịch sử chỉnh sửa của Reviewer</h3>
+              <h3>Lịch sử chỉnh sửa của người rà soát</h3>
               {!(detail.changes || []).length ? <p className="empty">Không có chỉnh sửa; dữ liệu đang dùng là kết quả trích xuất ban đầu.</p> : (
                 <div className="manager-detail-table-wrap"><table className="manager-detail-table ux-card-table" role="table">
                   <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Trường</th><th role="columnheader" scope="col">Giá trị cũ</th><th role="columnheader" scope="col">Giá trị mới</th><th role="columnheader" scope="col">Lý do</th><th role="columnheader" scope="col">Người sửa</th><th role="columnheader" scope="col">Thời điểm</th></tr></thead>
                   <tbody role="rowgroup">{detail.changes.map((change) => <tr role="row" key={change.id}>
-                    <td role="cell" data-label="Trường">{change.field_name}</td><td role="cell" data-label="Giá trị cũ">{change.old_value ?? "—"}</td><td role="cell" data-label="Giá trị mới">{change.new_value ?? "—"}</td>
+                    <td role="cell" data-label="Trường" title={change.field_name}>{resolveFieldLabel(change.field_name)}</td><td role="cell" data-label="Giá trị cũ">{change.old_value ?? "—"}</td><td role="cell" data-label="Giá trị mới">{change.new_value ?? "—"}</td>
                     <td role="cell" data-label="Lý do">{change.reason}</td><td role="cell" data-label="Người sửa">{change.actor}</td><td role="cell" data-label="Thời điểm">{change.created_at || "—"}</td>
                   </tr>)}</tbody>
                 </table></div>
@@ -223,7 +241,7 @@ export default function ManagerApproval({ me }) {
     <section className="manager-approval">
       <div className="manager-approval-heading">
         <div><h1>Phê duyệt chứng từ</h1>
-          <p className="muted">Manager kiểm tra bằng chứng gốc, dữ liệu OCR, giá trị Reviewer chỉnh sửa và lịch sử trước khi quyết định.</p></div>
+          <p className="muted">Manager kiểm tra bằng chứng gốc, dữ liệu OCR, giá trị Người rà soát chỉnh sửa và lịch sử trước khi quyết định.</p></div>
         <button className="secondary" type="button" disabled={busy || loadingSummary}
           onClick={() => setRevision((value) => value + 1)}>Làm mới</button>
       </div>
@@ -255,15 +273,15 @@ export default function ManagerApproval({ me }) {
         <div className="panel">
           <div className="section-heading"><div><h2>Chờ phê duyệt</h2><p className="muted">Mở chi tiết để đối chiếu chứng từ gốc và dữ liệu cuối cùng.</p></div><span>{pending.length} chứng từ</span></div>
           {!visiblePending.length ? <p className="empty">Không có chứng từ chờ phê duyệt phù hợp.</p> : <div className="manager-approval-table-wrap">
-            <table className="manager-approval-table ux-card-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Chọn</th><th role="columnheader" scope="col">Tên chứng từ</th><th role="columnheader" scope="col">Reviewer</th><th role="columnheader" scope="col">Chỉnh sửa</th><th role="columnheader" scope="col">Validation</th><th role="columnheader" scope="col">Điều kiện</th><th role="columnheader" scope="col">Chi tiết</th></tr></thead>
+            <table className="manager-approval-table ux-card-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Chọn</th><th role="columnheader" scope="col">Tên chứng từ</th><th role="columnheader" scope="col">Người rà soát</th><th role="columnheader" scope="col">Chỉnh sửa</th><th role="columnheader" scope="col">Kiểm tra dữ liệu</th><th role="columnheader" scope="col">Điều kiện</th><th role="columnheader" scope="col">Chi tiết</th></tr></thead>
               <tbody role="rowgroup">{visiblePending.map((item) => <tr role="row" key={item.document_id}>
                 <td role="cell" data-label="Chọn"><input type="checkbox" checked={selectedIds.includes(item.document_id)} disabled={busy}
                   onChange={(event) => toggleDocument(item.document_id, event.target.checked)} /></td>
                 <td role="cell" data-label="Tên chứng từ"><strong>{item.file_name}</strong><small>{item.document_id}</small></td>
-                <td role="cell" data-label="Reviewer">{item.reviewed_by?.join(", ") || "—"}</td><td role="cell" data-label="Chỉnh sửa">{item.corrections}</td>
-                <td role="cell" data-label="Validation"><span>{item.document_verdict || "—"}</span>
-                  {!!item.blocking?.length && <small className="manager-error">Blocking: {item.blocking.join(", ")}</small>}
-                  {!!item.warnings?.length && <small className="manager-warning">Cảnh báo: {item.warnings.join(", ")}</small>}</td>
+                <td role="cell" data-label="Người rà soát">{item.reviewed_by?.join(", ") || "—"}</td><td role="cell" data-label="Chỉnh sửa">{item.corrections}</td>
+                <td role="cell" data-label="Kiểm tra dữ liệu"><span>{resolveValidationStatus(item.document_verdict)}</span>
+                  {!!item.blocking?.length && (<small className="manager-error">Lỗi cần xử lý: {item.blocking.map(resolveValidationLabel).join(", ")}</small>)}
+                  {!!item.warnings?.length && <small className="manager-warning">Cảnh báo: {item.warnings.map(resolveValidationLabel).join(", ")}</small>}</td>
                 <td role="cell" data-label="Điều kiện">{item.eligible ? <span className="manager-eligible">Đủ điều kiện</span> :
                   <span className="manager-ineligible">{item.ineligible_reason || "Chưa đủ điều kiện"}</span>}</td>
                 <td role="cell" data-label="Chi tiết"><button className="secondary" type="button" onClick={() => setDetailDocument(item)}>Xem bằng chứng</button></td>
@@ -292,7 +310,7 @@ export default function ManagerApproval({ me }) {
           {!visibleExceptions.length ? <p className="empty">Không có hồ sơ ngoại lệ phù hợp.</p> : <div className="manager-approval-table-wrap">
             <table className="manager-approval-table ux-card-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Tên chứng từ</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Lý do</th></tr></thead>
               <tbody role="rowgroup">{visibleExceptions.map((item) => <tr role="row" key={item.document_id}><td role="cell" data-label="Tên chứng từ">{item.file_name}</td>
-                <td role="cell" data-label="Trạng thái">{item.review_status || item.review_queue || "—"}</td><td role="cell" data-label="Lý do">{item.reason}</td></tr>)}</tbody>
+                <td role="cell" data-label="Trạng thái">{resolveStatusLabel(item.review_status || item.review_queue, "—")}</td><td role="cell" data-label="Lý do">{resolveStatusLabel(item.reason, "—")}</td></tr>)}</tbody>
             </table></div>}
         </div>
       </>}

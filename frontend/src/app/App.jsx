@@ -1,4 +1,7 @@
-﻿import AdminDashboard from "../pages/Dashboard/AdminDashboard";
+import { resolveStatusLabel } from "../constants/statusLabels.js";
+﻿import { resolveFieldLabel } from "../constants/fieldLabels.js";
+import AdminDashboard from "../pages/Dashboard/AdminDashboard";
+import { resolveValidationLabel } from "../constants/validationLabels.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate,
@@ -760,7 +763,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
               <strong>{item.file}</strong>
               <span>
                 {item.ok
-                  ? `Đã nhận — ${item.status || item.outcome || "accepted"}`
+                  ? `Đã nhận — ${resolveStatusLabel(item.status || item.outcome || "accepted")}`
                   : item.error}
               </span>
               {isRequester && item.batchId && !item.local && (
@@ -808,34 +811,13 @@ function formatBytes(value) {
   return `${(value / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-const statusLabels = {
-  accepted: "Đã tiếp nhận",
-  duplicate: "Trùng lặp",
-  rejected: "Bị từ chối",
-  quarantined: "Cách ly",
-  received: "Đã tiếp nhận",
-  queued: "Đang chờ",
-  running: "Đang xử lý",
-  succeeded: "Thành công",
-  failed: "Thất bại",
-  dead_letter: "Thất bại cuối",
-  needs_review: "Cần kiểm tra",
-  needs_ocr: "Cần OCR",
-  approved: "Đã duyệt",
-  waiting_manager_approval: "Chờ Manager phê duyệt",
-  needs_resubmission: "Cần bổ sung / gửi lại",
-  returned: "Trả về Reviewer",
-  in_review: "Đang được Reviewer kiểm tra",
-  processing_retry: "Chờ xử lý lại",
-  manual_investigation: "Chờ điều tra thủ công",
-  superseded: "Đã thay thế",
-};
+
 
 function StatusBadge({ value }) {
   const status = String(value || "unknown").toLowerCase();
   return (
     <span className={`thtax-status status-${status}`}>
-      {statusLabels[status] || value || "Chưa xác định"}
+      {resolveStatusLabel(value, "Chưa xác định")}
     </span>
   );
 }
@@ -990,7 +972,7 @@ function DocumentDetail({ item, onClose }) {
                     <tbody role="rowgroup">
                       {fields.map((field) => (
                         <tr role="row" key={field.id}>
-                          <td role="cell" data-label="Trường dữ liệu">{field.field_name}</td>
+                          <td role="cell" data-label="Trường dữ liệu" title={field.field_name}>{resolveFieldLabel(field.field_name)}</td>
                           <td role="cell" data-label="Giá trị gốc">{field.raw_value ?? "—"}</td>
                           <td role="cell" data-label="Giá trị chuẩn hóa">{field.normalized_value ?? "—"}</td>
                           <td role="cell" data-label="Độ tin cậy">
@@ -1018,14 +1000,14 @@ function DocumentDetail({ item, onClose }) {
               {fieldValidations.map((validation) => (
                 <div className="thtax-validation" key={validation.id}>
                   <StatusBadge value={validation.status} />
-                  <strong>{validation.rule_code}</strong>
+                  <strong title={validation.rule_code}>{resolveValidationLabel(validation.rule_code)}</strong>
                   <span>{validation.message || "Không có mô tả"}</span>
                 </div>
               ))}
               {documentValidations.map((validation) => (
                 <div className="thtax-validation" key={validation.id}>
                   <StatusBadge value={validation.status} />
-                  <strong>{validation.rule_code}</strong>
+                  <strong title={validation.rule_code}>{resolveValidationLabel(validation.rule_code)}</strong>
                   <span>{validation.message || "Không có mô tả"}</span>
                 </div>
               ))}
@@ -1257,7 +1239,7 @@ function DocumentsPage({ me, setActiveBatch }) {
                           Xem
                         </button>
                       ) : (
-                        <span className="muted">{item.reason || "Không tạo tài liệu"}</span>
+                        <span className="muted">{resolveStatusLabel(item.reason, "Không tạo tài liệu")}</span>
                       )}
                     </td>
                   </tr>
