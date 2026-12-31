@@ -148,11 +148,15 @@ def test_admin_account_and_system_audit_routes_are_admin_only(api, world):
     audit = api.get("/admin/system-audit", headers=admin)
     assert audit.status_code == 200
 
-def test_administrator_does_not_see_document_content_by_default(api, world):
+def test_administrator_steps_in_for_reviewer_and_manager_only(api, world):
+    """Chốt 31/12: đọc và làm thay Reviewer / Manager (test_approval.py); không upload hay tạo lô thay Requester."""
     w = world
-    assert api.get(f"/documents/{w['doc_req_a']}", headers=bearer(ADMIN)).status_code == 404
-    assert api.get(f"/batches/{w['batch_a1']}/manifest", headers=bearer(ADMIN)).status_code == 404
-    assert api.post(f"/jobs/{w['job_dlq']}/retry", headers=bearer(ADMIN)).status_code == 404
+    assert api.get(f"/documents/{w['doc_req_a']}", headers=bearer(ADMIN)).status_code == 200
+    assert api.get(f"/batches/{w['batch_a1']}/manifest", headers=bearer(ADMIN)).status_code == 200
+    body = {"client_id": w["client"]["A"], "engagement_id": "E1"}
+    assert _status(api.post("/batches", json=body, headers=bearer(ADMIN))) == (403, "forbidden")
+    assert _status(upload(api, ADMIN, w["batch_a1"], INVOICE_1, invoice(INVOICE_1))) == (403, "forbidden")
+    assert api.post(f"/jobs/{w['job_dlq']}/retry", headers=bearer(ADMIN)).status_code == 201
 
 
 def test_only_administrator_adds_tax_entities(api, world):

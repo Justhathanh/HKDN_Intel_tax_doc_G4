@@ -257,7 +257,7 @@ def test_needs_resubmission_goes_back_to_requester(api, world):
     ("req-a2", 404),     # requester khác: không thấy file của req-a
     ("mgr-a-e2", 404),   # engagement khác
     ("mgr-b", 404),      # khách hàng khác
-    ("admin-1", 404),    # administrator không mặc nhiên xem chứng từ
+    ("admin-1", 403),    # administrator can thiệp phần Reviewer / Manager, không tiếp nhận thay Requester
     ("rev-a", 403),      # thấy hồ sơ nhưng reviewer không triage
 ])
 def test_triage_scope_and_role(api, world, user, status):
@@ -520,7 +520,7 @@ def test_original_file_for_reviewer_only_in_scope(api, world):
     assert r.status_code == 200 and r.content == invoice(INVOICE_1)
     assert r.headers["content-disposition"].startswith("attachment;")
     assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("req-a2")).status_code == 404
-    assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("admin-1")).status_code == 404
+    assert api.get(f"/documents/{world['doc_req_a']}/original", headers=bearer("admin-1")).status_code == 200
     assert api.get(f"/documents/{uuid.uuid4()}/original", headers=bearer("rev-a")).status_code == 404
 
 

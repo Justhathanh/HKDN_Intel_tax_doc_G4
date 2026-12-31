@@ -45,12 +45,13 @@ def test_g4t108_non_admin_dashboard_denied(api, world, user):
 
 
 @pytest.mark.parametrize("suffix", ["", "/original", "/extraction", "/review"])
-def test_g4t108_admin_document_content_denied(api, world, suffix):
+def test_g4t108_document_content_scope(api, world, suffix):
     doc_id = world["doc_req_a"]
     path = f"/documents/{doc_id}{suffix}"
 
-    allowed = api.get(path, headers=bearer("rev-a"))
-    assert allowed.status_code == 200
+    # Chốt 31/12: Administrator đọc được chứng từ để can thiệp khi có sự cố (G4T-112).
+    for user in ("rev-a", ADMIN):
+        assert api.get(path, headers=bearer(user)).status_code == 200
 
-    denied = api.get(path, headers=bearer(ADMIN))
+    denied = api.get(path, headers=bearer("mgr-b"))
     assert denied.status_code in (403, 404)

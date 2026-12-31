@@ -35,6 +35,7 @@ from .authz import (
     batch_for,
     document_for,
     engagement_permissions,
+    engagement_scopes,
 )
 from .db import get_db
 from .domain_models import ApprovalRecord, BatchApproval, ReviewCase, ReviewChange
@@ -481,7 +482,7 @@ def pending_approvals(client_id: str | None = None, engagement_id: str | None = 
                       limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                       db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Hồ sơ Reviewer đã xác nhận (WAITING_MANAGER_APPROVAL) ở mọi engagement người gọi có quyền duyệt."""
-    scopes = [(c, e) for (c, e) in user.engagement_roles
+    scopes = [(c, e) for c, e in engagement_scopes(db, user)
               if DOCUMENT_APPROVE in engagement_permissions(user, c, e)
               and (client_id is None or c == client_id) and (engagement_id is None or e == engagement_id)]
     if not scopes:

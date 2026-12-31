@@ -4,7 +4,7 @@ Phân quyền (ma trận PO 06/12 + mô tả G4T-98):
 - Requester: triage hồ sơ do chính mình gửi (`document.triage`).
 - Reviewer: đọc, sửa trường, gửi kết quả review (`document.review`).
 - Engagement manager: đọc và phê duyệt; không tiếp nhận hoặc triage chứng từ.
-- Administrator: không mặc nhiên đọc nội dung chứng từ.
+- Administrator: can thiệp khi có sự cố, bắt buộc lý do và có audit riêng (`admin_intervention.py`).
 Không có quyền đọc -> 404; đọc được nhưng thiếu quyền thao tác -> 403 (ghi audit `denied`).
 
 Audit (G4T-95): triage, đổi queue, sửa trường, gửi review. Audit chỉ ghi mã định danh, tên trường và mã lý do,
@@ -32,6 +32,7 @@ from .authz import (
     client_ids_with_access,
     document_for,
     engagement_permissions,
+    engagement_scopes,
     visible_documents_condition,
 )
 from .db import get_db
@@ -749,7 +750,7 @@ def batch_review_status(batch_id: str, db: Session = Depends(get_db), user: User
 def engagement_review_status(client_id: str, engagement_id: str, db: Session = Depends(get_db),
                              user: User = Depends(current_user)):
     perms = engagement_permissions(user, client_id, engagement_id)
-    if not perms:
+    if not perms or (client_id, engagement_id) not in engagement_scopes(db, user):
         raise ApiError("not_found")
     batches = db.scalars(select(Batch).where(Batch.client_id == client_id, Batch.engagement_id == engagement_id)
                          .order_by(Batch.created_at)).all()
@@ -784,7 +785,7 @@ def _assignee_column():
 def _queue_scope(db: Session, user: User, queue: str, client_id: str | None, engagement_id: str | None,
                  batch_id: str | None) -> list:
     """Điều kiện chung của queue. Lọc theo khách hàng / lô không được xem -> 404, giống như ID không tồn tại."""
-    if client_id and client_id not in client_ids_with_access(user):
+    if client_id and not user.is_admin and client_id not in client_ids_with_access(user):
         raise ApiError("not_found")
     if batch_id:
         batch_for(db, user, batch_id)

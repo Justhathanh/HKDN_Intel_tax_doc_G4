@@ -169,7 +169,8 @@ def test_pending_list_only_in_engagements_em_approves(api, world):
     assert mine["total"] == 2
     assert {i["document_id"] for i in mine["items"]} == {w["doc_req_a"], w["doc_ok2"]}
     assert all(i["reviewed_by"] == ["rev-a"] and i["engagement_id"] == "E1" for i in mine["items"])
-    for user in ("mgr-a-e2", "mgr-b", "rev-a", "req-a", "admin-1"):
+    assert api.get("/approvals/pending", headers=bearer("admin-1")).json() == mine
+    for user in ("mgr-a-e2", "mgr-b", "rev-a", "req-a"):
         assert api.get("/approvals/pending", headers=bearer(user)).json()["total"] == 0, user
     assert api.get("/approvals/pending", params={"client_id": w["client"]["B"]},
                    headers=bearer("mgr-a")).json()["total"] == 0

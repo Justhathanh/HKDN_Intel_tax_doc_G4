@@ -7,7 +7,7 @@ from sqlalchemy import select
 from app import approval_api, main, review_api
 from app.db import SessionLocal
 from app.domain_models import ApprovalRecord, AuditLog, BatchApproval, ExtractedField, ExtractionRun, ReviewChange
-from app.models import Document, Submission
+from app.models import Document, Submission, UserEngagementRole
 from app.worker import process_one
 from tests.authz_world import INVOICE_1, bearer, build_world, clean_copy, invoice, upload
 
@@ -65,8 +65,7 @@ def test_summary_lists_pending_and_exceptions(api, world):
     assert body["counts"]["by_review_status"]["WAITING_MANAGER_APPROVAL"] == 2
 
 
-@pytest.mark.parametrize("user, status", [("rev-a", 403), ("req-a", 403), ("mgr-a-e2", 404), ("mgr-b", 404),
-                                          ("admin-1", 404)])
+@pytest.mark.parametrize("user, status", [("rev-a", 403), ("req-a", 403), ("mgr-a-e2", 404), ("mgr-b", 404)])
 def test_only_manager_of_engagement_approves(api, world, user, status):
     batch = world["batch_a1"]
     assert api.get(f"/batches/{batch}/approval-summary", headers=bearer(user)).status_code == status
@@ -357,63 +356,121 @@ def test_manager_retries_failed_processing_from_summary(api, world):
     assert (again.status_code, again.json()["error_code"]) == (409, "job_not_retryable")
 
 
-# ---------------------------------------------------------------- Administrator không làm nghiệp vụ
+# ---------------------------------------------------------------- Administrator can thiệp khi có sự cố (chốt 31/12)
 
 def _admin_calls(api, w) -> dict:
-    """Body hợp lệ cho từng API Reviewer / Manager, để kết quả chỉ phụ thuộc quyền chứ không phải lỗi 422."""
+    """Mọi API của hai module, không kèm lý do: (URL, body, kết quả mong đợi với Administrator)."""
     doc, batch = w["doc_req_a"], w["batch_a1"]
     detail = api.get(f"/documents/{doc}/review", headers=bearer("rev-a")).json()
     d, b, scope = f"/documents/{doc}", f"/batches/{batch}", f"/clients/{w['client']['A']}/engagements/E1"
-    picked = {"document_ids": [doc], "reason": "x"}
+    picked = {"document_ids": [doc], "reason": " "}
+    ok, reason, forbidden = (200, None), (422, "reason_required"), (403, "forbidden")
     return {
-        ("GET", "/review-queues/{queue}"): (f"/review-queues/READY_FOR_REVIEW?batch_id={batch}", None),
-        ("GET", "/batches/{batch_id}/review-status"): (f"{b}/review-status", None),
-        ("GET", "/clients/{client_id}/engagements/{engagement_id}/review-status"): (f"{scope}/review-status", None),
-        ("GET", "/documents/{document_id}/review"): (f"{d}/review", None),
+        ("GET", "/review-queues/{queue}"): (f"/review-queues/READY_FOR_REVIEW?batch_id={batch}", None, ok),
+        ("GET", "/batches/{batch_id}/review-status"): (f"{b}/review-status", None, ok),
+        ("GET", "/clients/{client_id}/engagements/{engagement_id}/review-status"): (f"{scope}/review-status", None, ok),
+        ("GET", "/documents/{document_id}/review"): (f"{d}/review", None, ok),
+        ("GET", "/batches/{batch_id}/approval-summary"): (f"{b}/approval-summary", None, ok),
+        ("GET", "/batches/{batch_id}/approvals"): (f"{b}/approvals", None, ok),
+        ("GET", "/approvals/pending"): (f"/approvals/pending?client_id={w['client']['A']}", None, ok),
+        ("GET", "/documents/{document_id}/decision"): (f"{d}/decision", None, ok),
+        # Việc của Reviewer / Engagement Manager: được làm nhưng phải có lý do
         ("PATCH", "/documents/{document_id}/fields/{field_id}"): (
-            f"{d}/fields/{detail['fields'][0]['id']}", {"value": "9", "reason": "x"}),
-        ("POST", "/documents/{document_id}/ready-for-review"): (f"{d}/ready-for-review", {"reason": "x"}),
+            f"{d}/fields/{detail['fields'][0]['id']}", {"value": "9", "reason": " "}, reason),
+        ("POST", "/documents/{document_id}/ready-for-review"): (f"{d}/ready-for-review", {"reason": " "}, reason),
         ("POST", "/documents/{document_id}/submit-review"): (
-            f"{d}/submit-review", {"outcome": "NEEDS_RESUBMISSION", "note": "x"}),
-        ("POST", "/documents/{document_id}/reprocess"): (f"{d}/reprocess", None),
+            f"{d}/submit-review", {"outcome": "WAITING_MANAGER_APPROVAL"}, reason),
+        ("POST", "/documents/{document_id}/reprocess"): (f"{d}/reprocess", None, reason),
+        ("POST", "/batches/{batch_id}/approve"): (f"{b}/approve", {"document_ids": [doc]}, reason),
+        ("POST", "/batches/{batch_id}/return"): (f"{b}/return", {**picked, "to": "reviewer"}, reason),
+        ("POST", "/batches/{batch_id}/reject"): (f"{b}/reject", picked, reason),
+        # Việc của Requester: ngoài phạm vi can thiệp
         ("POST", "/batches/{batch_id}/documents/{document_id}/triage"): (
-            f"{b}/documents/{doc}/triage", {"decision": "ACCEPT"}),
+            f"{b}/documents/{doc}/triage", {"decision": "ACCEPT"}, forbidden),
         ("POST", "/batches/{batch_id}/documents/{document_id}/triage/restore"): (
-            f"{b}/documents/{doc}/triage/restore", None),
-        ("POST", "/batches/{batch_id}/documents/submit"): (f"{b}/documents/submit", {"document_ids": [doc]}),
-        ("GET", "/batches/{batch_id}/approval-summary"): (f"{b}/approval-summary", None),
-        ("POST", "/batches/{batch_id}/approve"): (f"{b}/approve", {"document_ids": [doc]}),
-        ("POST", "/batches/{batch_id}/return"): (f"{b}/return", {**picked, "to": "reviewer"}),
-        ("POST", "/batches/{batch_id}/reject"): (f"{b}/reject", picked),
-        ("GET", "/batches/{batch_id}/approvals"): (f"{b}/approvals", None),
-        ("GET", "/approvals/pending"): (f"/approvals/pending?client_id={w['client']['A']}", None),
-        ("GET", "/documents/{document_id}/decision"): (f"{d}/decision", None),
-        ("POST", "/documents/{document_id}/resubmit"): (f"{d}/resubmit", {"note": "x"}),
+            f"{b}/documents/{doc}/triage/restore", None, forbidden),
+        ("POST", "/batches/{batch_id}/documents/submit"): (
+            f"{b}/documents/submit", {"document_ids": [doc]}, forbidden),
+        ("POST", "/documents/{document_id}/resubmit"): (f"{d}/resubmit", {"note": "x"}, forbidden),
     }
 
 
-def test_administrator_cannot_use_reviewer_or_manager_api(api, world):
-    """Quyết định 30/12: Admin chỉ phân quyền và xem tổng quan, không xem hay xử lý chứng từ cụ thể."""
+def _interventions(*entity_ids: str) -> list[AuditLog]:
+    with SessionLocal() as db:
+        return list(db.scalars(select(AuditLog).where(AuditLog.entity_id.in_(entity_ids),
+                                                      AuditLog.action == "admin_intervention")
+                               .order_by(AuditLog.created_at)))
+
+
+def test_administrator_needs_a_reason_for_reviewer_and_manager_work(api, world):
     calls, admin = _admin_calls(api, world), bearer("admin-1")
     routes = {(method, route.path) for router in (review_api.router, approval_api.router)
               for route in router.routes for method in route.methods}
     assert routes == set(calls)  # API mới của hai module phải được thêm vào đây
 
-    leaked = {}
-    for (method, path), (url, body) in calls.items():
+    for (method, path), (url, body, expected) in calls.items():
         r = api.request(method, url, json=body, headers=admin)
-        if r.status_code != 404 and not (path == "/approvals/pending" and r.json().get("total") == 0):
-            leaked[(method, path)] = r.status_code
-    assert leaked == {}
-    for url in (f"/documents/{world['doc_req_a']}/original", f"/documents/{world['doc_req_a']}/jobs"):
-        assert api.get(url, headers=admin).status_code == 404
-    assert api.post(f"/jobs/{world['job_dlq']}/retry", headers=admin).status_code == 404
-
-    # Không truyền bộ lọc: danh sách rỗng và không lộ tên người gửi, người xử lý.
-    for queue in ("READY_FOR_REVIEW", "NEEDS_CORRECTION", "PROCESSING_ERROR", "NEEDS_RESUBMISSION"):
-        body = api.get(f"/review-queues/{queue}?include_options=true", headers=admin).json()
-        assert (body["total"], body["items"]) == (0, [])
-        assert not any(body["filter_options"].values())
+        code = None if r.status_code == 200 else r.json()["error_code"]
+        assert (r.status_code, code) == expected, (method, path, r.text)
+    # Thiếu lý do thì không có gì thay đổi.
     assert _doc(world["doc_req_a"]).review_status == "WAITING_MANAGER_APPROVAL"
+    assert _interventions(world["doc_req_a"], world["batch_a1"]) == []
     with SessionLocal() as db:
         assert db.scalars(select(ReviewChange).where(ReviewChange.actor == "admin-1")).all() == []
+    missing = f"/clients/{world['client']['A']}/engagements/khong-co/review-status"
+    assert api.get(missing, headers=admin).status_code == 404
+
+
+def test_administrator_fixes_a_document_but_cannot_approve_it(api, world):
+    doc, batch, admin = world["doc_req_a"], world["batch_a1"], bearer("admin-1")
+    api.post(f"/batches/{batch}/return", json={"document_ids": [doc], "to": "reviewer", "reason": "Sai tên"},
+             headers=bearer("mgr-a"))
+    field = next(f for f in api.get(f"/documents/{doc}/review", headers=admin).json()["fields"]
+                 if f["field_name"] == "buyer_name")
+    steps = [
+        ("PATCH", f"/documents/{doc}/fields/{field['id']}", {"value": "CÔNG TY A", "reason": "Reviewer nghỉ đột xuất"}),
+        ("POST", f"/documents/{doc}/ready-for-review", {"reason": "Đã đối chiếu"}),
+        ("POST", f"/documents/{doc}/submit-review", {"outcome": "WAITING_MANAGER_APPROVAL", "note": "Gửi thay"}),
+    ]
+    for method, url, body in steps:
+        r = api.request(method, url, json=body, headers=admin)
+        assert r.status_code == 200, r.text
+
+    events = _interventions(doc)
+    assert [(e.after_data["action"], e.after_data["reason"]) for e in events] == [
+        ("field_corrected", "Reviewer nghỉ đột xuất"), ("review_marked_ready", "Đã đối chiếu"),
+        ("review_submitted", "Gửi thay")]
+    assert all(e.actor == "admin-1" and e.after_data["permission"] == "document.review" for e in events)
+    assert events[0].correlation_id == _audits(doc, "field_corrected")[-1].correlation_id
+
+    approve = {"document_ids": [doc], "note": "Cần gấp"}
+    denied = api.post(f"/batches/{batch}/approve", json=approve, headers=admin)
+    assert (denied.status_code, denied.json()["error_code"]) == (409, "nothing_to_approve")
+    assert denied.json()["details"]["excluded"] == [{"document_id": doc, "reason": "self_reviewed"}]
+    assert api.post(f"/batches/{batch}/approve", json=approve, headers=bearer("mgr-a")).status_code == 200
+
+
+def test_administrator_decides_for_an_absent_manager(api, world):
+    batch, admin = world["batch_a1"], bearer("admin-1")
+    approved = api.post(f"/batches/{batch}/approve", headers=admin,
+                        json={"document_ids": [world["doc_req_a"]], "note": "Manager vắng"})
+    assert approved.status_code == 200, approved.text
+    rejected = api.post(f"/batches/{batch}/reject", headers=admin,
+                        json={"document_ids": [world["doc_ok2"]], "reason": "Sai kỳ kê khai"})
+    assert rejected.status_code == 200, rejected.text
+    assert (_doc(world["doc_req_a"]).review_status, _doc(world["doc_ok2"]).review_status) == (
+        "APPROVED", "NEEDS_RESUBMISSION")
+    assert [(e.after_data["action"], e.after_data["reason"], e.correlation_id) for e in _interventions(batch)] == [
+        ("batch_approved", "Manager vắng", approved.json()["correlation_id"]),
+        ("batch_rejected", "Sai kỳ kê khai", rejected.json()["correlation_id"])]
+
+
+def test_administrator_with_the_role_works_as_that_role(api, world):
+    with SessionLocal() as db:
+        db.add(UserEngagementRole(user_id="admin-1", client_id=world["client"]["A"], engagement_id="E1",
+                                  role="engagement_manager", granted_by="test-setup"))
+        db.commit()
+    r = api.post(f"/batches/{world['batch_a1']}/approve", json={"document_ids": [world["doc_req_a"]]},
+                 headers=bearer("admin-1"))
+    assert r.status_code == 200, r.text
+    assert _interventions(world["batch_a1"]) == []

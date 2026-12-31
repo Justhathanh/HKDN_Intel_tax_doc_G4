@@ -188,7 +188,7 @@ def test_review_to_export(api, returned):
 
     download = f"/exports/{job['id']}/download"
 
-    call("admin-1", "GET", download, 404)
+    call("admin-1", "GET", download, 403)
 
     data = call("req-a", "GET", download)
 
