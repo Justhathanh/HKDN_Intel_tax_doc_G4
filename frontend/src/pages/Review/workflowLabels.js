@@ -48,6 +48,11 @@ const NOTE_LABELS = {
 const lookup = (labels, code) =>
   typeof code === "string" && Object.hasOwn(labels, code) ? labels[code] : code || "—";
 
+// Admin làm thay Reviewer / Manager khi có sự cố: API bắt buộc lý do và ghi audit `admin_intervention`.
+export const isAdminIntervention = (me) => !!me?.system_roles?.includes("administrator");
+export const ADMIN_NOTICE =
+  "Bạn đang can thiệp bằng quyền Quản trị viên. Mỗi thao tác cần ghi lý do và được lưu vào Audit Log.";
+
 export const reviewStatusLabel = (code) => lookup(REVIEW_STATUS_LABELS, code);
 export const reasonLabel = (code) => lookup(REASON_LABELS, code);
 export const isNote = (change) => Object.hasOwn(NOTE_LABELS, change.field_name);

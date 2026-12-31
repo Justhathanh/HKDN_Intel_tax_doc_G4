@@ -13,7 +13,8 @@ import {
 
 import "../../styles/review.css";
 import ReviewDetail from "./ReviewDetail";
-import { documentTypeLabel, formatTime, reviewStatusLabel, withCurrent } from "./workflowLabels";
+import { ADMIN_NOTICE, documentTypeLabel, formatTime, isAdminIntervention, reviewStatusLabel, withCurrent }
+  from "./workflowLabels";
 
 const PAGE_SIZE = 20;
 const UNASSIGNED = "__unassigned__";
@@ -21,6 +22,7 @@ const NO_FILTERS = { document_type: "", review_status: "", requester: "", assign
 const NO_OPTIONS = { document_types: [], review_statuses: [], requesters: [], assignees: [] };
 
 export default function Review({ me }) {
+  const asAdmin = isAdminIntervention(me);
   const [queue, setQueue] = useState("READY_FOR_REVIEW");
   const [clientId, setClientId] = useState("");
   const [engagementId, setEngagementId] = useState("");
@@ -40,11 +42,13 @@ const [batchError, setBatchError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [selectedDocument, setSelectedDocument] = useState(null);
   const [selectedForReady, setSelectedForReady] = useState([]);
-  const [readyReason, setReadyReason] = useState("Đã đối chiếu chứng từ gốc và xác nhận dữ liệu sau chỉnh sửa.");
+  const [readyReason, setReadyReason] = useState(
+    asAdmin ? "" : "Đã đối chiếu chứng từ gốc và xác nhận dữ liệu sau chỉnh sửa.");
   const [readyBusy, setReadyBusy] = useState(false);
   const [readyNotice, setReadyNotice] = useState("");
   const [readyError, setReadyError] = useState("");
   const [selectedForManager, setSelectedForManager] = useState([]);
+  const [managerReason, setManagerReason] = useState("");
   const [managerBusy, setManagerBusy] = useState(false);
   const [managerNotice, setManagerNotice] = useState("");
   const [managerError, setManagerError] = useState("");
@@ -198,7 +202,7 @@ useEffect(() => {
   }, [queue, clientId, engagementId, batchId, filters, search, offset, refresh]);
 
   async function submitSelectedToManager() {
-    if (!selectedForManager.length || managerBusy) return;
+    if (!selectedForManager.length || managerBusy || (asAdmin && !managerReason.trim())) return;
     const selected = [...selectedForManager];
     setManagerBusy(true);
     setManagerNotice("");
@@ -208,7 +212,7 @@ useEffect(() => {
     try {
       for (const documentId of selected) {
         try {
-          await submitReview(documentId, "WAITING_MANAGER_APPROVAL", "");
+          await submitReview(documentId, "WAITING_MANAGER_APPROVAL", managerReason.trim());
           submitted.push(documentId);
         } catch (err) {
           failures.push({ documentId, message: err.message || "Không thể gửi Manager" });
@@ -261,6 +265,8 @@ useEffect(() => {
           Làm mới
         </button>
       </div>
+
+      {asAdmin && <div className="review-warning" role="note">{ADMIN_NOTICE}</div>}
 
       <div className="review-filters">
         <label>
@@ -498,7 +504,12 @@ useEffect(() => {
         {queue === "READY_FOR_REVIEW" && (
           <div className="review-ready-action">
             <p>Chọn các chứng từ đã kiểm tra để gửi đồng thời cho Manager.</p>
-            <button className="primary" disabled={managerBusy || !selectedForManager.length}
+            {asAdmin && (
+              <label>Lý do can thiệp (bắt buộc)
+                <input value={managerReason} maxLength={2000} onChange={(event) => setManagerReason(event.target.value)} />
+              </label>
+            )}
+            <button className="primary" disabled={managerBusy || !selectedForManager.length || (asAdmin && !managerReason.trim())}
               onClick={submitSelectedToManager}>
               Gửi {selectedForManager.length} chứng từ đã chọn cho Manager
             </button>

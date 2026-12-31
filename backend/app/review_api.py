@@ -14,12 +14,12 @@ import json
 from datetime import datetime, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Body, Depends, Query, Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from . import review, review_integrity
+from . import admin_intervention, review, review_integrity
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
 from .authz import (
@@ -115,6 +115,10 @@ class FieldCorrectionIn(BaseModel):
 
 class ReadyForReviewIn(BaseModel):
     reason: str = Field(min_length=1, max_length=1000)
+
+
+class ReprocessIn(BaseModel):
+    reason: str | None = Field(default=None, max_length=1000, description="Bắt buộc khi Administrator can thiệp")
 
 
 class SubmitReviewIn(BaseModel):
@@ -679,8 +683,8 @@ def batch_submit_documents(
 
 
 @router.post("/documents/{document_id}/reprocess")
-def reprocess_document(document_id: str, db: Session = Depends(get_db),
-                       user: User = Depends(current_user)):
+def reprocess_document(document_id: str, body: ReprocessIn | None = Body(default=None),
+                       db: Session = Depends(get_db), user: User = Depends(current_user)):
     """Chạy lại extraction/classification cho tài liệu needs_review chưa triage; chỉ Engagement Manager."""
     try:
         doc = document_for(db, user, document_id, JOB_RETRY)
@@ -689,6 +693,7 @@ def reprocess_document(document_id: str, db: Session = Depends(get_db),
         if target is not None and exc.code == "forbidden":
             _deny(db, exc, target, "document_reprocess_requested", user)
         raise
+    admin = admin_intervention.begin(db, user, doc, JOB_RETRY, body.reason if body else None)
 
     if doc.triage_decision is not None or doc.review_status in review.LOCKED_REVIEW_STATUSES:
         reject_with_audit(
@@ -719,6 +724,8 @@ def reprocess_document(document_id: str, db: Session = Depends(get_db),
               "reason": "refresh_document_type_classifier", "created": created,
               "attempt_no": job.attempt_no},
     )
+    if admin:
+        admin.record(db, doc, user=user, action="document_reprocess_requested", correlation_id=cid)
     db.commit()
     log_audit(action="document_reprocess_requested", outcome="success" if created else "duplicate",
               entity_type="processing_job", entity_id=job.id, correlation_id=cid)
@@ -886,6 +893,7 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
         raise ApiError("not_found")
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
+        admin = admin_intervention.begin(db, user, doc, DOCUMENT_REVIEW, body.reason)
         _require_reviewable(doc)
         _require_requester_decision(doc)
     except ApiError as exc:
@@ -917,6 +925,8 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id, action="field_corrected",
                     actor=user.name, data={"extracted_field_id": field.id, "field_name": field.field_name,
                                            "review_change_id": change.id, "validation_revision": revision})
+    if admin:
+        admin.record(db, doc, user=user, action="field_corrected", correlation_id=cid)
     review.set_review_state(db, doc, actor=user.name, action="review_status_changed", queue=target_queue,
                             status=review.IN_REVIEW, reason="draft_saved", correlation_id=cid)
     db.commit()
@@ -933,6 +943,7 @@ def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session 
     review_integrity.lock_document(db, doc)
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
+        admin = admin_intervention.begin(db, user, doc, DOCUMENT_REVIEW, body.reason)
         _require_reviewable(doc)
         _require_requester_decision(doc)
         run = review.latest_run(db, doc.id)
@@ -955,6 +966,8 @@ def mark_ready_for_review(document_id: str, body: ReadyForReviewIn, db: Session 
     cid = add_audit(db, client_id=doc.client_id, entity_type="document", entity_id=doc.id,
                     action="review_marked_ready", actor=user.name,
                     data={"reason": body.reason.strip(), "document_verdict": summary.document_verdict})
+    if admin:
+        admin.record(db, doc, user=user, action="review_marked_ready", correlation_id=cid)
     review.set_review_state(db, doc, actor=user.name, action="review_status_changed",
                             queue=review.READY_FOR_REVIEW, status=review.IN_REVIEW,
                             reason="reviewer_confirmed_ready", correlation_id=cid)
@@ -976,6 +989,7 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
     run = review.latest_run(db, doc.id)
     try:
         document_for(db, user, document_id, DOCUMENT_REVIEW)
+        admin = admin_intervention.begin(db, user, doc, DOCUMENT_REVIEW, body.note)
         _require_reviewable(doc)
         if body.outcome in (review.WAITING_MANAGER_APPROVAL, review.NEEDS_RESUBMISSION):
             _require_requester_decision(doc)
@@ -1016,6 +1030,8 @@ def submit_review(document_id: str, body: SubmitReviewIn, db: Session = Depends(
                     actor=user.name, data={"outcome": body.outcome, "review_case_id": case.id,
                                            "data_version": version,
                                            "has_note": bool((body.note or "").strip())})
+    if admin:
+        admin.record(db, doc, user=user, action="review_submitted", correlation_id=cid)
     if body.note and body.note.strip():
         db.add(ReviewChange(review_case_id=case.id, extracted_field_id=None, field_name="__review_note__",
                             old_value=None, new_value=None, reason=body.note.strip(), actor=user.name))

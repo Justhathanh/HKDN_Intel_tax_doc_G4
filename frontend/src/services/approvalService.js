@@ -31,8 +31,11 @@ export function retryJob(jobId) {
   return apiRequest(`/jobs/${id(jobId)}/retry`, { method: "POST" });
 }
 
-export function reprocessDocument(documentId) {
-  return apiRequest(`/documents/${id(documentId)}/reprocess`, { method: "POST" });
+export function reprocessDocument(documentId, reason) {
+  return apiRequest(`/documents/${id(documentId)}/reprocess`, {
+    method: "POST",
+    ...(reason ? { body: JSON.stringify({ reason }) } : {}),
+  });
 }
 
 export function returnDocumentsToRequester(batchId, documentIds, reason, to = "requester") {

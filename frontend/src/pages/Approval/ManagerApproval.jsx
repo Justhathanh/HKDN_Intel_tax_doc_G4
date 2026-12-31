@@ -7,7 +7,8 @@ import {
 } from "../../services/approvalService";
 import { getDocumentReview } from "../../services/reviewService";
 import { IdentityCollisions, OriginalPreview } from "../Review/ReviewDetail";
-import { changeLabel, formatTime, isNote, reasonLabel, reviewStatusLabel } from "../Review/workflowLabels";
+import { ADMIN_NOTICE, changeLabel, formatTime, isAdminIntervention, isNote, reasonLabel, reviewStatusLabel }
+  from "../Review/workflowLabels";
 import { buildApproval, canApprove, describeExcluded } from "./approvalRequest";
 import "../../styles/managerApproval.css";
 
@@ -131,6 +132,7 @@ function ManagerDocumentDetail({ document, onClose }) {
 }
 
 export default function ManagerApproval({ me }) {
+  const asAdmin = isAdminIntervention(me);
   const [search, setSearch] = useState("");
   const engagements = useMemo(
     () => (me?.engagements || []).filter((item) => item.roles?.includes("engagement_manager")),
@@ -207,7 +209,7 @@ export default function ManagerApproval({ me }) {
 
   async function approveSelected() {
     const request = buildApproval(pending, selectedIds, overrideReasons, approveNote);
-    if (!batchId || !request.document_ids.length || busy) return;
+    if (!batchId || !request.document_ids.length || busy || (asAdmin && !request.note)) return;
     if (request.identity_overrides.length && !window.confirm(
       `${request.identity_overrides.length} chứng từ trùng định danh hóa đơn với chứng từ khác. Vẫn phê duyệt và ghi lại lý do?`)) return;
     setBusy(true); setError(""); setNotice("");
@@ -237,10 +239,15 @@ export default function ManagerApproval({ me }) {
 
   async function retryException(item) {
     if (busy) return;
+    let reason;
+    if (asAdmin && !item.can_retry) {
+      reason = window.prompt("Lý do xử lý lại chứng từ này:")?.trim();
+      if (!reason) return;
+    }
     setBusy(true); setError(""); setNotice("");
     try {
       if (item.can_retry) await retryJob(item.job_id);
-      else await reprocessDocument(item.document_id);
+      else await reprocessDocument(item.document_id, reason);
       setNotice(`Đã đưa ${item.file_name} vào hàng xử lý lại. Bấm Làm mới để xem kết quả.`);
       setRevision((value) => value + 1);
     } catch (err) { setError(messageOf(err)); }
@@ -267,6 +274,7 @@ export default function ManagerApproval({ me }) {
           onClick={() => setRevision((value) => value + 1)}>Làm mới</button>
       </div>
       <p className="muted">Chỉ chứng từ đã phê duyệt mới được xuất dữ liệu.</p>
+      {asAdmin && <div className="notice" role="note">{ADMIN_NOTICE}</div>}
       <div className="panel manager-approval-filters">
         <label>Khách hàng<select value={clientId} onChange={(event) => {
           const next = event.target.value; const scope = engagements.find((item) => item.client_id === next);
@@ -315,9 +323,9 @@ export default function ManagerApproval({ me }) {
             </table>
           </div>}
           <div className="manager-approval-actions">
-            <label>Ghi chú phê duyệt (không bắt buộc)<textarea rows={2} maxLength={2000} value={approveNote}
+            <label>{asAdmin ? "Lý do can thiệp (bắt buộc)" : "Ghi chú phê duyệt (không bắt buộc)"}<textarea rows={2} maxLength={2000} value={approveNote}
               onChange={(event) => setApproveNote(event.target.value)} disabled={busy} /></label>
-            <button type="button" disabled={busy || !selectedEligible.length} onClick={approveSelected}>
+            <button type="button" disabled={busy || !selectedEligible.length || (asAdmin && !approveNote.trim())} onClick={approveSelected}>
               Phê duyệt {selectedEligible.length} chứng từ đủ điều kiện
             </button>
             <label>Chuyển về<select value={returnTo} onChange={(event) => setReturnTo(event.target.value)} disabled={busy}>

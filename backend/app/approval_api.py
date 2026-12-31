@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
-from . import jobs, review, review_integrity
+from . import admin_intervention, jobs, review, review_integrity
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
 from .authz import (
@@ -62,7 +62,7 @@ class IdentityOverrideIn(BaseModel):
 class ApproveIn(BaseModel):
     document_ids: list[str] | None = Field(default=None, max_length=500,
                                            description="null = mọi hồ sơ đủ điều kiện trong lô")
-    note: str | None = Field(default=None, max_length=2000)
+    note: str | None = Field(default=None, max_length=2000, description="Bắt buộc khi Administrator can thiệp")
     expected_versions: dict[str, str] = Field(
         default_factory=dict, description="document_id -> data_version Manager đang xem; khác hiện tại thì không duyệt")
     identity_overrides: list[IdentityOverrideIn] = Field(
@@ -314,6 +314,7 @@ def approve_batch(batch_id: str, body: ApproveIn, db: Session = Depends(get_db),
     từng hồ sơ nằm trong `details.excluded`.
     """
     batch, _ = _approver_batch(db, user, batch_id, "batch_approved")
+    admin = admin_intervention.begin(db, user, batch, DOCUMENT_APPROVE, body.note)
     docs = _batch_documents(db, batch)
     if body.document_ids is None:
         candidates = [d for d in docs.values() if d.review_status == review.WAITING_MANAGER_APPROVAL]
@@ -346,6 +347,8 @@ def approve_batch(batch_id: str, body: ApproveIn, db: Session = Depends(get_db),
                     actor=user.name, data={"engagement_id": batch.engagement_id,
                                            "document_ids": [d.id for d, _ in approved], "excluded": excluded,
                                            "versions": {d.id: check.version for d, check in approved}})
+    if admin:
+        admin.record(db, batch, user=user, action="batch_approved", correlation_id=cid)
     for doc, check in approved:
         if check.collisions:
             _record_override(db, doc, check, overrides[doc.id], user, batch, cid)
@@ -372,6 +375,7 @@ class RejectIn(BaseModel):
 def _send_back(db: Session, user: User, batch: Batch, document_ids: list[str], *, to: str, reason: str,
                decision: str, action: str) -> BatchDecisionOut:
     """Trả hồ sơ đang chờ duyệt: `returned` (về Reviewer / Requester) hoặc `rejected` (Reject, về Requester)."""
+    admin = admin_intervention.begin(db, user, batch, DOCUMENT_APPROVE, reason)
     docs = _batch_documents(db, batch)
     ids = list(dict.fromkeys(document_ids))
     for doc_id in sorted(set(ids) & docs.keys()):
@@ -393,6 +397,8 @@ def _send_back(db: Session, user: User, batch: Batch, document_ids: list[str], *
     cid = add_audit(db, client_id=batch.client_id, entity_type="batch", entity_id=batch.id, action=action,
                     actor=user.name, data={"engagement_id": batch.engagement_id, "document_ids": ids,
                                            "to": to, "decision": decision})
+    if admin:
+        admin.record(db, batch, user=user, action=action, correlation_id=cid)
     for doc_id in ids:
         doc = docs[doc_id]
         db.add(ApprovalRecord(client_id=doc.client_id, document_id=doc.id, decision=decision, actor=user.name,

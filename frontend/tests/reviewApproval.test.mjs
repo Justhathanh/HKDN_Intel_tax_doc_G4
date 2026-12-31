@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildApproval, canApprove, describeExcluded } from "../src/pages/Approval/approvalRequest.js";
 import { roleMenus } from "../src/auth/permissions.js";
-import { changeLabel, collisionText, documentTypeLabel, isNote, reasonLabel, reviewStatusLabel, withCurrent }
+import { changeLabel, collisionText, documentTypeLabel, isAdminIntervention, isNote, reasonLabel, reviewStatusLabel,
+  withCurrent }
   from "../src/pages/Review/workflowLabels.js";
 
 const ready = { document_id: "a", file_name: "a.xml", eligible: true, needs_override: false, data_version: "v-a" };
@@ -60,4 +61,10 @@ test("Admin không có màn Reviewer, Manager hay chứng từ", () => {
   for (const page of ["review", "approval", "documents", "upload", "exports", "jobs"]) {
     assert.equal(roleMenus.administrator.includes(page), false, page);
   }
+});
+
+test("chỉ tài khoản Quản trị viên phải ghi lý do can thiệp", () => {
+  assert.equal(isAdminIntervention({ system_roles: ["administrator"], engagements: [] }), true);
+  assert.equal(isAdminIntervention({ system_roles: [], engagements: [{ roles: ["engagement_manager"] }] }), false);
+  assert.equal(isAdminIntervention(undefined), false);
 });

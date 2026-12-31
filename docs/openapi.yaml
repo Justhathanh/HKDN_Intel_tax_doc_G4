@@ -642,6 +642,14 @@ paths:
         schema:
           type: string
           title: Document Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/ReprocessIn'
+              - type: 'null'
+              title: Body
       responses:
         '200':
           description: Successful Response
@@ -2710,6 +2718,7 @@ components:
             maxLength: 2000
           - type: 'null'
           title: Note
+          description: Bắt buộc khi Administrator can thiệp
         expected_versions:
           additionalProperties:
             type: string
@@ -4733,6 +4742,17 @@ components:
       - document_ids
       - reason
       title: RejectIn
+    ReprocessIn:
+      properties:
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Reason
+          description: Bắt buộc khi Administrator can thiệp
+      type: object
+      title: ReprocessIn
     RequesterNoteOut:
       properties:
         source:
