@@ -16,7 +16,7 @@ let refreshPromise;
 export async function getAuthConfig() {
   if (!authConfigPromise) {
     authConfigPromise = fetch(`${API_BASE}/auth/config`).then(async (response) => {
-      if (!response.ok) throw new Error("Không thể tải cấu hình xác thực từ Backend.");
+      if (!response.ok) throw new Error("Không thể tải cấu hình xác thực.");
       return response.json();
     }).catch((error) => {
       authConfigPromise = null;
@@ -69,9 +69,14 @@ export function hasSession() {
   return Boolean(sessionStorage.getItem(STORAGE.accessToken));
 }
 
+export function requiresPasswordChange() {
+  const token = sessionStorage.getItem(STORAGE.accessToken);
+  return token ? decodeJwtPayload(token).password_change_required === true : false;
+}
+
 export async function loginWithKeycloak(config) {
   if (!config?.issuer || !config?.client_id) {
-    throw new Error("Backend chưa cung cấp issuer/client_id cho Keycloak.");
+    throw new Error("Thiếu thông tin cấu hình đăng nhập Keycloak.");
   }
 
   const state = randomValue();
@@ -180,6 +185,52 @@ export async function loginWithPassword(username, password) {
   }
 
   saveTokens(result);
+  return result;
+}
+
+async function submitPasswordReset(path, body) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(result.message || "Không thể xử lý yêu cầu đặt lại mật khẩu.");
+  }
+  return result;
+}
+
+export function requestPasswordReset(username) {
+  return submitPasswordReset("/auth/password-reset/requests", { username: username.trim() });
+}
+
+export function confirmPasswordReset(username, token, newPassword) {
+  return submitPasswordReset("/auth/password-reset/confirm", {
+    username: username.trim(),
+    token: token.trim(),
+    new_password: newPassword,
+  });
+}
+
+export async function changeTemporaryPassword(newPassword) {
+  const token = await getAccessToken();
+  if (!token) throw new Error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.");
+
+  const response = await fetch(`${API_BASE}/auth/password/change`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ new_password: newPassword }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.access_token) {
+    throw new Error(result.message || "Không thể đổi mật khẩu.");
+  }
+  saveTokens(result);
+  return result;
 }
 
 export async function loginWithDev(userId) {

@@ -131,6 +131,28 @@ class SubmissionHistory(BaseModel):
     items: list[SubmissionHistoryItem]
 
 
+class TrashItem(BaseModel):
+    id: str
+    item_type: str
+    file_name: str | None = None
+    batch_id: str | None = None
+    size: int | None = None
+    reason: str | None = None
+    deleted_by: str
+    deleted_at: str
+    received_at: str | None = None
+    user_id: str | None = None
+    display_name: str | None = None
+    email: str | None = None
+
+
+class TrashList(BaseModel):
+    total: int
+    limit: int
+    offset: int
+    items: list[TrashItem]
+
+
 class ExtractionRunOut(BaseModel):
     id: str
     job_id: str | None

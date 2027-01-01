@@ -1,7 +1,10 @@
 
 import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
+import TablePagination from "../../components/TablePagination";
+import ExpandableText from "../../components/ExpandableText";
 import React, { useEffect, useState } from "react";
+import { useConfirm } from "../../components/ConfirmationProvider";
 
 import {
   REVIEW_QUEUES,
@@ -15,9 +18,8 @@ import {
 import "../../styles/review.css";
 import ReviewDetail from "./ReviewDetail";
 
-const PAGE_SIZE = 20;
-
 export default function Review({ me }) {
+  const confirmAction = useConfirm();
   const [queue, setQueue] = useState("READY_FOR_REVIEW");
   const [clientId, setClientId] = useState("");
   const [engagementId, setEngagementId] = useState("");
@@ -26,6 +28,7 @@ export default function Review({ me }) {
 const [batchLoading, setBatchLoading] = useState(false);
 const [batchError, setBatchError] = useState("");
   const [offset, setOffset] = useState(0);
+  const [limit, setLimit] = useState(20);
 
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
@@ -47,6 +50,7 @@ const [batchError, setBatchError] = useState("");
   const visibleItems = items.filter(item => matchesSearch(search, item.file_name, item.document_id, item.uploaded_by, item.batch_id));
   function applySearch(query) {
     setSearch(query);
+    setOffset(0);
     setSelectedForReady([]);
     setSelectedForManager([]);
   }
@@ -145,7 +149,7 @@ useEffect(() => {
           client_id: clientId,
           engagement_id: engagementId,
           batch_id: batchId.trim(),
-          limit: PAGE_SIZE,
+          limit,
           offset,
         });
 
@@ -170,11 +174,17 @@ useEffect(() => {
     return () => {
       active = false;
     };
-  }, [queue, clientId, engagementId, batchId, offset, refresh]);
+  }, [queue, clientId, engagementId, batchId, offset, limit, refresh]);
 
   async function submitSelectedToManager() {
     if (!selectedForManager.length || managerBusy) return;
     const selected = [...selectedForManager];
+    const confirmed = await confirmAction({
+      title: "Xác nhận gửi chứng từ",
+      message: `Gửi ${selected.length} chứng từ đã chọn sang Manager để phê duyệt?`,
+      confirmText: "Gửi Manager",
+    });
+    if (!confirmed) return;
     setManagerBusy(true);
     setManagerNotice("");
     setManagerError("");
@@ -204,6 +214,12 @@ useEffect(() => {
 
   async function moveSelectedToReady() {
     if (!selectedForReady.length || !readyReason.trim() || readyBusy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận chuyển hồ sơ",
+      message: `Chuyển ${selectedForReady.length} hồ sơ đã chọn sang hàng đợi sẵn sàng xem xét?`,
+      confirmText: "Chuyển hồ sơ",
+    });
+    if (!confirmed) return;
     setReadyBusy(true); setReadyNotice(""); setReadyError("");
     let moved = 0;
     const failures = [];
@@ -390,10 +406,10 @@ useEffect(() => {
                           ? [...new Set([...current, item.document_id])]
                           : current.filter((id) => id !== item.document_id))} /></td>
                     )}
-                    <td role="cell" data-label="Tên chứng từ">{item.file_name}</td>
+                    <td role="cell" data-label="Tên chứng từ"><ExpandableText>{item.file_name}</ExpandableText></td>
                     <td role="cell" data-label="Trạng thái xử lý">{item.status}</td>
                     <td role="cell" data-label="Trạng thái kiểm duyệt">{item.review_status || "—"}</td>
-                    <td role="cell" data-label="Người tải lên">{item.uploaded_by}</td>
+                    <td role="cell" data-label="Người tải lên"><ExpandableText>{item.uploaded_by}</ExpandableText></td>
 
 <td role="cell" data-label="Ngày tiếp nhận">
   {item.received_at
@@ -434,8 +450,8 @@ useEffect(() => {
 
         {queue === "NEEDS_CORRECTION" && (
           <div className="review-ready-action">
-            <label>Lý do xác nhận đã đối chiếu
-              <input value={readyReason} maxLength={1000} onChange={(event) => setReadyReason(event.target.value)} />
+            <label><span>Lý do xác nhận đã đối chiếu<span className="required-marker"> (*)</span></span>
+              <input value={readyReason} maxLength={1000} required onChange={(event) => setReadyReason(event.target.value)} />
             </label>
             <button className="primary" disabled={readyBusy || !selectedForReady.length || !readyReason.trim()}
               onClick={moveSelectedToReady}>
@@ -445,31 +461,14 @@ useEffect(() => {
             {readyError && <p className="review-error" role="alert">{readyError}</p>}
           </div>
         )}
-        <div className="review-pagination">
-          <button
-            className="secondary"
-            disabled={loading || offset === 0}
-            onClick={() =>
-              setOffset(Math.max(0, offset - PAGE_SIZE))
-            }
-          >
-            Trang trước
-          </button>
-
-          <span>
-            Trang {Math.floor(offset / PAGE_SIZE) + 1}
-            {" / "}
-            {Math.max(1, Math.ceil(total / PAGE_SIZE))}
-          </span>
-
-          <button
-            className="secondary"
-            disabled={loading || offset + PAGE_SIZE >= total}
-            onClick={() => setOffset(offset + PAGE_SIZE)}
-          >
-            Trang sau
-          </button>
-        </div>
+        <TablePagination
+          total={total}
+          offset={offset}
+          limit={limit}
+          disabled={loading}
+          onPageChange={setOffset}
+          onPageSizeChange={(value) => { setLimit(value); setOffset(0); }}
+        />
             </div>
 
       {selectedDocument && (

@@ -104,6 +104,18 @@ def test_dev_token_is_rejected_and_disabled_in_keycloak_mode(api, oidc, monkeypa
     assert api.post("/auth/dev-token", json={"user_id": "x"}).status_code == 404
 
 
+def test_dev_token_uses_configured_user_claim(monkeypatch):
+    monkeypatch.delenv("AUTH_JWKS_URL", raising=False)
+    monkeypatch.setenv("AUTH_JWT_SECRET", "test-only-signing-key-not-a-secret-0001")
+    monkeypatch.setenv("AUTH_ISSUER", ISSUER)
+    monkeypatch.setenv("AUTH_AUDIENCE", AUDIENCE)
+    monkeypatch.setenv("AUTH_USER_CLAIM", "preferred_username")
+
+    token = auth.issue_dev_token("test.admin")
+
+    assert auth.verify_token(token) == "test.admin"
+
+
 def test_auth_config_tells_frontend_how_to_login(api, oidc, monkeypatch):
     cfg = api.get("/auth/config").json()
     assert cfg == {"mode": "oidc", "issuer": ISSUER, "client_id": "thtax-web", "audience": AUDIENCE}
