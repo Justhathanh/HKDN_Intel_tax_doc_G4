@@ -105,6 +105,9 @@ BODY_CLIENT_ROUTES = {
 ADMIN_ROUTES = {
     # G4T-108: tested in test_admin_dashboard.py and test_system_settings.py
     ("GET", "/admin/dashboard"),
+    # G4T-115: Admin-only operational endpoints.
+    ("GET", "/admin/audit-logs"),
+    ("GET", "/admin/system-health"),
     ("GET", "/admin/settings"),
     ("GET", "/admin/settings/audit"),
     ("PATCH", "/admin/settings/{key}"),

@@ -78,6 +78,8 @@ không đại diện cho các thay đổi phân quyền chưa tích hợp.
 Sau khi tích hợp các thay đổi mới, cần chạy lại kiểm thử
 tenant isolation, role permission và audit log.
 
+**Decision 2027-01-01 (Sprint 6):** Administrator is a global business superuser, as in PR #79. All engagement permissions are granted across tenants, while normal users remain tenant-scoped. Business workflow validation and audit logging remain enforced. The baseline above remains historical; current acceptance requires new regression evidence.
+
 ## 7. Nghiệm thu
 
 Jira: https://g4tntax.atlassian.net/browse/G4T-65
