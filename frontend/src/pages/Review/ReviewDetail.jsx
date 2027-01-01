@@ -1,6 +1,13 @@
+import { resolveStatusLabel } from "../../constants/statusLabels.js";
 
 import React, { useEffect, useState } from "react";
+import { resolveFieldLabel } from "../../constants/fieldLabels.js";
+import { useConfirm } from "../../components/ConfirmationProvider";
 
+import {
+  resolveValidationLabel,
+  resolveValidationStatus,
+} from "../../constants/validationLabels.js";
 import {
   getDocumentReview,
   getDocumentOriginal,
@@ -192,10 +199,10 @@ function FieldEditor({
           : "review-field"
       }
     >
-      <h4>{field.field_name}</h4>
+      <h4 title={field.field_name}>{resolveFieldLabel(field.field_name)}</h4>
 
       <p>
-        Trạng thái: {field.field_status}
+        Trạng thái: {resolveStatusLabel(field.field_status)}
       </p>
 
       <p>
@@ -248,11 +255,12 @@ function FieldEditor({
       </label>
 
       <label>
-        Lý do chỉnh sửa
+        <span>Lý do chỉnh sửa<span className="required-marker"> (*)</span></span>
         <textarea
           value={reason}
           maxLength={1000}
           disabled={disabled}
+          required
           placeholder="Nhập lý do..."
           onChange={(event) =>
             setReason(event.target.value)
@@ -301,7 +309,11 @@ function FieldEditor({
 
       {fieldValidations.map((item) => (
         <p key={item.id}>
-          {item.rule_code}: {item.status}
+          <span title={item.rule_code}>
+            {resolveValidationLabel(item.rule_code)}
+          </span>
+          {": "}
+          {resolveValidationStatus(item.status)}
           {" — "}
           {item.message || ""}
         </p>
@@ -315,6 +327,7 @@ export default function ReviewDetail({
   onClose,
   onUpdated,
 }) {
+  const confirmAction = useConfirm();
   const documentId = document.document_id;
 
   const [detail, setDetail] = useState(null);
@@ -373,6 +386,12 @@ export default function ReviewDetail({
 
   async function handleSave(fieldId, value, reason) {
     if (busy || !reason.trim()) return false;
+    const confirmed = await confirmAction({
+      title: "Xác nhận cập nhật dữ liệu",
+      message: "Lưu giá trị chỉnh sửa và cập nhật kết quả kiểm tra cho chứng từ này?",
+      confirmText: "Lưu chỉnh sửa",
+    });
+    if (!confirmed) return false;
 
     setBusy(true);
     setError("");
@@ -420,9 +439,12 @@ export default function ReviewDetail({
       return;
     }
 
-    if (!window.confirm("Xác nhận gửi kết quả kiểm duyệt?")) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: "Xác nhận gửi kết quả kiểm duyệt",
+      message: "Bạn có chắc muốn gửi kết quả kiểm duyệt này không?",
+      confirmText: "Gửi kết quả",
+    });
+    if (!confirmed) return;
 
     setBusy(true);
     setError("");
@@ -493,9 +515,9 @@ export default function ReviewDetail({
       {detail && (
         <>
           <p>
-            Queue: {detail.review_queue || "—"}
+            Hàng đợi: {resolveStatusLabel(detail.review_queue, "—")}
             {" | "}
-            Trạng thái: {detail.review_status || "—"}
+            Trạng thái: {resolveStatusLabel(detail.review_status, "—")}
           </p>
           {detail.triage_reason && (
     <div className="review-warning">
@@ -526,8 +548,8 @@ export default function ReviewDetail({
               <h3>Dữ liệu trích xuất</h3>
 
               <p>
-                Kết quả validation:{" "}
-                {detail.document_verdict || "—"}
+                Kết quả kiểm tra dữ liệu:{" "}
+                {resolveValidationStatus(detail.document_verdict)}
               </p>
 
               {detail.blocking.map((item, index) => (
@@ -535,7 +557,7 @@ export default function ReviewDetail({
                   key={index}
                   className="review-error"
                 >
-                  Lỗi blocking: {item}
+                  Lỗi cần xử lý: {resolveValidationLabel(item)}
                 </div>
               ))}
 
@@ -544,7 +566,7 @@ export default function ReviewDetail({
                   key={index}
                   className="review-warning"
                 >
-                  Cảnh báo: {item}
+                  Cảnh báo: {resolveValidationLabel(item)}
                 </div>
               ))}
 
@@ -562,8 +584,8 @@ export default function ReviewDetail({
               {jobs?.latest && (
                 <div className="review-field">
                   <h4>Thông tin lỗi xử lý</h4>
-                  <p>Job: {jobs.latest.job_id}</p>
-                  <p>Trạng thái: {jobs.latest.status}</p>
+                  <p>Mã tác vụ: {jobs.latest.job_id}</p>
+                  <p>Trạng thái: {resolveStatusLabel(jobs.latest.status)}</p>
                   <p>
                     Mã lỗi:{" "}
                     {jobs.latest.error?.code || "—"}
@@ -588,7 +610,7 @@ export default function ReviewDetail({
                 />
               ))}
 
-              <h3>Validation toàn chứng từ</h3>
+              <h3>Kiểm tra toàn chứng từ</h3>
 
               {detail.validations
                 .filter(
@@ -597,7 +619,11 @@ export default function ReviewDetail({
                 )
                 .map((item) => (
                   <p key={item.id}>
-                    {item.rule_code}: {item.status}
+                    <span title={item.rule_code}>
+                      {resolveValidationLabel(item.rule_code)}
+                    </span>
+                    {": "}
+                    {resolveValidationStatus(item.status)}
                     {" — "}
                     {item.message || ""}
                   </p>
@@ -617,7 +643,8 @@ export default function ReviewDetail({
                 key={change.id}
                 className="review-field"
               >
-                <strong>{change.field_name}</strong>
+                <strong title={change.field_name}>
+                  {resolveFieldLabel(change.field_name)}</strong>
 
                 <p>
                   {change.old_value ?? "—"}
@@ -643,11 +670,12 @@ export default function ReviewDetail({
               <h3>Kết quả kiểm duyệt</h3>
 
               <label>
-                Ghi chú / Lý do xử lý
+                <span>Ghi chú / Lý do xử lý<span className="required-marker"> (*)</span></span>
                 <textarea
                   value={note}
                   maxLength={2000}
                   disabled={busy}
+                  required
                   onChange={(event) =>
                     setNote(event.target.value)
                   }

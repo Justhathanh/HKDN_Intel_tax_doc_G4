@@ -48,6 +48,33 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /auth/password/change:
+    post:
+      tags:
+      - auth
+      summary: Change Temporary Password
+      operationId: change_temporary_password_auth_password_change_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordChangeIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /auth/dev-token:
     post:
       tags:
@@ -238,6 +265,39 @@ paths:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
   /admin/engagement-roles/{grant_id}:
+    patch:
+      tags:
+      - admin
+      summary: Update Role
+      operationId: update_role_admin_engagement_roles__grant_id__patch
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: grant_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Grant Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GrantUpdate'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GrantOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
     delete:
       tags:
       - admin
@@ -262,18 +322,308 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /auth/password-reset/requests:
+    post:
+      tags:
+      - auth
+      summary: Request Password Reset
+      operationId: request_password_reset_auth_password_reset_requests_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetRequestIn'
+        required: true
+      responses:
+        '202':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResetMessage'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /auth/password-reset/confirm:
+    post:
+      tags:
+      - auth
+      summary: Confirm Password Reset
+      operationId: confirm_password_reset_auth_password_reset_confirm_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetConfirmIn'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResetCompleteMessage'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /ai/chat:
+    post:
+      tags:
+      - AI assistant
+      summary: Ai Chat
+      operationId: ai_chat_ai_chat_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /admin/dashboard:
     get:
       tags:
       - Admin
       summary: Admin Dashboard
+      description: Aggregate-only Admin overview. Legacy totals and trend are preserved.
       operationId: admin_dashboard_admin_dashboard_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: overdue_after_seconds
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 31536000
+            minimum: 1
+          - type: 'null'
+          description: Caller-supplied alert threshold in seconds; not an approved
+            SLA. Omit if unknown.
+          title: Overdue After Seconds
+        description: Caller-supplied alert threshold in seconds; not an approved SLA.
+          Omit if unknown.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminDashboardOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /admin/audit-logs:
+    get:
+      tags:
+      - Admin
+      summary: Admin Audit Logs
+      description: Paginated persisted audit metadata, never raw document or credential
+        values.
+      operationId: admin_audit_logs_admin_audit_logs_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: actor
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 128
+          - type: 'null'
+          description: Literal case-insensitive substring
+          title: Actor
+        description: Literal case-insensitive substring
+      - name: action
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 64
+          - type: 'null'
+          description: Exact action code
+          title: Action
+        description: Exact action code
+      - name: object_type
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 64
+          - type: 'null'
+          description: Exact object type
+          title: Object Type
+        description: Exact object type
+      - name: object_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            minLength: 1
+            maxLength: 128
+          - type: 'null'
+          description: Literal case-insensitive substring
+          title: Object Id
+        description: Literal case-insensitive substring
+      - name: start
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          description: Inclusive UTC start; a naive timestamp is UTC
+          title: Start
+        description: Inclusive UTC start; a naive timestamp is UTC
+      - name: end
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          description: Exclusive UTC end; a naive timestamp is UTC
+          title: End
+        description: Exclusive UTC end; a naive timestamp is UTC
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100000
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminAuditPageOut'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /admin/system-health:
+    get:
+      tags:
+      - Admin
+      summary: Admin Health
+      description: On-demand read-only probes; unknown capability is never reported
+        healthy.
+      operationId: admin_health_admin_system_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminSystemHealthOut'
+      security:
+      - HTTPBearer: []
+  /admin/notifications/count:
+    get:
+      tags:
+      - admin
+      summary: Get Notification Count
+      operationId: get_notification_count_admin_notifications_count_get
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
               schema: {}
+        '422':
+          description: Unprocessable Entity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+      security:
+      - HTTPBearer: []
+  /admin/notifications:
+    get:
+      tags:
+      - admin
+      summary: List Notifications
+      operationId: list_notifications_admin_notifications_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SystemNotificationsOut'
+        '422':
+          description: Unprocessable Entity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+      security:
+      - HTTPBearer: []
+  /admin/notifications/read-all:
+    post:
+      tags:
+      - admin
+      summary: Mark Notifications Read
+      operationId: mark_notifications_read_admin_notifications_read_all_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Unprocessable Entity
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
       security:
       - HTTPBearer: []
   /admin/users:
@@ -375,6 +725,29 @@ paths:
               schema:
                 $ref: '#/components/schemas/AccountValidationError'
           description: Unprocessable Entity
+    delete:
+      tags:
+      - admin
+      summary: Delete User Account
+      operationId: delete_user_account_admin_users__user_id__delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountValidationError'
+          description: Unprocessable Entity
   /admin/users/{user_id}/status:
     patch:
       tags:
@@ -435,16 +808,19 @@ paths:
           minimum: 0
           default: 0
           title: Offset
+      - name: include_total
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: false
+          title: Include Total
       responses:
         '200':
           description: Successful Response
           content:
             application/json:
-              schema:
-                type: array
-                items:
-                  $ref: '#/components/schemas/SystemAuditOut'
-                title: Response List System Audit Admin System Audit Get
+              schema: {}
         '422':
           content:
             application/json:
@@ -1382,6 +1758,333 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /tax-intelligence/scopes:
+    get:
+      tags:
+      - Tax intelligence
+      summary: List Scopes
+      operationId: list_scopes_tax_intelligence_scopes_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /tax-intelligence/rule-versions:
+    get:
+      tags:
+      - Tax intelligence
+      summary: List Rule Versions
+      operationId: list_rule_versions_tax_intelligence_rule_versions_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: as_of
+        in: query
+        required: false
+        schema:
+          type: string
+          format: date
+          title: As Of
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    post:
+      tags:
+      - Tax intelligence
+      summary: Create Rule Version
+      operationId: create_rule_version_tax_intelligence_rule_versions_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RuleVersionIn'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /tax-intelligence/reconciliations:
+    post:
+      tags:
+      - Tax intelligence
+      summary: Create Reconciliation
+      operationId: create_reconciliation_tax_intelligence_reconciliations_post
+      security:
+      - HTTPBearer: []
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_create_reconciliation_tax_intelligence_reconciliations_post'
+      responses:
+        '201':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    get:
+      tags:
+      - Tax intelligence
+      summary: List Reconciliations
+      operationId: list_reconciliations_tax_intelligence_reconciliations_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: batch_id
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Batch Id
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /tax-intelligence/reconciliations/{report_id}:
+    get:
+      tags:
+      - Tax intelligence
+      summary: Get Reconciliation
+      operationId: get_reconciliation_tax_intelligence_reconciliations__report_id__get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: report_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Report Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /tax-intelligence/reconciliations/{report_id}/evidence:
+    get:
+      tags:
+      - Tax intelligence
+      summary: Get Evidence Pack
+      operationId: get_evidence_pack_tax_intelligence_reconciliations__report_id__evidence_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: report_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Report Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /trash:
+    get:
+      tags:
+      - trash
+      summary: List Trash
+      operationId: list_trash_trash_get
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 200
+          minimum: 1
+          default: 50
+          title: Limit
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+          title: Offset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TrashList'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /trash/submissions/{submission_id}/restore:
+    post:
+      tags:
+      - trash
+      summary: Restore Submission
+      operationId: restore_submission_trash_submissions__submission_id__restore_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: submission_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Submission Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /trash/submissions/{submission_id}/permanent:
+    delete:
+      tags:
+      - trash
+      summary: Permanently Delete Submission
+      operationId: permanently_delete_submission_trash_submissions__submission_id__permanent_delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: submission_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Submission Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /trash/users/{user_id}/restore:
+    post:
+      tags:
+      - trash
+      summary: Restore User Account
+      operationId: restore_user_account_trash_users__user_id__restore_post
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /trash/users/{user_id}/permanent:
+    delete:
+      tags:
+      - trash
+      summary: Permanently Delete User Account
+      operationId: permanently_delete_user_account_trash_users__user_id__permanent_delete
+      security:
+      - HTTPBearer: []
+      parameters:
+      - name: user_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: User Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /clients/{client_id}/engagements:
     get:
       tags:
@@ -1902,8 +2605,8 @@ paths:
   /submissions/{submission_id}:
     delete:
       summary: Delete Rejected Submission
-      description: Xóa an toàn upload bị từ chối kỹ thuật; không xóa Document đã được
-        tạo/tiếp nhận.
+      description: Chuyển upload bị từ chối kỹ thuật vào thùng rác; không xóa Document
+        đã được tạo/tiếp nhận.
       operationId: delete_rejected_submission_submissions__submission_id__delete
       security:
       - HTTPBearer: []
@@ -2494,6 +3197,721 @@ components:
       - error_code
       - message
       title: AccountValidationError
+    AdminAuditItemOut:
+      properties:
+        source:
+          type: string
+          enum:
+          - tenant
+          - account
+          - setting
+          title: Source
+        id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Id
+        created_at:
+          type: string
+          title: Created At
+        actor:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Actor
+        action:
+          type: string
+          title: Action
+        object_type:
+          type: string
+          title: Object Type
+        object_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Object Id
+        client_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Client Id
+        correlation_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Correlation Id
+        outcome:
+          type: string
+          title: Outcome
+      type: object
+      required:
+      - source
+      - id
+      - created_at
+      - actor
+      - action
+      - object_type
+      - object_id
+      - client_id
+      - correlation_id
+      - outcome
+      title: AdminAuditItemOut
+    AdminAuditPageOut:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AdminAuditItemOut'
+          type: array
+          title: Items
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+        timezone:
+          type: string
+          const: UTC
+          title: Timezone
+        coverage:
+          type: string
+          title: Coverage
+      type: object
+      required:
+      - items
+      - total
+      - limit
+      - offset
+      - timezone
+      - coverage
+      title: AdminAuditPageOut
+    AdminBackupOut:
+      properties:
+        status:
+          type: string
+          title: Status
+        last_backup_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Backup At
+        last_restore_verified_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Restore Verified At
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+      type: object
+      required:
+      - status
+      - last_backup_at
+      - last_restore_verified_at
+      - reason
+      title: AdminBackupOut
+    AdminCorrectionWorkloadOut:
+      properties:
+        reviewer_documents:
+          type: integer
+          title: Reviewer Documents
+        documents_pending_correction:
+          type: integer
+          title: Documents Pending Correction
+        fields_pending_correction:
+          type: integer
+          title: Fields Pending Correction
+        conflict_fields:
+          type: integer
+          title: Conflict Fields
+        requester_flagged_fields:
+          type: integer
+          title: Requester Flagged Fields
+        fields_with_current_validation_issues:
+          type: integer
+          title: Fields With Current Validation Issues
+        blocking_priority_documents:
+          type: integer
+          title: Blocking Priority Documents
+        review_priority_documents:
+          type: integer
+          title: Review Priority Documents
+        reviewer_documents_without_run:
+          type: integer
+          title: Reviewer Documents Without Run
+        known_wait_count:
+          type: integer
+          title: Known Wait Count
+        unknown_wait_count:
+          type: integer
+          title: Unknown Wait Count
+        oldest_reviewer_wait_seconds:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Oldest Reviewer Wait Seconds
+      type: object
+      required:
+      - reviewer_documents
+      - documents_pending_correction
+      - fields_pending_correction
+      - conflict_fields
+      - requester_flagged_fields
+      - fields_with_current_validation_issues
+      - blocking_priority_documents
+      - review_priority_documents
+      - reviewer_documents_without_run
+      - known_wait_count
+      - unknown_wait_count
+      - oldest_reviewer_wait_seconds
+      title: AdminCorrectionWorkloadOut
+    AdminDashboardOut:
+      properties:
+        total_documents:
+          type: integer
+          title: Total Documents
+        total_batches:
+          type: integer
+          title: Total Batches
+        total_engagements:
+          type: integer
+          title: Total Engagements
+        processed_documents:
+          type: integer
+          title: Processed Documents
+        failed_documents:
+          type: integer
+          title: Failed Documents
+        failed_jobs:
+          type: integer
+          title: Failed Jobs
+        retry_jobs:
+          type: integer
+          title: Retry Jobs
+        document_status:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Document Status
+        job_status:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Job Status
+        trend:
+          items:
+            $ref: '#/components/schemas/AdminTrendDayOut'
+          type: array
+          title: Trend
+        timezone:
+          type: string
+          const: UTC
+          title: Timezone
+        operations:
+          $ref: '#/components/schemas/AdminOperationsOut'
+      type: object
+      required:
+      - total_documents
+      - total_batches
+      - total_engagements
+      - processed_documents
+      - failed_documents
+      - failed_jobs
+      - retry_jobs
+      - document_status
+      - job_status
+      - trend
+      - timezone
+      - operations
+      title: AdminDashboardOut
+    AdminErrorCodeOut:
+      properties:
+        error_code:
+          type: string
+          title: Error Code
+        group:
+          type: string
+          title: Group
+        count:
+          type: integer
+          title: Count
+        last_error_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Error At
+      type: object
+      required:
+      - error_code
+      - group
+      - count
+      - last_error_at
+      title: AdminErrorCodeOut
+    AdminExportReconciliationOut:
+      properties:
+        status:
+          type: string
+          title: Status
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        mismatched_rows:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Mismatched Rows
+        duplicate_rows:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Duplicate Rows
+        missing_rows:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Missing Rows
+        rejected_rows:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Rejected Rows
+      type: object
+      required:
+      - status
+      - reason
+      - mismatched_rows
+      - duplicate_rows
+      - missing_rows
+      - rejected_rows
+      title: AdminExportReconciliationOut
+    AdminHealthComponentOut:
+      properties:
+        component:
+          type: string
+          enum:
+          - database
+          - worker
+          - ocr
+          - storage
+          title: Component
+        status:
+          type: string
+          enum:
+          - healthy
+          - unhealthy
+          - unavailable
+          title: Status
+        scope:
+          type: string
+          title: Scope
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        last_checked_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Checked At
+        latency_ms:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Latency Ms
+        uptime_percent:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Uptime Percent
+        error_rate:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Error Rate
+        last_activity_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Activity At
+        queued_jobs:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Queued Jobs
+        running_jobs:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Running Jobs
+        expired_leases:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Expired Leases
+      type: object
+      required:
+      - component
+      - status
+      - scope
+      - reason
+      - last_checked_at
+      - latency_ms
+      - uptime_percent
+      - error_rate
+      title: AdminHealthComponentOut
+    AdminIntakeErrorCodeOut:
+      properties:
+        error_code:
+          type: string
+          title: Error Code
+        group:
+          type: string
+          title: Group
+        count:
+          type: integer
+          title: Count
+        last_error_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Error At
+        outcome:
+          type: string
+          title: Outcome
+      type: object
+      required:
+      - error_code
+      - group
+      - count
+      - last_error_at
+      - outcome
+      title: AdminIntakeErrorCodeOut
+    AdminIntakeErrorsOut:
+      properties:
+        scope:
+          type: string
+          title: Scope
+        recorded_receipts:
+          type: integer
+          title: Recorded Receipts
+        by_outcome:
+          additionalProperties:
+            type: integer
+          type: object
+          title: By Outcome
+        rejected_or_quarantined:
+          type: integer
+          title: Rejected Or Quarantined
+        rejected_or_quarantined_rate_percent:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rejected Or Quarantined Rate Percent
+        by_error_code:
+          items:
+            $ref: '#/components/schemas/AdminIntakeErrorCodeOut'
+          type: array
+          title: By Error Code
+      type: object
+      required:
+      - scope
+      - recorded_receipts
+      - by_outcome
+      - rejected_or_quarantined
+      - rejected_or_quarantined_rate_percent
+      - by_error_code
+      title: AdminIntakeErrorsOut
+    AdminIntakeManifestOut:
+      properties:
+        recorded_documents:
+          type: integer
+          title: Recorded Documents
+        recorded_submissions:
+          type: integer
+          title: Recorded Submissions
+        documents_missing_origin_receipt:
+          type: integer
+          title: Documents Missing Origin Receipt
+        accepted_or_duplicate_receipts_without_valid_document:
+          type: integer
+          title: Accepted Or Duplicate Receipts Without Valid Document
+        batches_with_recorded_link_mismatch:
+          type: integer
+          title: Batches With Recorded Link Mismatch
+        expected_input_manifest_status:
+          type: string
+          title: Expected Input Manifest Status
+        external_count_mismatch:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: External Count Mismatch
+        export_reconciliation_status:
+          type: string
+          title: Export Reconciliation Status
+      type: object
+      required:
+      - recorded_documents
+      - recorded_submissions
+      - documents_missing_origin_receipt
+      - accepted_or_duplicate_receipts_without_valid_document
+      - batches_with_recorded_link_mismatch
+      - expected_input_manifest_status
+      - external_count_mismatch
+      - export_reconciliation_status
+      title: AdminIntakeManifestOut
+    AdminOperationsOut:
+      properties:
+        calculated_at:
+          type: string
+          title: Calculated At
+        queue_age:
+          items:
+            $ref: '#/components/schemas/AdminQueueAgeOut'
+          type: array
+          title: Queue Age
+        bottleneck:
+          $ref: '#/components/schemas/AdminQueueBottleneckOut'
+        processing_errors:
+          $ref: '#/components/schemas/AdminProcessingErrorsOut'
+        intake_errors:
+          $ref: '#/components/schemas/AdminIntakeErrorsOut'
+        validation_issues:
+          $ref: '#/components/schemas/AdminValidationIssuesOut'
+        correction_workload:
+          $ref: '#/components/schemas/AdminCorrectionWorkloadOut'
+        pages_processed:
+          $ref: '#/components/schemas/AdminPagesProcessedOut'
+        intake_manifest:
+          $ref: '#/components/schemas/AdminIntakeManifestOut'
+        export_reconciliation:
+          $ref: '#/components/schemas/AdminExportReconciliationOut'
+      type: object
+      required:
+      - calculated_at
+      - queue_age
+      - bottleneck
+      - processing_errors
+      - intake_errors
+      - validation_issues
+      - correction_workload
+      - pages_processed
+      - intake_manifest
+      - export_reconciliation
+      title: AdminOperationsOut
+    AdminPagesProcessedOut:
+      properties:
+        ocr_observed_pages:
+          type: integer
+          title: Ocr Observed Pages
+        ocr_pages_with_text:
+          type: integer
+          title: Ocr Pages With Text
+        ocr_pages_without_text:
+          type: integer
+          title: Ocr Pages Without Text
+        ocr_later_attempt_pages:
+          type: integer
+          title: Ocr Later Attempt Pages
+        ocr_pages_unknown_attempt:
+          type: integer
+          title: Ocr Pages Unknown Attempt
+        ocr_rows_missing_page_identity:
+          type: integer
+          title: Ocr Rows Missing Page Identity
+        ocr_failed_runs_without_page_results:
+          type: integer
+          title: Ocr Failed Runs Without Page Results
+        ocr_physical_usage_status:
+          type: string
+          title: Ocr Physical Usage Status
+        ocr_pilot_limit_status:
+          type: string
+          title: Ocr Pilot Limit Status
+        actual_cost_status:
+          type: string
+          title: Actual Cost Status
+        xml_finished_runs:
+          type: integer
+          title: Xml Finished Runs
+        xml_succeeded_runs:
+          type: integer
+          title: Xml Succeeded Runs
+        xml_failed_runs:
+          type: integer
+          title: Xml Failed Runs
+      type: object
+      required:
+      - ocr_observed_pages
+      - ocr_pages_with_text
+      - ocr_pages_without_text
+      - ocr_later_attempt_pages
+      - ocr_pages_unknown_attempt
+      - ocr_rows_missing_page_identity
+      - ocr_failed_runs_without_page_results
+      - ocr_physical_usage_status
+      - ocr_pilot_limit_status
+      - actual_cost_status
+      - xml_finished_runs
+      - xml_succeeded_runs
+      - xml_failed_runs
+      title: AdminPagesProcessedOut
+    AdminProcessingErrorsOut:
+      properties:
+        scope:
+          type: string
+          title: Scope
+        terminal_attempts:
+          type: integer
+          title: Terminal Attempts
+        failed_attempts:
+          type: integer
+          title: Failed Attempts
+        retry_attempts:
+          type: integer
+          title: Retry Attempts
+        failure_rate_percent:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Failure Rate Percent
+        by_error_code:
+          items:
+            $ref: '#/components/schemas/AdminErrorCodeOut'
+          type: array
+          title: By Error Code
+      type: object
+      required:
+      - scope
+      - terminal_attempts
+      - failed_attempts
+      - retry_attempts
+      - failure_rate_percent
+      - by_error_code
+      title: AdminProcessingErrorsOut
+    AdminQueueAgeOut:
+      properties:
+        stage:
+          type: string
+          title: Stage
+        role:
+          type: string
+          title: Role
+        count:
+          type: integer
+          title: Count
+        known_age_count:
+          type: integer
+          title: Known Age Count
+        unknown_age_count:
+          type: integer
+          title: Unknown Age Count
+        oldest_age_seconds:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Oldest Age Seconds
+        average_age_seconds:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Average Age Seconds
+        overdue_after_seconds:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Overdue After Seconds
+        known_overdue_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Known Overdue Count
+      type: object
+      required:
+      - stage
+      - role
+      - count
+      - known_age_count
+      - unknown_age_count
+      - oldest_age_seconds
+      - average_age_seconds
+      - overdue_after_seconds
+      - known_overdue_count
+      title: AdminQueueAgeOut
+    AdminQueueBottleneckOut:
+      properties:
+        oldest_known_age_seconds:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Oldest Known Age Seconds
+        stages:
+          items:
+            type: string
+          type: array
+          title: Stages
+        roles:
+          items:
+            type: string
+          type: array
+          title: Roles
+      type: object
+      required:
+      - oldest_known_age_seconds
+      - stages
+      - roles
+      title: AdminQueueBottleneckOut
+    AdminSystemHealthOut:
+      properties:
+        checked_at:
+          type: string
+          title: Checked At
+        components:
+          items:
+            $ref: '#/components/schemas/AdminHealthComponentOut'
+          type: array
+          title: Components
+        backup:
+          $ref: '#/components/schemas/AdminBackupOut'
+      type: object
+      required:
+      - checked_at
+      - components
+      - backup
+      title: AdminSystemHealthOut
+    AdminTrendDayOut:
+      properties:
+        date:
+          type: string
+          title: Date
+        received:
+          type: integer
+          title: Received
+        succeeded_jobs:
+          type: integer
+          title: Succeeded Jobs
+        failed_jobs:
+          type: integer
+          title: Failed Jobs
+        retries:
+          type: integer
+          title: Retries
+      type: object
+      required:
+      - date
+      - received
+      - succeeded_jobs
+      - failed_jobs
+      - retries
+      title: AdminTrendDayOut
     AdminUserOut:
       properties:
         user_id:
@@ -2504,9 +3922,20 @@ components:
           - type: string
           - type: 'null'
           title: Display Name
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
         is_active:
           type: boolean
           title: Is Active
+        locked_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Locked Until
         login_type:
           type: string
           title: Login Type
@@ -2529,6 +3958,7 @@ components:
       required:
       - user_id
       - display_name
+      - email
       - is_active
       - login_type
       - system_roles
@@ -2570,6 +4000,81 @@ components:
       - role_permissions
       - system_role_permissions
       title: AdminUsersOut
+    AdminValidationCountsOut:
+      properties:
+        evaluated_checks:
+          type: integer
+          title: Evaluated Checks
+        failed_checks:
+          type: integer
+          title: Failed Checks
+        warning_checks:
+          type: integer
+          title: Warning Checks
+        not_evaluated_checks:
+          type: integer
+          title: Not Evaluated Checks
+        failure_rate_percent:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Failure Rate Percent
+      type: object
+      required:
+      - evaluated_checks
+      - failed_checks
+      - warning_checks
+      - not_evaluated_checks
+      - failure_rate_percent
+      title: AdminValidationCountsOut
+    AdminValidationIssuesOut:
+      properties:
+        scope:
+          type: string
+          title: Scope
+        by_scope:
+          additionalProperties:
+            $ref: '#/components/schemas/AdminValidationCountsOut'
+          type: object
+          title: By Scope
+        by_rule_code:
+          items:
+            $ref: '#/components/schemas/AdminValidationRuleOut'
+          type: array
+          title: By Rule Code
+      type: object
+      required:
+      - scope
+      - by_scope
+      - by_rule_code
+      title: AdminValidationIssuesOut
+    AdminValidationRuleOut:
+      properties:
+        scope:
+          type: string
+          title: Scope
+        rule_code:
+          type: string
+          title: Rule Code
+        status:
+          type: string
+          title: Status
+        count:
+          type: integer
+          title: Count
+        last_issue_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Last Issue At
+      type: object
+      required:
+      - scope
+      - rule_code
+      - status
+      - count
+      - last_issue_at
+      title: AdminValidationRuleOut
     ApprovalSummaryOut:
       properties:
         batch_id:
@@ -2850,6 +4355,27 @@ components:
       - rejected_count
       - results
       title: BatchSubmitOut
+    Body_create_reconciliation_tax_intelligence_reconciliations_post:
+      properties:
+        batch_id:
+          type: string
+          maxLength: 36
+          minLength: 1
+          title: Batch Id
+        period:
+          type: string
+          pattern: ^\d{4}-(0[1-9]|1[0-2])$
+          title: Period
+        ledger_file:
+          type: string
+          format: binary
+          title: Ledger File
+      type: object
+      required:
+      - batch_id
+      - period
+      - ledger_file
+      title: Body_create_reconciliation_tax_intelligence_reconciliations_post
     Body_upload_document_batches__batch_id__documents_post:
       properties:
         file:
@@ -2861,6 +4387,59 @@ components:
           description: Một file PDF, JPG, PNG hoặc XML, tối đa 20 MiB
       type: object
       title: Body_upload_document_batches__batch_id__documents_post
+    ChatRequest:
+      properties:
+        message:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Message
+      type: object
+      required:
+      - message
+      title: ChatRequest
+    ChatResponse:
+      properties:
+        answer:
+          type: string
+          title: Answer
+        results:
+          items:
+            $ref: '#/components/schemas/ChatResult'
+          type: array
+          title: Results
+          default: []
+        denied_topics:
+          items:
+            type: string
+          type: array
+          title: Denied Topics
+          default: []
+      type: object
+      required:
+      - answer
+      title: ChatResponse
+    ChatResult:
+      properties:
+        label:
+          type: string
+          title: Label
+        route:
+          type: string
+          title: Route
+        target_id:
+          type: string
+          title: Target Id
+        kind:
+          type: string
+          title: Kind
+      type: object
+      required:
+      - label
+      - route
+      - target_id
+      - kind
+      title: ChatResult
     ClientIn:
       properties:
         name:
@@ -3623,6 +5202,8 @@ components:
         spreadsheet_id:
           anyOf:
           - type: string
+            maxLength: 256
+            pattern: ^[A-Za-z0-9_-]+$
           - type: 'null'
           title: Spreadsheet Id
           description: Bỏ trống để tạo Spreadsheet mới
@@ -3703,6 +5284,24 @@ components:
             type: object
           - type: 'null'
           title: Reconciliation
+        spreadsheet_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Spreadsheet Id
+        sheet_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Sheet Name
+        mode:
+          anyOf:
+          - type: string
+            enum:
+            - mock
+            - live
+          - type: 'null'
+          title: Mode
       type: object
       required:
       - id
@@ -3960,6 +5559,18 @@ components:
       - granted_at
       - revoked_at
       title: GrantOut
+    GrantUpdate:
+      properties:
+        role:
+          type: string
+          maxLength: 32
+          minLength: 1
+          title: Role
+      additionalProperties: false
+      type: object
+      required:
+      - role
+      title: GrantUpdate
     HTTPValidationError:
       properties:
         detail:
@@ -4203,6 +5814,11 @@ components:
         user_id:
           type: string
           title: User Id
+        display_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Display Name
         system_roles:
           items:
             type: string
@@ -4225,6 +5841,19 @@ components:
       - system_permissions
       - engagements
       title: MeOut
+    PasswordChangeIn:
+      properties:
+        new_password:
+          type: string
+          maxLength: 128
+          minLength: 12
+          format: password
+          title: New Password
+          writeOnly: true
+      type: object
+      required:
+      - new_password
+      title: PasswordChangeIn
     PasswordLoginIn:
       properties:
         username:
@@ -4517,6 +6146,62 @@ components:
       - actor
       - created_at
       title: RequesterNoteOut
+    ResetCompleteMessage:
+      properties:
+        message:
+          type: string
+          title: Message
+        email_notification_sent:
+          type: boolean
+          title: Email Notification Sent
+      type: object
+      required:
+      - message
+      - email_notification_sent
+      title: ResetCompleteMessage
+    ResetConfirmIn:
+      properties:
+        username:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Username
+        token:
+          type: string
+          maxLength: 64
+          minLength: 32
+          title: Token
+        new_password:
+          type: string
+          format: password
+          title: New Password
+          writeOnly: true
+      type: object
+      required:
+      - username
+      - token
+      - new_password
+      title: ResetConfirmIn
+    ResetMessage:
+      properties:
+        message:
+          type: string
+          title: Message
+      type: object
+      required:
+      - message
+      title: ResetMessage
+    ResetRequestIn:
+      properties:
+        username:
+          type: string
+          maxLength: 128
+          minLength: 1
+          title: Username
+      type: object
+      required:
+      - username
+      title: ResetRequestIn
     ResubmitIn:
       properties:
         note:
@@ -4938,6 +6623,62 @@ components:
       - review_queue
       - review_status
       title: ReviewStateOut
+    RuleSettings:
+      properties:
+        low_confidence_threshold:
+          type: number
+          maximum: 1.0
+          minimum: 0.0
+          title: Low Confidence Threshold
+        check_duplicates:
+          type: boolean
+          title: Check Duplicates
+          default: true
+        check_validation:
+          type: boolean
+          title: Check Validation
+          default: true
+        check_invoice_chain:
+          type: boolean
+          title: Check Invoice Chain
+          default: true
+      type: object
+      required:
+      - low_confidence_threshold
+      title: RuleSettings
+    RuleVersionIn:
+      properties:
+        version:
+          type: string
+          maxLength: 64
+          minLength: 1
+          pattern: ^[A-Za-z0-9._-]+$
+          title: Version
+        effective_from:
+          type: string
+          format: date
+          title: Effective From
+        source_url:
+          type: string
+          maxLength: 2083
+          minLength: 1
+          format: uri
+          title: Source Url
+        note:
+          type: string
+          maxLength: 2000
+          minLength: 1
+          title: Note
+        settings:
+          $ref: '#/components/schemas/RuleSettings'
+      type: object
+      required:
+      - version
+      - effective_from
+      - source_url
+      - note
+      - settings
+      title: RuleVersionIn
     SettingUpdate:
       properties:
         value:
@@ -5116,51 +6857,54 @@ components:
       required:
       - outcome
       title: SubmitReviewIn
-    SystemAuditOut:
+    SystemNotificationOut:
       properties:
         id:
           type: string
           title: Id
-        actor:
+        notification_type:
           type: string
-          title: Actor
-        target_user_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Target User Id
-        action:
+          title: Notification Type
+        title:
           type: string
-          title: Action
-        outcome:
+          title: Title
+        message:
           type: string
-          title: Outcome
-        correlation_id:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Correlation Id
-        details:
-          anyOf:
-          - additionalProperties: true
-            type: object
-          - type: 'null'
-          title: Details
+          title: Message
         created_at:
           type: string
           format: date-time
           title: Created At
+        read_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Read At
       type: object
       required:
       - id
-      - actor
-      - target_user_id
-      - action
-      - outcome
-      - correlation_id
-      - details
+      - notification_type
+      - title
+      - message
       - created_at
-      title: SystemAuditOut
+      - read_at
+      title: SystemNotificationOut
+    SystemNotificationsOut:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/SystemNotificationOut'
+          type: array
+          title: Items
+        unread_count:
+          type: integer
+          title: Unread Count
+      type: object
+      required:
+      - items
+      - unread_count
+      title: SystemNotificationsOut
     TaxEntityIn:
       properties:
         tax_id:
@@ -5231,11 +6975,99 @@ components:
         expires_in:
           type: integer
           title: Expires In
+        password_change_required:
+          type: boolean
+          title: Password Change Required
+          default: false
       type: object
       required:
       - access_token
       - expires_in
       title: TokenOut
+    TrashItem:
+      properties:
+        id:
+          type: string
+          title: Id
+        item_type:
+          type: string
+          title: Item Type
+        file_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: File Name
+        batch_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Batch Id
+        size:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Size
+        reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reason
+        deleted_by:
+          type: string
+          title: Deleted By
+        deleted_at:
+          type: string
+          title: Deleted At
+        received_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Received At
+        user_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: User Id
+        display_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Display Name
+        email:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Email
+      type: object
+      required:
+      - id
+      - item_type
+      - deleted_by
+      - deleted_at
+      title: TrashItem
+    TrashList:
+      properties:
+        total:
+          type: integer
+          title: Total
+        limit:
+          type: integer
+          title: Limit
+        offset:
+          type: integer
+          title: Offset
+        items:
+          items:
+            $ref: '#/components/schemas/TrashItem'
+          type: array
+          title: Items
+      type: object
+      required:
+      - total
+      - limit
+      - offset
+      - items
+      title: TrashList
     TriageIn:
       properties:
         decision:
@@ -5276,6 +7108,12 @@ components:
             maxLength: 255
           - type: 'null'
           title: Display Name
+        email:
+          anyOf:
+          - type: string
+            maxLength: 320
+          - type: 'null'
+          title: Email
         password:
           anyOf:
           - type: string
@@ -5283,6 +7121,27 @@ components:
             writeOnly: true
           - type: 'null'
           title: Password
+        client_id:
+          anyOf:
+          - type: string
+            maxLength: 36
+            minLength: 1
+          - type: 'null'
+          title: Client Id
+        engagement_id:
+          anyOf:
+          - type: string
+            maxLength: 64
+            minLength: 1
+          - type: 'null'
+          title: Engagement Id
+        role:
+          anyOf:
+          - type: string
+            maxLength: 32
+            minLength: 1
+          - type: 'null'
+          title: Role
       additionalProperties: false
       type: object
       required:
@@ -5306,6 +7165,12 @@ components:
             maxLength: 255
           - type: 'null'
           title: Display Name
+        email:
+          anyOf:
+          - type: string
+            maxLength: 320
+          - type: 'null'
+          title: Email
       additionalProperties: false
       type: object
       title: UserUpdate

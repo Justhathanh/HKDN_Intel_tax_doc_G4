@@ -1,4 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
+import SearchForm from "../../components/SearchForm";
+import { matchesSearch } from "../../components/search.js";
+import TablePagination, { useTablePagination } from "../../components/TablePagination";
+import { useConfirm } from "../../components/ConfirmationProvider";
+import ExpandableText from "../../components/ExpandableText";
 import { apiRequest } from "../../services/api";
 import { createExport, downloadExport, listExports } from "../../services/exportService";
 import "../../styles/managerApproval.css";
@@ -6,6 +11,7 @@ import "../../styles/managerApproval.css";
 const APPROVED = "APPROVED";
 
 export default function Exports({ me }) {
+  const confirmAction = useConfirm();
   const [submissions, setSubmissions] = useState([]);
   const [batchStats, setBatchStats] = useState({});
   const [batchId, setBatchId] = useState("");
@@ -13,6 +19,8 @@ export default function Exports({ me }) {
   const [spreadsheetId, setSpreadsheetId] = useState("");
   const [sheetName, setSheetName] = useState("approved_documents");
   const [jobs, setJobs] = useState([]);
+  const [search, setSearch] = useState("");
+  const [sheetHistory, setSheetHistory] = useState([]);
   const [loadingJobs, setLoadingJobs] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -58,6 +66,12 @@ export default function Exports({ me }) {
 
   async function submitExport() {
     if (!batchId || busy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận tạo Export Job",
+      message: `Tạo tệp ${format.toUpperCase()} cho batch đã chọn?`,
+      confirmText: "Tạo Export Job",
+    });
+    if (!confirmed) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const options = format === "google_sheets"
@@ -66,9 +80,8 @@ export default function Exports({ me }) {
       const job = await createExport(batchId, format, options);
       setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
       if (job.status !== "completed") throw new Error(job.error_message || "Export chưa hoàn tất.");
-      const extra = job.format === "google_sheets" && job.target_url
-        ? ` Đã đồng bộ lên Google Sheets.`
-        : "";
+      const extra = job.format === "google_sheets" ? (job.mode === "mock" ? " Chế độ mô phỏng, không ghi Google Sheets thật." : " Đã đồng bộ lên Google Sheets.") : "";
+      if (job.format === "google_sheets") setSheetHistory(current => [job, ...current]);
       setNotice(`Đã tạo Export Job. ${job.document_ids?.length || 0} chứng từ được đưa vào tệp.${extra}`);
     } catch (err) { setError(err.message || "Không thể tạo export."); }
     finally { setBusy(false); }
@@ -91,7 +104,19 @@ export default function Exports({ me }) {
     return () => { active = false; };
   }, [batchId]);
 
+  useEffect(() => {
+    let active = true;
+    if (format === "google_sheets") listExports().then(rows => { if (active) setSheetHistory(current => [...new Map([...rows, ...current].map(job => [job.id, job])).values()]); })
+      .catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [format]);
+  const visibleJobs = jobs.filter(job => matchesSearch(search, job.id, job.batch_id, job.format, job.status));
+  const jobsPager = useTablePagination(visibleJobs, `${batchId}:${search}`);
   const selected = batches.find((item) => item.id === batchId);
+  const availableSheets = [...new Map([...sheetHistory, ...jobs].filter(job => job.format === "google_sheets" && job.status === "completed" &&
+    job.spreadsheet_id && job.client_id === selected?.client_id && job.engagement_id === selected?.engagement_id &&
+    job.requested_by === me?.user_id).map(job => [job.spreadsheet_id, job])).values()];
+  useEffect(() => { setSpreadsheetId(""); setSheetName("approved_documents"); }, [batchId]);
   return <section className="manager-approval">
     <div className="manager-approval-heading"><div><div className="eyebrow">APPROVED DATA EXPORT</div>
       <h1>Xuất dữ liệu đã phê duyệt</h1>
@@ -104,7 +129,7 @@ export default function Exports({ me }) {
       <h2>Tạo Export Job</h2>
       {loading ? <p className="empty">Đang tải Batch...</p> : !batches.length ? <p className="empty">Chưa có Batch trong phạm vi tài khoản.</p> : <>
         <div className="manager-approval-filters">
-          <label>Batch<select value={batchId} onChange={(event) => setBatchId(event.target.value)}>
+          <label><span>Batch<span className="required-marker"> (*)</span></span><select value={batchId} required onChange={(event) => setBatchId(event.target.value)}>
             <option value="">Chọn Batch</option>{batches.map((item) => <option key={item.id} value={item.id}>
               {item.id} · {item.approved} chứng từ đã duyệt
             </option>)}
@@ -115,22 +140,16 @@ export default function Exports({ me }) {
             <option value="google_sheets">Google Sheets (đồng bộ trực tiếp)</option>
           </select></label>
           {format === "google_sheets" && <>
-            <label>Spreadsheet ID (bỏ trống = tạo mới)
-              <input
-                type="text"
-                placeholder="VD: 1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgvE2upms"
-                value={spreadsheetId}
-                onChange={(event) => setSpreadsheetId(event.target.value)}
-              />
-            </label>
-            <label>Tên tab (Sheet name)
-              <input
-                type="text"
-                placeholder="approved_documents"
-                value={sheetName}
-                onChange={(event) => setSheetName(event.target.value)}
-              />
-            </label>
+            <label>Google Sheets<select aria-label="Google Sheets" value={spreadsheetId} onChange={event => {
+                const id = event.target.value; setSpreadsheetId(id);
+                setSheetName(availableSheets.find(job => job.spreadsheet_id === id)?.sheet_name || "approved_documents");
+              }}>
+                <option value="">Tạo bảng mới</option>
+                {availableSheets.map(job => <option key={job.spreadsheet_id} value={job.spreadsheet_id}>
+                  Ghi tiếp bảng {job.spreadsheet_id.slice(-12)} {job.mode === "mock" ? "(mô phỏng)" : ""}
+                </option>)}
+              </select></label>
+            <label>Tên tab<input value={sheetName} disabled={!!spreadsheetId} maxLength={100} onChange={event => setSheetName(event.target.value)} /></label>
           </>}
         </div>
         {selected && <p className="muted">Client: {selected.client_id || "—"} · Engagement: {selected.engagement_id || "—"} · Đã duyệt: {selected.approved}/{selected.total}</p>}
@@ -139,20 +158,20 @@ export default function Exports({ me }) {
         </button>
       </>}
     </div>
-    <div className="panel"><h2>Lịch sử Export Job</h2>
-      {loadingJobs ? <p className="empty">Đang tải lịch sử Export...</p> : !jobs.length ? <p className="empty">Batch này chưa có Export Job.</p> :
-        <div className="manager-approval-table-wrap"><table className="manager-approval-table">
-          <thead><tr><th>Export ID</th><th>Batch</th><th>Định dạng</th><th>Trạng thái</th><th>Số chứng từ</th><th>SHA-256</th><th></th></tr></thead>
-          <tbody>{jobs.map((job) => <tr key={job.id}><td>{job.id}</td><td>{job.batch_id}</td><td>{job.format}</td>
-            <td>{job.status}</td><td>{job.document_ids?.length || 0}</td><td><code>{job.checksum || "—"}</code></td>
-            <td>
-              {job.status === "completed" && job.format === "google_sheets" && job.target_url ? (
-                <a className="button secondary" href={job.target_url} target="_blank" rel="noreferrer">Mở Google Sheet</a>
-              ) : job.status === "completed" ? (
-                <button className="secondary" type="button" onClick={() => download(job)}>Tải xuống</button>
-              ) : null}
-            </td>
+    <div className="panel"><h2>Lịch sử xuất dữ liệu</h2>
+      <SearchForm value={search} onSearch={setSearch} disabled={loadingJobs || !batchId} label="Tìm lịch sử xuất" placeholder="Mã lượt xuất, định dạng, trạng thái…" scope="Tìm trong batch được chọn." />
+      {loadingJobs ? <p className="empty">Đang tải lịch sử Export...</p> : !visibleJobs.length ? <p className="empty">Không có lượt xuất phù hợp.</p> :
+        <div className="manager-approval-table-wrap"><table className="manager-approval-table ux-card-table" role="table">
+          <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Export ID</th><th role="columnheader" scope="col">Batch</th><th role="columnheader" scope="col">Định dạng</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Số chứng từ</th><th role="columnheader" scope="col">SHA-256</th><th role="columnheader" scope="col"></th></tr></thead>
+          <tbody role="rowgroup">{jobsPager.items.map((job) => <tr role="row" key={job.id}><td role="cell" data-label="Export ID"><ExpandableText>{job.id}</ExpandableText></td><td role="cell" data-label="Batch"><ExpandableText>{job.batch_id}</ExpandableText></td><td role="cell" data-label="Định dạng">{job.format}</td>
+            <td role="cell" data-label="Trạng thái">{job.status}</td><td role="cell" data-label="Số chứng từ">{job.document_ids?.length || 0}</td><td role="cell" data-label="SHA-256"><code><ExpandableText>{job.checksum || "—"}</ExpandableText></code></td>
+            <td role="cell" data-label="Thao tác">{job.status === "completed" && (job.format === "google_sheets" ? (
+                job.mode === "mock" ? <span>Mô phỏng</span> : job.target_url ? <a className="button secondary" href={job.target_url} target="_blank" rel="noreferrer">Mở Google Sheet</a> : null
+              ) : <button className="secondary" type="button" onClick={() => download(job)}>Tải xuống</button>)}
+              {job.reconciliation && <small>{job.reconciliation.written_count}/{job.reconciliation.expected_count} đã đối soát</small>}</td>
           </tr>)}</tbody></table></div>}
+      {!loadingJobs && <TablePagination total={jobsPager.total} offset={jobsPager.offset} limit={jobsPager.limit}
+        onPageChange={jobsPager.setOffset} onPageSizeChange={jobsPager.setLimit} />}
     </div>
   </section>;
 }

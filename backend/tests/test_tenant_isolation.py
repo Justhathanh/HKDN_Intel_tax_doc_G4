@@ -105,17 +105,29 @@ BODY_CLIENT_ROUTES = {
 ADMIN_ROUTES = {
     # G4T-108: tested in test_admin_dashboard.py and test_system_settings.py
     ("GET", "/admin/dashboard"),
+    # G4T-115: Admin-only operational endpoints.
+    ("GET", "/admin/audit-logs"),
+    ("GET", "/admin/system-health"),
     ("GET", "/admin/settings"),
     ("GET", "/admin/settings/audit"),
     ("PATCH", "/admin/settings/{key}"),
     ("POST", "/clients"), ("POST", "/admin/engagements"), ("GET", "/admin/engagement-roles"),
-    ("POST", "/admin/engagement-roles"), ("DELETE", "/admin/engagement-roles/{grant_id}"),
+    ("POST", "/admin/engagement-roles"), ("PATCH", "/admin/engagement-roles/{grant_id}"),
+    ("DELETE", "/admin/engagement-roles/{grant_id}"),
     # G4T-107: quản lý tài khoản và nhật ký quản trị hệ thống
     ("GET", "/admin/users"),
     ("POST", "/admin/users"),
     ("PATCH", "/admin/users/{user_id}"),
     ("PATCH", "/admin/users/{user_id}/status"),
+    ("DELETE", "/admin/users/{user_id}"),
     ("GET", "/admin/system-audit"),
+    ("GET", "/admin/notifications"),
+    ("GET", "/admin/notifications/count"),
+    ("POST", "/admin/notifications/read-all"),
+    ("POST", "/tax-intelligence/rule-versions"),
+    ("DELETE", "/trash/submissions/{submission_id}/permanent"),
+    ("POST", "/trash/users/{user_id}/restore"),
+    ("DELETE", "/trash/users/{user_id}/permanent"),
 }
 # API không trả dữ liệu của một khách hàng cụ thể, hoặc tự lọc theo quyền. Lý do ghi bên cạnh.
 NO_TENANT_ROUTES = {
@@ -125,6 +137,7 @@ NO_TENANT_ROUTES = {
     ("POST", "/auth/login"): "đăng nhập qua OIDC",
     ("POST", "/auth/dev-token"): "đăng nhập môi trường dev (tắt thì 404)",
     ("GET", "/me"): "chỉ trả quyền của chính người gọi",
+    ("POST", "/ai/chat"): "tự tìm trong phạm vi dữ liệu của người gọi; test ở test_ai_assistant.py",
     ("GET", "/documents"): "tự lọc theo quyền trước phân trang; test ở test_security_sprint4.py",
     ("GET", "/clients"): "tự lọc theo quyền; test ở test_role_permissions.py",
     ("GET", "/submissions"): "tự lọc theo quyền qua visible_documents_condition",
@@ -132,6 +145,22 @@ NO_TENANT_ROUTES = {
     ("GET", "/exports"): "tự giới hạn theo engagement và người tạo Export Job",
     ("GET", "/jobs/dead-letter"): "tự lọc theo quyền; test riêng bên dưới",
     ("GET", "/approvals/pending"): "chỉ engagement người gọi có quyền duyệt; test ở test_reject_resubmit.py",
+    ("GET", "/admin/notifications"): "chỉ thông báo của admin đang đăng nhập; test ở test_password_reset.py",
+    ("GET", "/admin/notifications/count"): "chỉ số thông báo của admin đang đăng nhập; test ở test_password_reset.py",
+    ("POST", "/auth/password-reset/requests"): "yêu cầu chỉ nhắm tới tài khoản được nhập; test ở test_password_reset.py",
+    ("POST", "/auth/password-reset/confirm"): "token đặt lại mật khẩu dùng một lần; test ở test_password_reset.py",
+    ("POST", "/auth/password/change"): "chỉ đổi mật khẩu của principal hiện tại; test ở test_password_reset.py",
+    ("GET", "/tax-intelligence/scopes"): "chỉ trả batch trong các engagement hiện được cấp cho user",
+    ("GET", "/tax-intelligence/rule-versions"): "các phiên bản quy tắc dùng chung; quyền quản trị ghi được kiểm tra riêng",
+    ("GET", "/tax-intelligence/reconciliations"): "chỉ trả báo cáo trong phạm vi engagement hiện được cấp cho user",
+    ("GET", "/trash"): "admin xem tất cả; user chỉ xem upload họ xóa trong engagement còn quyền",
+}
+# Route có ID cần được phân quyền riêng; test nghiệp vụ tương ứng xác minh cách ly và quyền truy cập.
+SCOPED_ROUTES_TESTED_ELSEWHERE = {
+    ("GET", "/tax-intelligence/reconciliations/{report_id}"),
+    ("GET", "/tax-intelligence/reconciliations/{report_id}/evidence"),
+    ("POST", "/tax-intelligence/reconciliations"),
+    ("POST", "/trash/submissions/{submission_id}/restore"),
 }
 NOT_FOUND_BODY = {"error_code": "not_found", "message": "Không tìm thấy dữ liệu hoặc bạn không có quyền truy cập.",
                   "submission_id": None, "document_id": None}
@@ -174,7 +203,8 @@ def _app_routes() -> set[tuple[str, str]]:
 
 def test_every_route_is_classified():
     """API mới phải được xếp vào một nhóm ở trên (và có test phân quyền) trước khi merge."""
-    classified = set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES | set(NO_TENANT_ROUTES)
+    classified = (set(ID_ROUTES) | set(BODY_CLIENT_ROUTES) | ADMIN_ROUTES |
+                  set(NO_TENANT_ROUTES) | SCOPED_ROUTES_TESTED_ELSEWHERE)
     missing = _app_routes() - classified
     assert not missing, f"API chưa có kiểm tra phân quyền: {sorted(missing)}"
     extra = classified - _app_routes()
@@ -272,8 +302,9 @@ def test_dead_letter_list_is_scoped(api, world):
     w, _ = world
     own = api.get("/jobs/dead-letter", headers=bearer("mgr-a")).json()
     assert w["job_dlq"] in {i["job_id"] for i in own["items"]}
-    for user in ("mgr-b", "user-no-role", "admin-1"):
+    for user in ("mgr-b", "user-no-role"):
         assert api.get("/jobs/dead-letter", headers=bearer(user)).json() == {"total": 0, "items": []}
+    assert api.get("/jobs/dead-letter", headers=bearer("admin-1")).json()["total"] >= 1
 
 
 def test_manifest_only_lists_own_batch(api, world):

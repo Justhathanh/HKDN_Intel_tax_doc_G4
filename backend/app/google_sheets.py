@@ -13,6 +13,9 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections import Counter
+from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 from typing import Any
 
 from .errors import ApiError
@@ -45,13 +48,14 @@ def _load_service():
             "Thiếu thư viện google-api-python-client hoặc google-auth."
         ) from exc
 
-    scopes = ["https://www.googleapis.com/auth/spreadsheets"]
+    scopes = ["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive.file"]
     if creds_json:
         info = json.loads(creds_json)
         creds = Credentials.from_service_account_info(info, scopes=scopes)
     else:
         creds = Credentials.from_service_account_file(creds_file, scopes=scopes)
-    return build("sheets", "v4", credentials=creds, cache_discovery=False)
+    return (build("sheets", "v4", credentials=creds, cache_discovery=False),
+            build("drive", "v3", credentials=creds, cache_discovery=False))
 
 
 def _execute_with_retry(request, retries: int = MAX_RETRIES):
@@ -66,191 +70,184 @@ def _execute_with_retry(request, retries: int = MAX_RETRIES):
     raise GoogleSheetsError(f"Google Sheets API lỗi sau {retries} lần thử: {type(last_exc).__name__}")
 
 
+def _text(value) -> str:
+    return "" if value is None else str(value)
+
+
 def _row_identity(row: dict[str, Any]) -> str:
-    """Khóa đối chiếu ổn định để retry không nhân đôi hàng."""
-    doc_id = str(row["meta"].get("document_id") or "")
-    inv_no = str(row["fields"].get("invoice_number") or row["fields"].get("so_hoa_don") or "")
-    return f"{doc_id}|{inv_no}" if inv_no else doc_id
+    return _text(row["meta"]["document_id"])
 
 
-def _build_reconciliation(
-    rows: list[dict[str, Any]],
-    written_keys: set[str],
-    duplicate_keys: list[str],
-    rejected: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """So sánh số lượng, invoice ID và tổng tiền giữa dữ liệu xuất và đích."""
-    expected_keys = {_row_identity(r) for r in rows}
-    missing = sorted(expected_keys - written_keys)
-
-    total_amount = 0.0
-    invoice_ids = []
-    for r in rows:
-        inv = r["fields"].get("invoice_number") or r["fields"].get("so_hoa_don")
-        if inv:
-            invoice_ids.append(str(inv))
-        raw_total = r["fields"].get("total_amount") or r["fields"].get("tong_tien")
-        if raw_total is not None:
-            try:
-                total_amount += float(str(raw_total).replace(",", "").strip())
-            except ValueError:
-                pass
-
-    return {
-        "expected_count": len(rows),
-        "written_count": len(written_keys),
-        "missing": missing,
-        "duplicate": sorted(set(duplicate_keys)),
-        "rejected": rejected or [],
-        "mismatch": bool(missing or duplicate_keys),
-        "invoice_ids": invoice_ids,
-        "total_amount": round(total_amount, 2),
-    }
+def _a1(tab: str, cells: str) -> str:
+    return "'" + tab.replace("'", "''") + "'!" + cells
 
 
 def _ensure_tabs(service, spreadsheet_id: str, tab_names: list[str]) -> None:
-    meta = _execute_with_retry(
-        service.spreadsheets().get(spreadsheetId=spreadsheet_id, fields="sheets.properties.title")
-    )
+    meta = _execute_with_retry(service.spreadsheets().get(spreadsheetId=spreadsheet_id, fields="sheets.properties.title"))
     existing = {s["properties"]["title"] for s in meta.get("sheets", [])}
-    requests = [
-        {"addSheet": {"properties": {"title": name}}}
-        for name in tab_names
-        if name not in existing
-    ]
+    requests = [{"addSheet": {"properties": {"title": name}}} for name in tab_names if name not in existing]
     if requests:
-        _execute_with_retry(
-            service.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": requests})
-        )
+        _execute_with_retry(service.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": requests}), retries=1)
 
 
-def export_to_google_sheets(
-    *,
-    title: str,
-    meta_columns: tuple[str, ...],
-    field_names: list[str],
-    rows: list[dict[str, Any]],
-    page_text_rows: list[dict[str, Any]],
-    spreadsheet_id: str | None = None,
-    sheet_name: str = DEFAULT_DATA_TAB,
-    page_text_tab: str = DEFAULT_PAGE_TEXT_TAB,
-    rejected: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    """Tạo mới hoặc append vào Google Sheets một cách idempotent, tách riêng tab `page_text`."""
-    header = list(meta_columns) + ["_idempotency_key"] + field_names
-    data_values = [header]
-    expected_keys = []
-    for r in rows:
-        key = _row_identity(r)
-        expected_keys.append(key)
-        data_values.append(
-            [str(r["meta"].get(c) or "") for c in meta_columns]
-            + [key]
-            + [str(r["fields"].get(n) or "") for n in field_names]
-        )
+# Mock mode never contacts Google or provides a fake openable Google URL.
+# Its state is only for local testing, not production storage.
+_MOCK_TABS: dict[tuple[str, str], list[list[str]]] = {}
 
-    pt_header = ["document_id", "page_number", "page_text"]
-    pt_values = [pt_header] + [
-        [str(p.get("document_id") or ""), str(p.get("page_number") or 1), str(p.get("page_text") or "")]
-        for p in page_text_rows
-    ]
 
-    # Chế độ mock cho dev/test local không cần credentials thật
-    if _is_mock_mode():
-        target_id = spreadsheet_id or f"mock-sheet-{abs(hash(title)) % 10**8}"
-        written_keys = set(expected_keys)
-        return {
-            "spreadsheet_id": target_id,
-            "spreadsheet_url": f"https://docs.google.com/spreadsheets/d/{target_id}",
-            "sheet_name": sheet_name,
-            "page_text_tab": page_text_tab,
-            "reconciliation": _build_reconciliation(rows, written_keys, [], rejected),
-            "mode": "mock",
-        }
+def _read_tab(service, spreadsheet_id: str, tab: str) -> list[list[str]]:
+    if service is None:
+        return [row.copy() for row in _MOCK_TABS.get((spreadsheet_id, tab), [])]
+    response = _execute_with_retry(service.spreadsheets().values().get(
+        spreadsheetId=spreadsheet_id, range="'" + tab.replace("'", "''") + "'", valueRenderOption="UNFORMATTED_VALUE"))
+    return [[_text(cell) for cell in row] for row in response.get("values", [])]
 
-    service = _load_service()
-    if not spreadsheet_id:
-        created = _execute_with_retry(
-            service.spreadsheets().create(
-                body={
-                    "properties": {"title": title},
-                    "sheets": [
-                        {"properties": {"title": sheet_name}},
-                        {"properties": {"title": page_text_tab}},
-                    ],
-                }
-            )
-        )
-        spreadsheet_id = created["spreadsheetId"]
-        spreadsheet_url = created.get("spreadsheetUrl") or f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}"
-        existing_keys: set[str] = set()
+
+def _ensure_capacity(service, spreadsheet_id: str, tab: str, rows: int, columns: int) -> None:
+    metadata = _execute_with_retry(service.spreadsheets().get(spreadsheetId=spreadsheet_id,
+        fields="sheets.properties(sheetId,title,gridProperties)"))
+    properties = next(item["properties"] for item in metadata["sheets"] if item["properties"]["title"] == tab)
+    grid = properties["gridProperties"]
+    row_count, col_count = max(rows, grid["rowCount"]), max(columns, grid["columnCount"])
+    if row_count != grid["rowCount"] or col_count != grid["columnCount"]:
+        _execute_with_retry(service.spreadsheets().batchUpdate(spreadsheetId=spreadsheet_id, body={"requests": [
+            {"updateSheetProperties": {"properties": {"sheetId": properties["sheetId"],
+                "gridProperties": {"rowCount": row_count, "columnCount": col_count}},
+                "fields": "gridProperties(rowCount,columnCount)"}}]}))
+
+
+def _write_rows(service, spreadsheet_id: str, tab: str, start: int, rows: list[list[str]]) -> None:
+    if not rows:
+        return
+    if service is None:
+        existing = _MOCK_TABS.setdefault((spreadsheet_id, tab), [])
+        while len(existing) < start - 1:
+            existing.append([])
+        for i, row in enumerate(rows, start - 1):
+            if i < len(existing):
+                existing[i] = row.copy()
+            else:
+                existing.append(row.copy())
+        return
+    _ensure_capacity(service, spreadsheet_id, tab, start + len(rows) - 1, max(len(row) for row in rows))
+    # Fixed range updates are retry-safe. Blind append may duplicate rows on ambiguous failures.
+    _execute_with_retry(service.spreadsheets().values().update(
+        spreadsheetId=spreadsheet_id, range=_a1(tab, f"A{start}"), valueInputOption="RAW",
+        body={"values": rows}))
+
+
+def _records(header, rows):
+    return [{col: _text(row[i]) if i < len(row) else "" for i, col in enumerate(header)} for row in rows]
+
+
+def _sync_tab(service, spreadsheet_id: str, tab: str, columns: list[str], records: list[dict]):
+    current = _read_tab(service, spreadsheet_id, tab)
+    old_header = current[0] if current else []
+    key_column = "_idempotency_key"
+    if old_header and (key_column not in old_header or len(set(old_header)) != len(old_header)
+                       or not set(columns[:1]).issubset(old_header)):
+        raise GoogleSheetsError("Existing tab has an incompatible header")
+    header = old_header + [name for name in columns if name not in old_header]
+    if len(header) > 702:
+        raise GoogleSheetsError("Too many export columns")
+    existing = _records(header, current[1:]) if current else []
+    by_key = {row[key_column]: row for row in existing if row[key_column]}
+    expected = {record[key_column]: record for record in records}
+    already = sorted(set(by_key) & set(expected))
+    additions = [[_text(record.get(col)) for col in header] for key, record in expected.items() if key not in by_key]
+    if header != old_header:
+        _write_rows(service, spreadsheet_id, tab, 1, [header])
+    if additions:
+        _write_rows(service, spreadsheet_id, tab, len(current) + 1 if current else 2, additions)
+    # Compare actual readback, including exact values and duplicate keys, not assumed writes.
+    after = _read_tab(service, spreadsheet_id, tab)
+    actual = _records(after[0], after[1:]) if after else []
+    counts = Counter(row.get(key_column) for row in actual if row.get(key_column) in expected)
+    present = {row[key_column]: row for row in actual if row.get(key_column) in expected}
+    duplicate = sorted(key for key, count in counts.items() if count > 1)
+    missing = sorted(set(expected) - set(present))
+    different = sorted(key for key in present if any(present[key].get(col, "") != _text(value)
+                                                       for col, value in expected[key].items()))
+    return {"expected_count": len(expected), "written_count": len(present), "missing": missing,
+            "duplicate": duplicate, "different": different, "already_present": already,
+            "mismatch": bool(missing or duplicate or different)}, present
+
+
+def _amount(records):
+    value = Decimal("0")
+    unknown = 0
+    for record in records:
+        raw = record.get("gross_total")
+        if raw is None or raw == "":
+            unknown += 1
+            continue
+        try:
+            amount = Decimal(str(raw))
+            if not amount.is_finite():
+                raise InvalidOperation
+            value += amount
+        except InvalidOperation:
+            unknown += 1
+    return str(value), unknown
+
+
+def export_to_google_sheets(*, title: str, meta_columns: tuple[str, ...], field_names: list[str], rows: list[dict[str, Any]],
+                            page_text_rows: list[dict[str, Any]], spreadsheet_id: str | None = None,
+                            sheet_name: str = DEFAULT_DATA_TAB, page_text_tab: str = DEFAULT_PAGE_TEXT_TAB,
+                            rejected: list[dict[str, Any]] | None = None, user_id: str | None = None) -> dict[str, Any]:
+    mock = _is_mock_mode()
+    recipient = None
+    if mock:
+        service = drive = None
     else:
-        _ensure_tabs(service, spreadsheet_id, [sheet_name, page_text_tab])
-        spreadsheet_url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}"
-        existing_resp = _execute_with_retry(
-            service.spreadsheets().values().get(
-                spreadsheetId=spreadsheet_id,
-                range=f"{sheet_name}!A1:ZZ",
-            )
-        )
-        existing_rows = existing_resp.get("values", [])
-        existing_keys = set()
-        if existing_rows:
-            try:
-                key_idx = existing_rows[0].index("_idempotency_key")
-                for er in existing_rows[1:]:
-                    if len(er) > key_idx and er[key_idx]:
-                        existing_keys.add(er[key_idx])
-            except ValueError:
-                pass
-
-    # Idempotency: bỏ qua dòng đã tồn tại
-    to_append = []
-    duplicate_keys = []
-    for r_vals, key in zip(data_values[1:], expected_keys):
-        if key in existing_keys:
-            duplicate_keys.append(key)
+        try:
+            recipient = json.loads(os.getenv("GOOGLE_SHEETS_USER_EMAILS_JSON", "{}" )).get(user_id)
+        except (ValueError, AttributeError):
+            raise ApiError("google_sheets_not_configured") from None
+        if not isinstance(recipient, str) or "@" not in recipient:
+            raise ApiError("google_sheets_not_configured")
+        service, drive = _load_service()
+    is_new = not spreadsheet_id
+    if not spreadsheet_id:
+        if mock:
+            spreadsheet_id = "mock-" + uuid4().hex
         else:
-            to_append.append(r_vals)
-
-    # Ghi header nếu tab trống
-    if not existing_keys:
-        _execute_with_retry(
-            service.spreadsheets().values().update(
-                spreadsheetId=spreadsheet_id,
-                range=f"{sheet_name}!A1",
-                valueInputOption="RAW",
-                body={"values": [header] + to_append},
-            )
-        )
-    elif to_append:
-        _execute_with_retry(
-            service.spreadsheets().values().append(
-                spreadsheetId=spreadsheet_id,
-                range=f"{sheet_name}!A1",
-                valueInputOption="RAW",
-                insertDataOption="INSERT_ROWS",
-                body={"values": to_append},
-            )
-        )
-
-    # Ghi tab page_text riêng
-    if len(pt_values) > 1:
-        _execute_with_retry(
-            service.spreadsheets().values().update(
-                spreadsheetId=spreadsheet_id,
-                range=f"{page_text_tab}!A1",
-                valueInputOption="RAW",
-                body={"values": pt_values},
-            )
-        )
-
-    written_keys = existing_keys | set(expected_keys)
-    return {
-        "spreadsheet_id": spreadsheet_id,
-        "spreadsheet_url": spreadsheet_url,
-        "sheet_name": sheet_name,
-        "page_text_tab": page_text_tab,
-        "reconciliation": _build_reconciliation(rows, written_keys, duplicate_keys, rejected),
-        "mode": "live",
-    }
+            # Never retry creation blindly: an ambiguous response could leave extra spreadsheets.
+            created = _execute_with_retry(service.spreadsheets().create(body={"properties": {"title": title},
+                "sheets": [{"properties": {"title": sheet_name}}, {"properties": {"title": page_text_tab}}]}), retries=1)
+            spreadsheet_id = created["spreadsheetId"]
+    elif service is not None:
+        _ensure_tabs(service, spreadsheet_id, [sheet_name, page_text_tab])
+    data_records = [{**{col: _text(r["meta"].get(col)) for col in meta_columns},
+                     "_idempotency_key": _row_identity(r),
+                     **{name: _text(r["fields"].get(name)) for name in field_names}} for r in rows]
+    data_recon, actual = _sync_tab(service, spreadsheet_id, sheet_name,
+                                  [*meta_columns, "_idempotency_key", *field_names], data_records)
+    page_records = []
+    occurrences = Counter()
+    for r in page_text_rows:
+        doc, number = _text(r["document_id"]), _text(r["page_number"])
+        text = _text(r["page_text"])
+        occurrences[(doc, number)] += 1
+        for chunk, start in enumerate(range(0, max(1, len(text)), 24000), 1):
+            page_records.append({"document_id": doc, "page_number": number,
+                                 "segment": str(chunk), "page_text": text[start:start + 24000],
+                                 "_idempotency_key": f"{doc}:{number}:{occurrences[(doc, number)]}:{chunk}"})
+    page_recon, _ = _sync_tab(service, spreadsheet_id, page_text_tab,
+                              ["document_id", "page_number", "segment", "page_text", "_idempotency_key"], page_records)
+    expected_amount, unknown_amount = _amount(data_records)
+    actual_amount, unknown_actual = _amount(actual.values())
+    data_recon.update({"rejected": rejected or [], "invoice_ids": [r["invoice_number"] for r in data_records if r.get("invoice_number")],
+                       "total_amount": expected_amount, "written_total_amount": actual_amount,
+                       "unknown_amount_count": unknown_amount, "page_text": page_recon,
+                       "mismatch": data_recon["mismatch"] or page_recon["mismatch"] or expected_amount != actual_amount or unknown_amount != unknown_actual})
+    if not mock and is_new and not data_recon["mismatch"]:
+        # Only share with the operator-configured Google identity of the authenticated requester.
+        # No public links or user-supplied recipient; grant only after readback succeeds.
+        _execute_with_retry(drive.permissions().create(fileId=spreadsheet_id,
+            body={"type": "user", "role": "writer", "emailAddress": recipient},
+            sendNotificationEmail=False), retries=1)
+    return {"spreadsheet_id": spreadsheet_id,
+            "spreadsheet_url": None if mock or data_recon["mismatch"] else f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}",
+            "sheet_name": sheet_name, "page_text_tab": page_text_tab, "reconciliation": data_recon,
+            "mode": "mock" if mock else "live"}

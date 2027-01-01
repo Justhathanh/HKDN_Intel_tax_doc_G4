@@ -13,7 +13,7 @@ của Requester, Reviewer hoặc Engagement Manager.
 | Gán/thu hồi role và permission | Dùng API engagement role đã có; permissions suy ra từ ma trận role, không cấp permission tùy ý. Thu hồi có hiệu lực ở request tiếp theo. |
 | Gán phạm vi | Kiểm tra cặp Client/Engagement có thật; kiểm tra phạm vi ở API nghiệp vụ vẫn dựa trên tài nguyên trong DB. |
 | Chống tự nâng quyền / audit | Chặn tự gán role nghiệp vụ qua HTTP, chặn cấp Administrator qua HTTP, chặn tự khóa; ghi audit khi tạo/sửa/khóa/mở và các thay đổi role. |
-| Admin không mặc nhiên đọc chứng từ | Không thêm bất cứ permission đọc file/OCR/nội dung nào cho Administrator. |
+| Administrator superuser | Administrator có đầy đủ quyền nghiệp vụ và quyền truy cập mọi trang/khách hàng, gồm đọc/sửa chứng từ, upload, duyệt, retry và export; thay thế chính sách ban đầu của G4T-107 theo yêu cầu mới. |
 
 ## API
 
@@ -86,7 +86,7 @@ python -m pytest -q -rs tests/test_admin_users_g4t107.py tests/test_auth_oidc.py
 
 Test riêng G4T-107 gồm tạo từng role, login, chỉnh sửa, khóa/mở, token cũ,
 legacy user, chặn user thường, self-escalation, sai scope, revoke, không rò mật khẩu,
-Admin không đọc chứng từ, OIDC token, CLI cấp/thu hồi Admin, migration append-only.
+Administrator truy cập chứng từ toàn cục, OIDC token, CLI cấp/thu hồi Admin, migration append-only.
 
 Trên PostgreSQL, chỉ sử dụng database test riêng có thể xóa: fixture pytest drop/create
 schema. Không trỏ TEST_DATABASE_URL tới DB thật hoặc DB của nhóm. Chạy Alembic trên
@@ -100,3 +100,23 @@ dùng volume/database riêng và migration trước khi vào UI.
 - Thử giao diện trên stack thực tế, đăng nhập Keycloak thật nếu nhóm dùng OIDC.
 - Xác nhận với PO quy trình cấp Administrator bằng công cụ vận hành (giữ nguyên
   policy của main) và phạm vi tạo user bên Keycloak.
+
+## Sprint 6 conflict resolution (2027-01-01)
+
+- Administrator retains global business permissions. Local account creation may include an initial temporary password and an initial scoped role. First sign-in requires changing the password before any business API call; the old token and temporary password are invalid after change. OIDC credentials remain IdP-managed.
+- Usernames are normalized to lowercase for new accounts; legacy case-only aliases are rejected. Temporarily locked or disabled accounts cannot receive new or updated engagement roles. Admin can view lock expiry and unlock accounts.
+- Account list uses bounded bulk queries without loading password hashes. Email, account trash, notifications, audit and initial scoped role assignment remain supported.
+- Migration history is unchanged; verify Alembic head and regenerate OpenAPI from code.
+
+### Browser regression and generated-data acceptance
+
+The browser suite starts its own API, Vite, worker and temporary SQLite database; use synthetic data only. With Playwright installed in the backend virtualenv, run from backend:
+
+```powershell
+$env:THTAX_SHOW_WEB = "1"
+python -m pytest tests/test_e2e_frontend_playwright.py -v -s
+$env:THTAX_ACCEPTANCE_ROOT = "$env:USERPROFILE\Downloads"
+python -m pytest tests/test_dataset_web_acceptance.py -v -s
+```
+
+The optional dataset test verifies a manifest hash, creates three matching client tax IDs and scoped Requesters, processes one XML per company, and rejects all other-client document, batch and upload access. It is not the full dataset acceptance benchmark. Manager approval/export in the existing end-to-end scenario is verified through real API requests, not an automated click-through of the Manager UI.

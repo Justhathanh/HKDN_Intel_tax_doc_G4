@@ -39,7 +39,16 @@ export async function downloadExport(exportId, fileName) {
   URL.revokeObjectURL(url);
 }
 
-export function listExports(batchId) {
-  const query = batchId ? `?batch_id=${encodeURIComponent(batchId)}` : "";
-  return apiRequest(`/exports${query}`);
+export async function listExports(batchId) {
+  const rows = [];
+  let offset = 0;
+  let page = [];
+  do {
+    const params = new URLSearchParams({ limit: "200", offset: String(offset) });
+    if (batchId) params.set("batch_id", batchId);
+    page = await apiRequest(`/exports?${params.toString()}`);
+    rows.push(...page);
+    offset += page.length;
+  } while (page.length === 200);
+  return rows;
 }

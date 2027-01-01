@@ -3,7 +3,7 @@
 These tables extend the original ingestion schema without replacing its history.
 """
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from sqlalchemy import (
     Boolean,
@@ -510,6 +510,46 @@ class ExportJob(Base):
     batch_id: Mapped[str | None] = mapped_column(String(36), index=True)
     checksum: Mapped[str | None] = mapped_column(String(64))
     manifest: Mapped[dict | None] = mapped_column(JSON)
+
+
+class TaxRuleVersion(Base):
+    __tablename__ = "tax_rule_versions"
+    __table_args__ = (
+        UniqueConstraint("version", name="uq_tax_rule_versions_version"),
+        UniqueConstraint("effective_from", name="uq_tax_rule_versions_effective_from"),
+        Index("ix_tax_rule_versions_effective_from", "effective_from"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    version: Mapped[str] = mapped_column(String(64), nullable=False)
+    effective_from: Mapped[date] = mapped_column(Date, nullable=False)
+    source_url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False)
+    settings: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
+
+
+class TaxReconciliation(Base):
+    __tablename__ = "tax_reconciliations"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["batch_id", "client_id"],
+            ["batches.id", "batches.client_id"],
+            name="fk_tax_reconciliations_batch_client",
+        ),
+        Index("ix_tax_reconciliations_batch_created", "batch_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    client_id: Mapped[str] = mapped_column(ForeignKey("clients.id"), nullable=False, index=True)
+    batch_id: Mapped[str] = mapped_column(String(36), nullable=False, index=True)
+    period: Mapped[str] = mapped_column(String(7), nullable=False)
+    rule_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    requested_by: Mapped[str] = mapped_column(String(128), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    result: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, nullable=False)
 
 
 class ExportItem(Base):

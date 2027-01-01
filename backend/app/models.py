@@ -154,6 +154,10 @@ class UserCredential(Base):
         DateTime(timezone=True), default=_now, nullable=False
     )
 
+    must_change_password: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now, nullable=False
     )
@@ -166,14 +170,92 @@ class UserAccount(Base):
     """Application account profile; business permissions are assigned per engagement."""
 
     __tablename__ = "user_accounts"
+    __table_args__ = (
+        Index(
+            "uq_user_accounts_email",
+            "email",
+            unique=True,
+            sqlite_where=text("email IS NOT NULL"),
+            postgresql_where=text("email IS NOT NULL"),
+        ),
+        Index(
+            "ix_user_accounts_deleted_at_deleted_by",
+            "deleted_at",
+            "deleted_by",
+        ),
+    )
 
     user_id: Mapped[str] = mapped_column(String(128), primary_key=True)
     display_name: Mapped[str | None] = mapped_column(String(255))
+    email: Mapped[str | None] = mapped_column(String(320))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     oidc_invalid_before: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[str | None] = mapped_column(String(128))
+    deleted_was_active: Mapped[bool | None] = mapped_column(Boolean)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
+
+
+class PasswordResetRequest(Base):
+    __tablename__ = "password_reset_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('pending', 'approved', 'denied', 'completed', 'expired', 'notification_failed')",
+            name="ck_password_reset_requests_status",
+        ),
+        CheckConstraint(
+            "token_attempts >= 0 AND token_attempts <= 5",
+            name="ck_password_reset_requests_token_attempts",
+        ),
+        Index("ix_password_reset_requests_status_requested", "status", "requested_at"),
+        Index("ix_password_reset_requests_user_requested", "user_id", "requested_at"),
+        Index("ix_password_reset_requests_ip_requested", "request_ip_hash", "requested_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.user_id", ondelete="CASCADE"), nullable=False
+    )
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")
+    requested_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    request_ip_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    reviewed_by: Mapped[str | None] = mapped_column(String(128))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    token_hash: Mapped[str | None] = mapped_column(String(64))
+    token_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    token_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    token_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SystemNotification(Base):
+    __tablename__ = "system_notifications"
+    __table_args__ = (
+        Index(
+            "ix_system_notifications_recipient_read_created",
+            "recipient_user_id",
+            "read_at",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
+    recipient_user_id: Mapped[str] = mapped_column(
+        ForeignKey("user_accounts.user_id", ondelete="CASCADE"), nullable=False
+    )
+    notification_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now,
+        server_default=text("CURRENT_TIMESTAMP"),
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Batch(Base):
@@ -330,6 +412,7 @@ class Submission(Base):
             ["documents.id", "documents.client_id", "documents.entity_id"],
             name="fk_submissions_document_client_entity",
         ),
+        Index("ix_submissions_deleted_at_deleted_by", "deleted_at", "deleted_by"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_id)
@@ -350,6 +433,8 @@ class Submission(Base):
     received_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_now
     )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[str | None] = mapped_column(String(128))
 
 
 class StateEvent(Base):

@@ -16,3 +16,5 @@ pypdfium2==4.30.0
 pytesseract==0.3.13
 argon2-cffi==23.1.0
 boto3==1.45.3
+google-api-python-client==2.160.0
+google-auth==2.38.0

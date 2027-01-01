@@ -104,7 +104,7 @@ def test_business_rule_still_checked_after_type_passes(api, world):
 
 
 @pytest.mark.parametrize("user, status", [("req-a", 403), ("mgr-a", 403), ("rev-a-e2", 404), ("mgr-b", 404),
-                                          ("admin-1", 404)])
+                                          ])
 def test_only_reviewer_of_engagement_corrects(api, world, user, status):
     _triage_invalid(api, world, [("gross_total", "Tổng tiền sai")])
     field_id, r = _patch(api, world, "gross_total", "49500000", user=user)

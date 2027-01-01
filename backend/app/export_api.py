@@ -17,6 +17,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -29,11 +30,11 @@ from . import review
 from .approval_api import _batch_documents, _exception_reason
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
-from .authz import DOCUMENT_READ, EXPORT_CREATE, batch_for, engagement_permissions
+from .authz import DOCUMENT_READ, EXPORT_CREATE, batch_for, engagement_permissions, engagement_scopes
 from .db import get_db
 from .domain_models import ApprovalRecord, ExportJob
 from .errors import ApiError
-from .google_sheets import DEFAULT_DATA_TAB, DEFAULT_PAGE_TEXT_TAB, export_to_google_sheets
+from .google_sheets import DEFAULT_DATA_TAB, DEFAULT_PAGE_TEXT_TAB, _is_mock_mode, export_to_google_sheets
 from .models import Batch, Document, Submission
 from .review_api import _iso
 from .storage import OriginalExists
@@ -53,7 +54,7 @@ class ExportIn(BaseModel):
     document_ids: list[str] | None = Field(default=None, max_length=500,
                                            description="null = mọi hồ sơ APPROVED trong lô")
     format: Literal["csv", "json", "google_sheets"] = "csv"
-    spreadsheet_id: str | None = Field(default=None, description="Bỏ trống để tạo Spreadsheet mới")
+    spreadsheet_id: str | None = Field(default=None, max_length=256, pattern=r"^[A-Za-z0-9_-]+$", description="Bỏ trống để tạo Spreadsheet mới")
     sheet_name: str = Field(default=DEFAULT_DATA_TAB, max_length=100)
 
 
@@ -78,6 +79,9 @@ class ExportOut(BaseModel):
     error_message: str | None
     target_url: str | None = None
     reconciliation: dict | None = None
+    spreadsheet_id: str | None = None
+    sheet_name: str | None = None
+    mode: Literal["mock", "live"] | None = None
 
 
 def _now() -> datetime:
@@ -103,11 +107,12 @@ def _split_page_text(docs_rows: list[dict]) -> tuple[list[dict], list[dict]]:
     clean_rows, page_text_rows = [], []
     for r in docs_rows:
         fields = {}
+        page_text_rows.extend(r.get("page_text", []))
         for k, v in r["fields"].items():
             if k == "page_text" or k.startswith("page_text_"):
                 page_text_rows.append({
                     "document_id": r["meta"]["document_id"],
-                    "page_number": k.replace("page_text_", "") if "_" in k else "1",
+                    "page_number": k.removeprefix("page_text_") if k.startswith("page_text_") else "1",
                     "page_text": "" if v is None else str(v),
                 })
             else:
@@ -123,7 +128,17 @@ def _rows(db: Session, batch: Batch, docs: list[Document]) -> tuple[list[str], l
         run = review.latest_run(db, doc.id)
         fields = review.run_fields(db, run) if run else []
         approval = _approval(db, doc)
-        values = {f.field_name: review.effective_value(f) for f in fields}
+        values = {}
+        pages = []
+        for f in fields:
+            value = review.effective_value(f)
+            if f.field_name == "page_text":
+                anchor = f.source_anchor or {}
+                page = anchor.get("page_number") if isinstance(anchor, dict) else None
+                pages.append({"document_id": doc.id, "page_number": str(page or len(pages) + 1),
+                              "page_text": str(value if value is not None else f.raw_value or "")})
+            else:
+                values[f.field_name] = value
         names |= values.keys()
         rows.append({
             "meta": {"document_id": doc.id, "file_name": doc.original_name, "file_sha256": doc.sha256,
@@ -132,6 +147,7 @@ def _rows(db: Session, batch: Batch, docs: list[Document]) -> tuple[list[str], l
                      "approved_at": _iso(approval.decided_at) if approval else None,
                      "extraction_run_id": run.id if run else None},
             "fields": values,
+            "page_text": pages,
             "corrected": sorted(f.field_name for f in fields if f.corrected_value is not None),
         })
     return sorted(names), rows
@@ -188,6 +204,8 @@ def _out(job: ExportJob) -> ExportOut:
         error_message=job.error_message,
         target_url=manifest.get("target_url"),
         reconciliation=manifest.get("reconciliation"),
+        spreadsheet_id=manifest.get("spreadsheet_id"), sheet_name=manifest.get("sheet_name"),
+        mode=manifest.get("mode"),
     )
 
 
@@ -236,7 +254,7 @@ def list_exports(batch_id: str | None = None, limit: int = Query(50, ge=1, le=20
                  user: User = Depends(current_user)):
     """Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job do mình tạo."""
     clauses = []
-    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+    for client_id, engagement_id in engagement_scopes(db, user):
         perms = engagement_permissions(user, client_id, engagement_id)
         if EXPORT_CREATE not in perms:
             continue
@@ -266,6 +284,23 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
     if batch.entity_id is None:
         raise ApiError("no_tax_entity")
     included, excluded = _select_documents(db, batch, user, body)
+    if body.format == "google_sheets":
+        if not body.sheet_name.strip() or body.sheet_name == DEFAULT_PAGE_TEXT_TAB or re.search(r"[\[\]:*?/\\]", body.sheet_name):
+            raise ApiError("invalid_sheet_name")
+        if body.spreadsheet_id:
+            # Lock the original destination record to serialize appends. A requester can only append
+            # to a sheet they created for this exact customer, tax entity and engagement.
+            targets = db.scalars(select(ExportJob).where(
+                ExportJob.client_id == batch.client_id, ExportJob.entity_id == batch.entity_id,
+                ExportJob.engagement_id == batch.engagement_id, ExportJob.requested_by == user.name,
+                ExportJob.export_format == "google_sheets", ExportJob.status == "completed",
+                ExportJob.manifest["spreadsheet_id"].as_string() == body.spreadsheet_id,
+            ).order_by(ExportJob.created_at, ExportJob.id).with_for_update()).all()
+            if not targets or (targets[0].manifest or {}).get("sheet_name") != body.sheet_name:
+                _deny(db, ApiError("not_found"), batch, user)
+            expected_mode = "mock" if _is_mock_mode() else "live"
+            if (targets[0].manifest or {}).get("mode") != expected_mode:
+                raise ApiError("google_sheets_not_configured")
 
     job = ExportJob(client_id=batch.client_id, entity_id=batch.entity_id, export_format=body.format,
                     status="processing", requested_by=user.name, engagement_id=batch.engagement_id,
@@ -297,6 +332,7 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
                 sheet_name=body.sheet_name or DEFAULT_DATA_TAB,
                 page_text_tab=DEFAULT_PAGE_TEXT_TAB,
                 rejected=excluded,
+                user_id=user.name,
             )
             extra_manifest = {
                 "target_url": result["spreadsheet_url"],
@@ -304,13 +340,17 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
                 "sheet_name": result["sheet_name"],
                 "page_text_tab": result["page_text_tab"],
                 "reconciliation": result["reconciliation"],
+                "mode": result["mode"],
             }
             job.checksum = hashlib.sha256(
                 json.dumps(result, sort_keys=True, ensure_ascii=False).encode("utf-8")
             ).hexdigest()
-            job.status, action = "completed", "export_completed"
+            if result["reconciliation"]["mismatch"]:
+                job.status, job.error_message, action = "failed", "google_sheets_reconciliation_failed", "export_failed"
+            else:
+                job.status, action = "completed", "export_completed"
         elif body.format == "csv":
-            data = render_csv(names, raw_rows)
+            data = render_csv(clean_names, clean_rows)
             job.storage_key, job.checksum = _store_export(batch.client_id, data)
             job.status, action = "completed", "export_completed"
         else:
@@ -319,7 +359,7 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
             job.status, action = "completed", "export_completed"
     except Exception as exc:  # noqa: BLE001 - ghi nhận thất bại thay vì trả 500 không dấu vết
         logger.warning("export_failed export_id=%s error=%s", job.id, type(exc).__name__)
-        job.status, job.error_message, action = "failed", "export_render_failed", "export_failed"
+        job.status, job.error_message, action = "failed", (exc.code if isinstance(exc, ApiError) else "export_render_failed"), "export_failed"
     job.finished_at = _now()
     job.manifest = {**manifest, **extra_manifest, "checksum_sha256": job.checksum}
     add_audit(db, client_id=batch.client_id, entity_type="export_job", entity_id=job.id, action=action,
