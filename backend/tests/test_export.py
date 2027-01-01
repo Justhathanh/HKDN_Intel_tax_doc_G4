@@ -89,13 +89,19 @@ def test_reviewer_submit_alone_does_not_make_batch_exportable(api, world):
     assert r.status_code == 409 and r.json()["error_code"] == "nothing_to_export"
 
 
-@pytest.mark.parametrize("user,status", [("rev-a", 403), ("mgr-a-e2", 404), ("mgr-b", 404), ("admin-1", 403)])
+@pytest.mark.parametrize("user,status", [("rev-a", 403), ("mgr-a-e2", 404), ("mgr-b", 404)])
 def test_only_export_role_in_same_engagement(api, world, user, status):
     _approve(api, world["batch_a1"])
     r = _export(api, world["batch_a1"], user=user)
     assert r.status_code == status, r.text
     if status == 403:
         assert _audits(world["batch_a1"], "export_requested")[-1].after_data["outcome"] == "denied"
+
+
+def test_administrator_can_export_any_engagement(api, world):
+    _approve(api, world["batch_a1"])
+    response = _export(api, world["batch_a1"], user="admin-1")
+    assert response.status_code == 201, response.text
 
 
 def test_whole_batch_csv_export_and_download(api, world):
@@ -172,8 +178,8 @@ def test_other_engagement_cannot_read_or_download(api, world):
     assert api.get(f"/exports/{export_id}", headers=bearer("mgr-a")).status_code == 200
     for user in ("mgr-a-e2", "mgr-b"):
         assert api.get(f"/exports/{export_id}/download", headers=bearer(user)).status_code == 404
-    for user in ("rev-a", "admin-1"):
-        assert api.get(f"/exports/{export_id}/download", headers=bearer(user)).status_code == 403
+    assert api.get(f"/exports/{export_id}/download", headers=bearer("admin-1")).status_code == 200
+    assert api.get(f"/exports/{export_id}/download", headers=bearer("rev-a")).status_code == 403
 
 
 def test_render_failure_is_recorded(api, world, monkeypatch):

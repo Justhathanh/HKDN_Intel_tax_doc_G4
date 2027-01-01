@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useState } from "react";
 import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
+import TablePagination, { useTablePagination } from "../../components/TablePagination";
+import { useConfirm } from "../../components/ConfirmationProvider";
+import ExpandableText from "../../components/ExpandableText";
 import { apiRequest } from "../../services/api";
 import { listClients } from "../../services/clientService";
 import { getManagerEngagementStatus } from "../../services/approvalService";
 
 export default function Engagements({ me }) {
+  const confirmAction = useConfirm();
   const [clients, setClients] = useState([]);
   const [search, setSearch] = useState("");
   const [grants, setGrants] = useState([]);
@@ -63,12 +67,20 @@ export default function Engagements({ me }) {
     }))
   ), [clients]);
   const visibleEngagements = engagementOptions.filter(item => matchesSearch(search, item.client_name, item.client_id, item.engagement_id));
+  const engagementPager = useTablePagination(visibleEngagements, search);
+  const grantsPager = useTablePagination(grants, grants.length);
   const grantEngagements = engagementOptions.filter((item) => item.client_id === grantClientId);
   const names = new Map(clients.map((client) => [client.id, client.name]));
 
   async function createEngagement(event) {
     event.preventDefault();
     if (!clientId || !engagementCode.trim() || busy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận tạo Engagement",
+      message: `Tạo Engagement ${engagementCode.trim()} cho khách hàng đã chọn?`,
+      confirmText: "Tạo Engagement",
+    });
+    if (!confirmed) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await apiRequest("/admin/engagements", {
@@ -84,6 +96,12 @@ export default function Engagements({ me }) {
   async function grantRole(event) {
     event.preventDefault();
     if (!grantClientId || !grantEngagementId || !userId || busy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận phân công",
+      message: `Cấp vai trò ${role} cho ${userId} trong Engagement ${grantEngagementId}?`,
+      confirmText: "Phân công",
+    });
+    if (!confirmed) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await apiRequest("/admin/engagement-roles", {
@@ -101,7 +119,13 @@ export default function Engagements({ me }) {
   }
 
   async function revokeRole(grant) {
-    if (busy || !window.confirm(`Thu hồi vai trò ${grant.role} của ${grant.user_id}?`)) return;
+    if (busy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận thu hồi vai trò",
+      message: `Thu hồi vai trò ${grant.role} của ${grant.user_id}?`,
+      confirmText: "Thu hồi",
+    });
+    if (!confirmed) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await apiRequest(`/admin/engagement-roles/${grant.id}`, { method: "DELETE" });
@@ -124,26 +148,28 @@ export default function Engagements({ me }) {
       {canManage && <div className="panel">
         <h2>Tạo Engagement</h2>
         <form className="manager-approval-actions" onSubmit={createEngagement}>
-          <label>Khách hàng<select value={clientId} onChange={(event) => setClientId(event.target.value)} required>
+          <label><span>Khách hàng<span className="required-marker"> (*)</span></span><select value={clientId} onChange={(event) => setClientId(event.target.value)} required>
             <option value="">Chọn khách hàng</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name} · {client.tax_id}</option>)}
           </select></label>
-          <label>Mã Engagement<input value={engagementCode} onChange={(event) => setEngagementCode(event.target.value)}
+          <label><span>Mã Engagement<span className="required-marker"> (*)</span></span><input value={engagementCode} onChange={(event) => setEngagementCode(event.target.value)}
             maxLength={64} placeholder="VD: ENG-2026-001" required /></label>
           <button type="submit" disabled={busy || !clientId || !engagementCode.trim()}>Tạo Engagement</button>
         </form>
       </div>}
+        <TablePagination total={engagementPager.total} offset={engagementPager.offset} limit={engagementPager.limit}
+      onPageChange={engagementPager.setOffset} onPageSizeChange={engagementPager.setLimit} />
       <div className="panel">
         <h2>{canManage ? "Danh sách Engagement" : "Engagement được phân công"}</h2>
         <SearchForm value={search} onSearch={setSearch} disabled={loading || busy} label="Tìm Engagement" placeholder="Tên khách hàng, mã Engagement…" />
-        {!visibleEngagements.length ? <p className="empty">Không có Engagement phù hợp.</p> :
+        {!engagementPager.total ? <p className="empty">Không có Engagement phù hợp.</p> :
           <div className="manager-approval-table-wrap"><table className="manager-approval-table ux-card-table" role="table">
             <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Khách hàng</th><th role="columnheader" scope="col">Client ID</th><th role="columnheader" scope="col">Engagement ID</th><th role="columnheader" scope="col">Vai trò</th><th role="columnheader" scope="col">Batch</th><th role="columnheader" scope="col">Chứng từ</th></tr></thead>
-            <tbody role="rowgroup">{visibleEngagements.map((item) => {
+            <tbody role="rowgroup">{engagementPager.items.map((item) => {
               const scope = (me?.engagements || []).find((entry) => entry.client_id === item.client_id && entry.engagement_id === item.engagement_id);
               const data = batchCounts[`${item.client_id}:${item.engagement_id}`];
               return <tr role="row" key={`${item.client_id}:${item.engagement_id}`}>
-                <td role="cell" data-label="Khách hàng">{item.client_name}</td><td role="cell" data-label="Client ID">{item.client_id}</td><td role="cell" data-label="Engagement ID"><strong>{item.engagement_id}</strong></td>
-                <td role="cell" data-label="Vai trò">{canManage ? (scope?.roles || []).join(", ") || "Quản trị" : (scope?.roles || []).join(", ") || "—"}</td>
+                <td role="cell" data-label="Khách hàng"><ExpandableText>{item.client_name}</ExpandableText></td><td role="cell" data-label="Client ID"><ExpandableText>{item.client_id}</ExpandableText></td><td role="cell" data-label="Engagement ID"><strong><ExpandableText>{item.engagement_id}</ExpandableText></strong></td>
+                <td role="cell" data-label="Vai trò"><ExpandableText>{canManage ? (scope?.roles || []).join(", ") || "Quản trị" : (scope?.roles || []).join(", ") || "—"}</ExpandableText></td>
                 <td role="cell" data-label="Batch">{data?.batches?.length ?? "—"}</td><td role="cell" data-label="Chứng từ">{data?.total ?? "—"}</td>
               </tr>;
             })}</tbody></table></div>}
@@ -151,14 +177,14 @@ export default function Engagements({ me }) {
       {canGrant && <div className="panel">
         <h2>Phân công trong Engagement</h2>
         <form className="manager-approval-filters" onSubmit={grantRole}>
-          <label>Khách hàng<select value={grantClientId} onChange={(event) => {
+          <label><span>Khách hàng<span className="required-marker"> (*)</span></span><select value={grantClientId} onChange={(event) => {
             const next = event.target.value; setGrantClientId(next);
             setGrantEngagementId(engagementOptions.find((item) => item.client_id === next)?.engagement_id || "");
           }} required><option value="">Chọn khách hàng</option>{clients.map((client) => <option key={client.id} value={client.id}>{client.name}</option>)}</select></label>
-          <label>Engagement<select value={grantEngagementId} onChange={(event) => setGrantEngagementId(event.target.value)} required>
+          <label><span>Engagement<span className="required-marker"> (*)</span></span><select value={grantEngagementId} onChange={(event) => setGrantEngagementId(event.target.value)} required>
             <option value="">Chọn Engagement</option>{grantEngagements.map((item) => <option key={item.engagement_id} value={item.engagement_id}>{item.engagement_id}</option>)}
           </select></label>
-          <label>User<select value={userId} onChange={(event) => setUserId(event.target.value)} required>
+          <label><span>User<span className="required-marker"> (*)</span></span><select value={userId} onChange={(event) => setUserId(event.target.value)} required>
             <option value="">Chọn tài khoản</option>
             {users.filter((item) => item.is_active).map((item) => (
               <option key={item.user_id} value={item.user_id}>
@@ -166,7 +192,7 @@ export default function Engagements({ me }) {
               </option>
             ))}
           </select></label>
-          <label>Vai trò<select value={role} onChange={(event) => setRole(event.target.value)} required>
+          <label><span>Vai trò<span className="required-marker"> (*)</span></span><select value={role} onChange={(event) => setRole(event.target.value)} required>
             <option value="requester">Requester</option>
             <option value="reviewer">Reviewer</option>
             <option value="engagement_manager">Engagement Manager</option>
@@ -177,10 +203,12 @@ export default function Engagements({ me }) {
         {!grants.length ? <p className="empty">Chưa có phân quyền Engagement.</p> :
           <div className="manager-approval-table-wrap"><table className="manager-approval-table ux-card-table" role="table">
             <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">User ID</th><th role="columnheader" scope="col">Khách hàng</th><th role="columnheader" scope="col">Engagement</th><th role="columnheader" scope="col">Vai trò</th><th role="columnheader" scope="col">Người cấp</th><th role="columnheader" scope="col"></th></tr></thead>
-            <tbody role="rowgroup">{grants.map((grant) => <tr role="row" key={grant.id}><td role="cell" data-label="User ID">{grant.user_id}</td>
-              <td role="cell" data-label="Khách hàng">{names.get(grant.client_id) || grant.client_id}</td><td role="cell" data-label="Engagement">{grant.engagement_id}</td><td role="cell" data-label="Vai trò">{grant.role}</td><td role="cell" data-label="Người cấp">{grant.granted_by}</td>
+            <tbody role="rowgroup">{grantsPager.items.map((grant) => <tr role="row" key={grant.id}><td role="cell" data-label="User ID"><ExpandableText>{grant.user_id}</ExpandableText></td>
+              <td role="cell" data-label="Khách hàng"><ExpandableText>{names.get(grant.client_id) || grant.client_id}</ExpandableText></td><td role="cell" data-label="Engagement"><ExpandableText>{grant.engagement_id}</ExpandableText></td><td role="cell" data-label="Vai trò">{grant.role}</td><td role="cell" data-label="Người cấp"><ExpandableText>{grant.granted_by}</ExpandableText></td>
               <td role="cell" data-label="Thao tác"><button className="secondary" type="button" disabled={busy} onClick={() => revokeRole(grant)}>Thu hồi</button></td>
             </tr>)}</tbody></table></div>}
+        <TablePagination total={grantsPager.total} offset={grantsPager.offset} limit={grantsPager.limit}
+          onPageChange={grantsPager.setOffset} onPageSizeChange={grantsPager.setLimit} />
       </div>}
     </>}
   </section>;

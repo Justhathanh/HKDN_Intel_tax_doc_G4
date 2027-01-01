@@ -42,7 +42,7 @@ test("mã lạ vẫn hiển thị an toàn", () => {
 test("lịch sử phân biệt ghi chú và lần sửa trường", () => {
   assert.equal(isNote({ field_name: "__manager_note__" }), true);
   assert.equal(isNote({ field_name: "buyer_name" }), false);
-  assert.equal(changeLabel({ field_name: "buyer_name" }), "buyer_name");
+  assert.equal(changeLabel({ field_name: "buyer_name" }), "Tên người mua");
 });
 
 test("chứng từ trùng ngoài phạm vi không lộ thông tin", () => {

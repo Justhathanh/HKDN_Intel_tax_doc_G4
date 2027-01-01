@@ -1,6 +1,7 @@
 // Nhãn tiếng Việt và hàm hiển thị dùng chung cho màn hình Reviewer và Engagement Manager (G4T-112).
 // Chỉ là phần hiển thị: không đổi mã trạng thái, mã quy tắc hay giá trị API trả về.
 // Nhãn của từng trường dữ liệu trích xuất thuộc G4T-113, không khai báo ở đây.
+import { resolveFieldLabel } from "../../constants/fieldLabels.js";
 import { classificationView } from "../DocumentDetail/classification.js";
 
 export const REVIEW_STATUS_LABELS = {
@@ -56,7 +57,7 @@ export const ADMIN_NOTICE =
 export const reviewStatusLabel = (code) => lookup(REVIEW_STATUS_LABELS, code);
 export const reasonLabel = (code) => lookup(REASON_LABELS, code);
 export const isNote = (change) => Object.hasOwn(NOTE_LABELS, change.field_name);
-export const changeLabel = (change) => lookup(NOTE_LABELS, change.field_name);
+export const changeLabel = (change) => isNote(change) ? lookup(NOTE_LABELS, change.field_name) : resolveFieldLabel(change.field_name);
 export const documentTypeLabel = (code) =>
   classificationView({ document_type: code, metadataOnly: true }).type || code || "—";
 

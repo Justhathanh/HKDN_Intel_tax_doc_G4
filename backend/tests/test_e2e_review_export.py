@@ -188,7 +188,8 @@ def test_review_to_export(api, returned):
 
     download = f"/exports/{job['id']}/download"
 
-    call("admin-1", "GET", download, 403)
+    admin_data = call("admin-1", "GET", download)
+    assert admin_data["manifest"]["document_ids"] == [doc]
 
     data = call("req-a", "GET", download)
 

@@ -11,7 +11,7 @@ Audit (G4T-95): triage, đổi queue, sửa trường, gửi review. Audit chỉ
 không ghi giá trị trường (giá trị cũ/mới nằm trong `review_changes`).
 """
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Body, Depends, Query, Response
@@ -36,7 +36,7 @@ from .authz import (
     visible_documents_condition,
 )
 from .db import get_db
-from .domain_models import ExtractedField, ExtractionRun, ReviewCase, ReviewChange
+from .domain_models import AuditLog, ExtractedField, ExtractionRun, ReviewCase, ReviewChange
 from .errors import ApiError
 from .field_types import InvalidValue, field_kind, normalize_correction
 from .models import Batch, Document, Submission
@@ -155,6 +155,9 @@ class QueueItemOut(ReviewStateOut):
     assigned_to: str | None = Field(description="Reviewer xử lý gần nhất; null = chưa ai nhận")
     document_type: str = Field(description="Loại chứng từ của lần trích xuất mới nhất; unknown nếu chưa xác định")
     received_at: str | None
+
+    queue_entered_at: str | None = None
+    queue_wait_seconds: int | None = None
 
 
 class QueueFilterOptionsOut(BaseModel):
@@ -803,6 +806,26 @@ def _queue_scope(db: Session, user: User, queue: str, client_id: str | None, eng
     return where
 
 
+
+def _queue_entered_column(queue: str):
+    data = AuditLog.after_data
+    key = "review_status" if queue == review.NEEDS_RESUBMISSION else "review_queue"
+    before = data["before"][key].as_string()
+    after = data["after"][key].as_string()
+    return (select(func.max(AuditLog.created_at)).where(
+        AuditLog.entity_id == Document.id, AuditLog.client_id == Document.client_id,
+        AuditLog.entity_type == "document", data["outcome"].as_string() == "success",
+        after == queue, before.is_distinct_from(after),
+    ).correlate(Document).scalar_subquery())
+
+
+def _wait_seconds(value, now):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    return max(0, int((now - value).total_seconds()))
+
 def _filter_options(db: Session, scope: list) -> QueueFilterOptionsOut:
     """Giá trị đang có trong cùng phạm vi (khách hàng, engagement, lô), chưa áp các bộ lọc còn lại."""
     def values(column) -> list[str]:
@@ -825,6 +848,7 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
                assignee: str | None = Query(None, max_length=128, description="Reviewer xử lý gần nhất"),
                unassigned: bool = Query(False, description="Chỉ hồ sơ chưa Reviewer nào nhận"),
                q: str | None = Query(None, max_length=255, description="Tên file, mã chứng từ hoặc người gửi"),
+               min_wait_hours: int | None = Query(None, ge=1, le=8760),
                include_options: bool = Query(False, description="Trả kèm các giá trị để dựng bộ lọc"),
                limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
                db: Session = Depends(get_db), user: User = Depends(current_user)):
@@ -837,6 +861,10 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
     where = _queue_scope(db, user, queue, client_id, engagement_id, batch_id)
     options = _filter_options(db, where) if include_options else None
     type_col, assignee_col = _document_type_column(), _assignee_column()
+    now = _now()
+    entered_col = _queue_entered_column(queue)
+    if min_wait_hours is not None:
+        where.append(entered_col <= now - timedelta(hours=min_wait_hours))
     if document_type:
         where.append(type_col == document_type)
     if review_status:
@@ -853,7 +881,7 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
         where.append(or_(Document.original_name.icontains(term, autoescape=True), Document.id == term,
                          Submission.actor.icontains(term, autoescape=True)))
     rows_q = (select(Document, Submission.batch_id, Batch.client_id, Batch.engagement_id,
-                     type_col.label("document_type"), assignee_col.label("assigned_to"))
+                     type_col.label("document_type"), assignee_col.label("assigned_to"), entered_col.label("queue_entered_at"))
               .join(Submission, Submission.document_id == Document.id).join(Batch, Batch.id == Submission.batch_id)
               .where(*where).distinct())
     total = db.scalar(select(func.count()).select_from(rows_q.subquery())) or 0
@@ -869,8 +897,9 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
     return QueueListOut(queue=queue, total=total, filter_options=options, items=[QueueItemOut(
         **_state(doc), batch_id=b_id, client_id=c_id, engagement_id=e_id, file_name=doc.original_name,
         mime_type=doc.mime_type, uploaded_by=doc.uploaded_by, submitted_by=sorted(senders.get((doc.id, b_id), ())),
-        assigned_to=assigned_to, document_type=doc_type, received_at=_iso(doc.received_at))
-        for doc, b_id, c_id, e_id, doc_type, assigned_to in rows])
+        assigned_to=assigned_to, document_type=doc_type, received_at=_iso(doc.received_at),
+        queue_entered_at=_iso(entered_at), queue_wait_seconds=_wait_seconds(entered_at, now))
+        for doc, b_id, c_id, e_id, doc_type, assigned_to, entered_at in rows])
 
 
 # ---------------------------------------------------------------- màn hình Reviewer

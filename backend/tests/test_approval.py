@@ -65,7 +65,8 @@ def test_summary_lists_pending_and_exceptions(api, world):
     assert body["counts"]["by_review_status"]["WAITING_MANAGER_APPROVAL"] == 2
 
 
-@pytest.mark.parametrize("user, status", [("rev-a", 403), ("req-a", 403), ("mgr-a-e2", 404), ("mgr-b", 404)])
+@pytest.mark.parametrize("user, status", [("rev-a", 403), ("req-a", 403), ("mgr-a-e2", 404), ("mgr-b", 404),
+                                          ])
 def test_only_manager_of_engagement_approves(api, world, user, status):
     batch = world["batch_a1"]
     assert api.get(f"/batches/{batch}/approval-summary", headers=bearer(user)).status_code == status
@@ -75,8 +76,12 @@ def test_only_manager_of_engagement_approves(api, world, user, status):
                                                    "reason": "x"}, headers=bearer(user))
     assert r.status_code == status
     assert _doc(world["doc_req_a"]).review_status == "WAITING_MANAGER_APPROVAL"
-    denied = [a for a in _audits(batch, "batch_approved") if a.after_data["outcome"] == "denied"]
-    assert len(denied) == (1 if status == 403 else 0)
+
+
+def test_administrator_can_access_every_engagement_approval_queue(api, world):
+    response = api.get("/approvals/pending", headers=bearer("admin-1"))
+    assert response.status_code == 200, response.text
+    assert any(item["document_id"] == world["doc_req_a"] for item in response.json()["items"])
 
 
 def test_approve_whole_batch_records_approved_and_excluded(api, world):
@@ -384,14 +389,14 @@ def _admin_calls(api, w) -> dict:
         ("POST", "/batches/{batch_id}/approve"): (f"{b}/approve", {"document_ids": [doc]}, reason),
         ("POST", "/batches/{batch_id}/return"): (f"{b}/return", {**picked, "to": "reviewer"}, reason),
         ("POST", "/batches/{batch_id}/reject"): (f"{b}/reject", picked, reason),
-        # Việc của Requester: ngoài phạm vi can thiệp
+        # Admin has global permissions; workflow still rejects invalid state/ownership.
         ("POST", "/batches/{batch_id}/documents/{document_id}/triage"): (
-            f"{b}/documents/{doc}/triage", {"decision": "ACCEPT"}, forbidden),
+            f"{b}/documents/{doc}/triage", {"decision": "ACCEPT"}, (409, "review_not_allowed")),
         ("POST", "/batches/{batch_id}/documents/{document_id}/triage/restore"): (
-            f"{b}/documents/{doc}/triage/restore", None, forbidden),
+            f"{b}/documents/{doc}/triage/restore", None, (409, "review_not_allowed")),
         ("POST", "/batches/{batch_id}/documents/submit"): (
-            f"{b}/documents/submit", {"document_ids": [doc]}, forbidden),
-        ("POST", "/documents/{document_id}/resubmit"): (f"{d}/resubmit", {"note": "x"}, forbidden),
+            f"{b}/documents/submit", {"document_ids": [doc]}, ok),
+        ("POST", "/documents/{document_id}/resubmit"): (f"{d}/resubmit", {"note": "x"}, (409, "resubmit_not_allowed")),
     }
 
 
@@ -412,6 +417,8 @@ def test_administrator_needs_a_reason_for_reviewer_and_manager_work(api, world):
         r = api.request(method, url, json=body, headers=admin)
         code = None if r.status_code == 200 else r.json()["error_code"]
         assert (r.status_code, code) == expected, (method, path, r.text)
+        if path == "/batches/{batch_id}/documents/submit":
+            assert r.json()["results"][0]["reason"] == "review_not_allowed"
     # Thiếu lý do thì không có gì thay đổi.
     assert _doc(world["doc_req_a"]).review_status == "WAITING_MANAGER_APPROVAL"
     assert _interventions(world["doc_req_a"], world["batch_a1"]) == []

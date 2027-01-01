@@ -1,6 +1,11 @@
+import { resolveStatusLabel } from "../../constants/statusLabels.js";
 import React, { useEffect, useMemo, useState } from "react";
 import SearchForm from "../../components/SearchForm";
+import { resolveFieldLabel } from "../../constants/fieldLabels.js";
 import { matchesSearch } from "../../components/search.js";
+import TablePagination, { useTablePagination } from "../../components/TablePagination";
+import { useConfirm } from "../../components/ConfirmationProvider";
+import ExpandableText from "../../components/ExpandableText";
 import {
   approveDocuments, getApprovalSummary, getManagerEngagementStatus, rejectDocuments, reprocessDocument,
   retryJob, returnDocumentsToRequester,
@@ -11,6 +16,10 @@ import { ADMIN_NOTICE, changeLabel, formatTime, isAdminIntervention, isNote, rea
   from "../Review/workflowLabels";
 import { buildApproval, canApprove, describeExcluded } from "./approvalRequest";
 import "../../styles/managerApproval.css";
+import {
+  resolveValidationLabel,
+  resolveValidationStatus,
+} from "../../constants/validationLabels.js";
 
 function messageOf(error) {
   return error?.message || "Không thể thực hiện thao tác.";
@@ -73,7 +82,7 @@ function ManagerDocumentDetail({ document, onClose }) {
                         <th scope="col">Trường</th>
                         <th scope="col">OCR gốc</th>
                         <th scope="col">Giá trị ban đầu</th>
-                        <th scope="col">Reviewer chỉnh sửa</th>
+                        <th scope="col">Người rà soát chỉnh sửa</th>
                         <th scope="col">Giá trị hiệu lực</th>
                         <th scope="col">Nguồn</th>
                       </tr>
@@ -81,20 +90,20 @@ function ManagerDocumentDetail({ document, onClose }) {
                     <tbody role="rowgroup">
                       {(detail.fields || []).filter((field) => field.field_name !== "page_text").map((field) => (
                         <tr role="row" key={field.id}>
-                          <td data-label="Trường"><code>{field.field_name}</code></td>
-                          <td data-label="OCR gốc">{field.raw_value ?? "—"}</td>
-                          <td data-label="Giá trị ban đầu">{field.original_value ?? "—"}</td>
-                          <td data-label="Reviewer chỉnh sửa">
-                            {field.corrected_value ?? "Chưa chỉnh sửa"}
+                          <td data-label="Trường"><code>{resolveFieldLabel(field.field_name)}</code></td>
+                          <td data-label="OCR gốc"><ExpandableText>{field.raw_value ?? "—"}</ExpandableText></td>
+                          <td data-label="Giá trị ban đầu"><ExpandableText>{field.original_value ?? "—"}</ExpandableText></td>
+                          <td data-label="Người rà soát chỉnh sửa">
+                            <ExpandableText>{field.corrected_value ?? "Chưa chỉnh sửa"}</ExpandableText>
                           </td>
                           <td data-label="Giá trị hiệu lực">
-                            <strong>{field.effective_value ?? "—"}</strong>
+                            <strong><ExpandableText>{field.effective_value ?? "—"}</ExpandableText></strong>
                           </td>
                           <td data-label="Nguồn">
-                            {field.extraction_method || "—"}
+                            <ExpandableText>{resolveStatusLabel(field.extraction_method, "—")}
                             {field.confidence != null
                               ? ` · ${Math.round(field.confidence * 100)}%`
-                              : ""}
+                              : ""}</ExpandableText>
                           </td>
                         </tr>
                       ))}
@@ -104,22 +113,34 @@ function ManagerDocumentDetail({ document, onClose }) {
               </section>
             </div>
             <section className="manager-detail-section">
-              <h3>Validation</h3>
-              {!(detail.validations || []).length ? <p className="empty">Không có bản ghi validation.</p> : (
+              <h3>Kiểm tra dữ liệu</h3>
+              {!(detail.validations || []).length ? <p className="empty">Không có kết quả kiểm tra dữ liệu.</p> : (
                 <ul>{detail.validations.map((item) => <li key={item.id}>
-                  <strong>{item.rule_code}</strong> · {item.status} · {item.message || "—"}
+                  <strong title={item.rule_code}>
+                    {resolveValidationLabel(item.rule_code)}
+                  </strong>
+                  {" · "}
+                  {resolveValidationStatus(item.status)}
+                  {" · "}
+                  {item.message || "—"}
                 </li>)}</ul>
               )}
-              <p>Blocking: {(detail.blocking || []).join(", ") || "Không có"} · Cảnh báo: {(detail.warnings || []).join(", ") || "Không có"}</p>
+              <p>
+                Lỗi cần xử lý:{" "}
+                {(detail.blocking || []).map(resolveValidationLabel).join(", ") || "Không có"}
+                {" · "}
+                Cảnh báo:{" "}
+                {(detail.warnings || []).map(resolveValidationLabel).join(", ") || "Không có"}
+              </p>
             </section>
             <section className="manager-detail-section">
-              <h3>Lịch sử chỉnh sửa của Reviewer</h3>
+              <h3>Lịch sử chỉnh sửa của người rà soát</h3>
               {!(detail.changes || []).length ? <p className="empty">Không có chỉnh sửa; dữ liệu đang dùng là kết quả trích xuất ban đầu.</p> : (
                 <div className="manager-detail-table-wrap"><table className="manager-detail-table ux-card-table" role="table">
                   <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Trường</th><th role="columnheader" scope="col">Giá trị cũ</th><th role="columnheader" scope="col">Giá trị mới</th><th role="columnheader" scope="col">Lý do</th><th role="columnheader" scope="col">Người sửa</th><th role="columnheader" scope="col">Thời điểm</th></tr></thead>
                   <tbody role="rowgroup">{detail.changes.map((change) => <tr role="row" key={change.id}>
-                    <td role="cell" data-label="Trường">{changeLabel(change)}</td><td role="cell" data-label="Giá trị cũ">{isNote(change) ? "" : change.old_value ?? "—"}</td><td role="cell" data-label="Giá trị mới">{isNote(change) ? "" : change.new_value ?? "—"}</td>
-                    <td role="cell" data-label="Lý do">{change.reason}</td><td role="cell" data-label="Người sửa">{change.actor}</td><td role="cell" data-label="Thời điểm">{formatTime(change.created_at)}</td>
+                    <td role="cell" data-label="Trường"><ExpandableText>{changeLabel(change)}</ExpandableText></td><td role="cell" data-label="Giá trị cũ"><ExpandableText>{isNote(change) ? "" : change.old_value ?? "—"}</ExpandableText></td><td role="cell" data-label="Giá trị mới"><ExpandableText>{isNote(change) ? "" : change.new_value ?? "—"}</ExpandableText></td>
+                    <td role="cell" data-label="Lý do"><ExpandableText>{change.reason}</ExpandableText></td><td role="cell" data-label="Người sửa"><ExpandableText>{change.actor}</ExpandableText></td><td role="cell" data-label="Thời điểm">{formatTime(change.created_at)}</td>
                   </tr>)}</tbody>
                 </table></div>
               )}
@@ -133,6 +154,7 @@ function ManagerDocumentDetail({ document, onClose }) {
 
 export default function ManagerApproval({ me }) {
   const asAdmin = isAdminIntervention(me);
+  const confirmAction = useConfirm();
   const [search, setSearch] = useState("");
   const engagements = useMemo(
     () => (me?.engagements || []).filter((item) => item.roles?.includes("engagement_manager")),
@@ -164,6 +186,8 @@ export default function ManagerApproval({ me }) {
   const exceptions = summary?.exceptions || [];
   const visiblePending = pending.filter(item => matchesSearch(search, item.file_name, item.document_id, item.reviewed_by?.join(" ")));
   const visibleExceptions = exceptions.filter(item => matchesSearch(search, item.file_name, item.document_id, reasonLabel(item.reason)));
+  const pendingPager = useTablePagination(visiblePending, `${batchId}:${search}`);
+  const exceptionPager = useTablePagination(visibleExceptions, `${batchId}:${search}`);
   const selectedEligible = pending.filter((item) => selectedIds.includes(item.document_id) && canApprove(item, overrideReasons));
 
   useEffect(() => {
@@ -210,8 +234,12 @@ export default function ManagerApproval({ me }) {
   async function approveSelected() {
     const request = buildApproval(pending, selectedIds, overrideReasons, approveNote);
     if (!batchId || !request.document_ids.length || busy || (asAdmin && !request.note)) return;
-    if (request.identity_overrides.length && !window.confirm(
-      `${request.identity_overrides.length} chứng từ trùng định danh hóa đơn với chứng từ khác. Vẫn phê duyệt và ghi lại lý do?`)) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận phê duyệt",
+      message: request.identity_overrides.length ? `${request.identity_overrides.length} chứng từ trùng định danh; vẫn phê duyệt và lưu lý do?` : `Bạn có muốn phê duyệt ${request.document_ids.length} chứng từ đủ điều kiện không?`,
+      confirmText: "Phê duyệt",
+    });
+    if (!confirmed) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await approveDocuments(batchId, request);
@@ -227,7 +255,7 @@ export default function ManagerApproval({ me }) {
 
   async function rejectSelected() {
     if (!batchId || !selectedIds.length || !returnReason.trim() || busy) return;
-    if (!window.confirm(`Từ chối ${selectedIds.length} chứng từ và chuyển về Requester?`)) return;
+    if (!await confirmAction({title: "Xác nhận từ chối", message: `Từ chối ${selectedIds.length} chứng từ và chuyển về Requester?`, confirmText: "Từ chối"})) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await rejectDocuments(batchId, selectedIds, returnReason);
@@ -256,6 +284,12 @@ export default function ManagerApproval({ me }) {
 
   async function returnSelected() {
     if (!batchId || !selectedIds.length || !returnReason.trim() || busy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận trả chứng từ",
+      message: `Trả ${selectedIds.length} chứng từ về ${returnTo === "reviewer" ? "Reviewer" : "Requester"}?`,
+      confirmText: "Trả chứng từ",
+    });
+    if (!confirmed) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const result = await returnDocumentsToRequester(batchId, selectedIds, returnReason, returnTo);
@@ -269,7 +303,7 @@ export default function ManagerApproval({ me }) {
     <section className="manager-approval">
       <div className="manager-approval-heading">
         <div><h1>Phê duyệt chứng từ</h1>
-          <p className="muted">Manager kiểm tra bằng chứng gốc, dữ liệu OCR, giá trị Reviewer chỉnh sửa và lịch sử trước khi quyết định.</p></div>
+          <p className="muted">Manager kiểm tra bằng chứng gốc, dữ liệu OCR, giá trị Người rà soát chỉnh sửa và lịch sử trước khi quyết định.</p></div>
         <button className="secondary" type="button" disabled={busy || loadingSummary}
           onClick={() => setRevision((value) => value + 1)}>Làm mới</button>
       </div>
@@ -283,7 +317,7 @@ export default function ManagerApproval({ me }) {
         <label>Engagement<select value={engagementId} onChange={(event) => { setEngagementId(event.target.value); setBatchId(""); }}>
           <option value="">Chọn Engagement</option>{availableEngagements.map((item) => <option key={item.engagement_id} value={item.engagement_id}>{item.engagement_id}</option>)}
         </select></label>
-        <label>Batch<select value={batchId} disabled={!engagementId || loadingBatches} onChange={(event) => setBatchId(event.target.value)}>
+        <label><span>Batch<span className="required-marker"> (*)</span></span><select value={batchId} required disabled={!engagementId || loadingBatches} onChange={(event) => setBatchId(event.target.value)}>
           <option value="">{loadingBatches ? "Đang tải..." : "Chọn Batch"}</option>{batches.map((item) => <option key={item.batch_id} value={item.batch_id}>{item.batch_id} · {item.total} chứng từ</option>)}
         </select></label>
       </div>
@@ -301,18 +335,18 @@ export default function ManagerApproval({ me }) {
         </div>
         <div className="panel">
           <div className="section-heading"><div><h2>Chờ phê duyệt</h2><p className="muted">Mở chi tiết để đối chiếu chứng từ gốc và dữ liệu cuối cùng.</p></div><span>{pending.length} chứng từ</span></div>
-          {!visiblePending.length ? <p className="empty">Không có chứng từ chờ phê duyệt phù hợp.</p> : <div className="manager-approval-table-wrap">
-            <table className="manager-approval-table ux-card-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Chọn</th><th role="columnheader" scope="col">Tên chứng từ</th><th role="columnheader" scope="col">Reviewer</th><th role="columnheader" scope="col">Chỉnh sửa</th><th role="columnheader" scope="col">Validation</th><th role="columnheader" scope="col">Điều kiện</th><th role="columnheader" scope="col">Chi tiết</th></tr></thead>
-              <tbody role="rowgroup">{visiblePending.map((item) => <tr role="row" key={item.document_id}>
+          {!pendingPager.total ? <p className="empty">Không có chứng từ chờ phê duyệt phù hợp.</p> : <div className="manager-approval-table-wrap">
+            <table className="manager-approval-table ux-card-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Chọn</th><th role="columnheader" scope="col">Tên chứng từ</th><th role="columnheader" scope="col">Người rà soát</th><th role="columnheader" scope="col">Chỉnh sửa</th><th role="columnheader" scope="col">Kiểm tra dữ liệu</th><th role="columnheader" scope="col">Điều kiện</th><th role="columnheader" scope="col">Chi tiết</th></tr></thead>
+              <tbody role="rowgroup">{pendingPager.items.map((item) => <tr role="row" key={item.document_id}>
                 <td role="cell" data-label="Chọn"><input type="checkbox" checked={selectedIds.includes(item.document_id)} disabled={busy}
                   onChange={(event) => toggleDocument(item.document_id, event.target.checked)} /></td>
-                <td role="cell" data-label="Tên chứng từ"><strong>{item.file_name}</strong><small>{item.document_id}</small></td>
-                <td role="cell" data-label="Reviewer">{item.reviewed_by?.join(", ") || "—"}</td><td role="cell" data-label="Chỉnh sửa">{item.corrections}</td>
-                <td role="cell" data-label="Validation"><span>{item.document_verdict || "—"}</span>
-                  {!!item.blocking?.length && <small className="manager-error">Blocking: {item.blocking.join(", ")}</small>}
-                  {!!item.warnings?.length && <small className="manager-warning">Cảnh báo: {item.warnings.join(", ")}</small>}</td>
+                <td role="cell" data-label="Tên chứng từ"><strong><ExpandableText>{item.file_name}</ExpandableText></strong><small><ExpandableText>{item.document_id}</ExpandableText></small></td>
+                <td role="cell" data-label="Người rà soát"><ExpandableText>{item.reviewed_by?.join(", ") || "—"}</ExpandableText></td><td role="cell" data-label="Chỉnh sửa">{item.corrections}</td>
+                <td role="cell" data-label="Kiểm tra dữ liệu"><span>{resolveValidationStatus(item.document_verdict)}</span>
+                  {!!item.blocking?.length && <small className="manager-error"><ExpandableText>{`Lỗi cần xử lý: ${item.blocking.map(resolveValidationLabel).join(", ")}`}</ExpandableText></small>}
+                  {!!item.warnings?.length && <small className="manager-warning"><ExpandableText>{`Cảnh báo: ${item.warnings.map(resolveValidationLabel).join(", ")}`}</ExpandableText></small>}</td>
                 <td role="cell" data-label="Điều kiện">{item.eligible ? <span className="manager-eligible">Đủ điều kiện</span> :
-                  <span className="manager-ineligible">{reasonLabel(item.ineligible_reason) || "Chưa đủ điều kiện"}</span>}
+                  <span className="manager-ineligible"><ExpandableText>{reasonLabel(item.ineligible_reason) || "Chưa đủ điều kiện"}</ExpandableText></span>}
                   <IdentityCollisions items={item.identity_collisions} />
                   {item.needs_override && <label className="manager-override">Lý do vẫn duyệt
                     <textarea rows={2} maxLength={1000} disabled={busy} value={overrideReasons[item.document_id] || ""}
@@ -322,6 +356,9 @@ export default function ManagerApproval({ me }) {
               </tr>)}</tbody>
             </table>
           </div>}
+          <TablePagination total={pendingPager.total} offset={pendingPager.offset} limit={pendingPager.limit}
+            onPageChange={pendingPager.setOffset} onPageSizeChange={pendingPager.setLimit}
+            disabled={busy || loadingSummary} />
           <div className="manager-approval-actions">
             <label>{asAdmin ? "Lý do can thiệp (bắt buộc)" : "Ghi chú phê duyệt (không bắt buộc)"}<textarea rows={2} maxLength={2000} value={approveNote}
               onChange={(event) => setApproveNote(event.target.value)} disabled={busy} /></label>
@@ -332,7 +369,7 @@ export default function ManagerApproval({ me }) {
               <option value="requester">Requester · Yêu cầu bổ sung / gửi lại</option>
               <option value="reviewer">Reviewer · Kiểm tra và chỉnh sửa lại</option>
             </select></label>
-            <label>Lý do trả hoặc từ chối<textarea rows={2} maxLength={2000} value={returnReason}
+            <label><span>Lý do trả hoặc từ chối<span className="required-marker"> (*)</span></span><textarea rows={2} maxLength={2000} required value={returnReason}
               onChange={(event) => setReturnReason(event.target.value)} disabled={busy} /></label>
             <div className="manager-send-back">
               <button type="button" className="secondary" disabled={busy || !selectedIds.length || !returnReason.trim()}
@@ -345,15 +382,18 @@ export default function ManagerApproval({ me }) {
             <p className="manager-warning">Có {selectedIds.length - selectedEligible.length} chứng từ được chọn nhưng chưa đủ điều kiện phê duyệt; chúng sẽ không được gửi trong thao tác duyệt.</p>}
         </div>
         <div className="panel"><h2>Ngoại lệ</h2>
-          {!visibleExceptions.length ? <p className="empty">Không có hồ sơ ngoại lệ phù hợp.</p> : <div className="manager-approval-table-wrap">
+          {!exceptionPager.total ? <p className="empty">Không có hồ sơ ngoại lệ phù hợp.</p> : <div className="manager-approval-table-wrap">
             <table className="manager-approval-table ux-card-table" role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Tên chứng từ</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Lý do</th><th role="columnheader" scope="col">Xử lý</th></tr></thead>
-              <tbody role="rowgroup">{visibleExceptions.map((item) => <tr role="row" key={item.document_id}><td role="cell" data-label="Tên chứng từ">{item.file_name}</td>
+              <tbody role="rowgroup">{exceptionPager.items.map((item) => <tr role="row" key={item.document_id}><td role="cell" data-label="Tên chứng từ"><ExpandableText>{item.file_name}</ExpandableText></td>
                 <td role="cell" data-label="Trạng thái">{reviewStatusLabel(item.review_status || "NONE")}</td>
-                <td role="cell" data-label="Lý do">{reasonLabel(item.reason)}{item.error_code && <small>Mã lỗi: {item.error_code} · lần thử {item.attempt_no}</small>}</td>
+                <td role="cell" data-label="Lý do"><ExpandableText>{reasonLabel(item.reason)}</ExpandableText>{item.error_code && <small>Mã lỗi: {item.error_code} · lần thử {item.attempt_no}</small>}</td>
                 <td role="cell" data-label="Xử lý">{item.can_retry || item.can_reprocess
                   ? <button className="secondary" type="button" disabled={busy} onClick={() => retryException(item)}>Xử lý lại</button>
                   : ["queued", "running"].includes(item.job_status) ? "Đang xử lý lại" : "—"}</td></tr>)}</tbody>
             </table></div>}
+          <TablePagination total={exceptionPager.total} offset={exceptionPager.offset} limit={exceptionPager.limit}
+            onPageChange={exceptionPager.setOffset} onPageSizeChange={exceptionPager.setLimit}
+            disabled={busy || loadingSummary} />
         </div>
       </>}
       {detailDocument && <ManagerDocumentDetail document={detailDocument} onClose={() => setDetailDocument(null)} />}

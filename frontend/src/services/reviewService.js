@@ -51,6 +51,7 @@ export function getReviewQueue(queue, filters = {}) {
       assignee: filters.assignee,
       unassigned: filters.unassigned ? true : undefined,
       q: filters.q,
+      min_wait_hours: filters.min_wait_hours,
       include_options: true,
       limit: filters.limit ?? 20,
       offset: filters.offset ?? 0,

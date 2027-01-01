@@ -257,7 +257,7 @@ def test_needs_resubmission_goes_back_to_requester(api, world):
     ("req-a2", 404),     # requester khác: không thấy file của req-a
     ("mgr-a-e2", 404),   # engagement khác
     ("mgr-b", 404),      # khách hàng khác
-    ("admin-1", 403),    # administrator can thiệp phần Reviewer / Manager, không tiếp nhận thay Requester
+    ("admin-1", 200),    # administrator có quyền superuser toàn cục
     ("rev-a", 403),      # thấy hồ sơ nhưng reviewer không triage
 ])
 def test_triage_scope_and_role(api, world, user, status):
@@ -266,7 +266,8 @@ def test_triage_scope_and_role(api, world, user, status):
     assert r.status_code == status
     denied = [a for a in _audits(world["doc_req_a"], "document_triaged") if a.after_data["outcome"] == "denied"]
     assert len(denied) == (1 if status == 403 else 0)
-    assert _doc(world["doc_req_a"]).triage_decision is None
+    if user != "admin-1":
+        assert _doc(world["doc_req_a"]).triage_decision is None
 
 
 def test_manager_cannot_triage(api, world):
@@ -333,6 +334,22 @@ def test_queue_filters_run_on_server(api, world):
 
     assert ids() == set(owners)
     assert ids(requester="req-a2") == {world["doc_req_a2"]}
+    from datetime import datetime, timedelta, timezone
+    with SessionLocal() as db:
+        events = db.scalars(select(AuditLog).where(AuditLog.entity_id == world["doc_req_a"])).all()
+        for event in events:
+            data = event.after_data or {}
+            before, after = data.get("before"), data.get("after")
+            if (isinstance(after, dict) and isinstance(before, dict) and after.get("review_queue") == "NEEDS_CORRECTION"
+                    and before.get("review_queue") != "NEEDS_CORRECTION"):
+                event.created_at = datetime.now(timezone.utc) - timedelta(hours=3)
+        db.commit()
+    assert ids(min_wait_hours=1) == {world["doc_req_a"]}
+    assert ids(min_wait_hours=4) == set()
+    assert queue("req-a2", min_wait_hours=1)["total"] == 0
+    assert queue(min_wait_hours=1)["items"][0]["queue_wait_seconds"] >= 3 * 3600
+    queue(status=422, min_wait_hours=0)
+
     assert ids(document_type="fee_receipt") == {world["doc_req_a2"]}
     assert ids(assignee="rev-a") == ids(review_status="IN_REVIEW") == {world["doc_req_a"]}
     assert ids(unassigned=True) == ids(review_status="NONE") == {world["doc_bad"], world["doc_req_a2"]}

@@ -1,6 +1,10 @@
+import { resolveStatusLabel } from "../../constants/statusLabels.js";
 
 import SearchForm from "../../components/SearchForm";
+import TablePagination from "../../components/TablePagination";
+import ExpandableText from "../../components/ExpandableText";
 import React, { useEffect, useState } from "react";
+import { useConfirm } from "../../components/ConfirmationProvider";
 
 import {
   REVIEW_QUEUES,
@@ -16,13 +20,13 @@ import ReviewDetail from "./ReviewDetail";
 import { ADMIN_NOTICE, documentTypeLabel, formatTime, isAdminIntervention, reviewStatusLabel, withCurrent }
   from "./workflowLabels";
 
-const PAGE_SIZE = 20;
 const UNASSIGNED = "__unassigned__";
-const NO_FILTERS = { document_type: "", review_status: "", requester: "", assignee: "" };
+const NO_FILTERS = { document_type: "", review_status: "", requester: "", assignee: "", min_wait_hours: "" };
 const NO_OPTIONS = { document_types: [], review_statuses: [], requesters: [], assignees: [] };
 
 export default function Review({ me }) {
   const asAdmin = isAdminIntervention(me);
+  const confirmAction = useConfirm();
   const [queue, setQueue] = useState("READY_FOR_REVIEW");
   const [clientId, setClientId] = useState("");
   const [engagementId, setEngagementId] = useState("");
@@ -33,6 +37,7 @@ const [batchError, setBatchError] = useState("");
   const [offset, setOffset] = useState(0);
   const [filters, setFilters] = useState(NO_FILTERS);
   const [options, setOptions] = useState(NO_OPTIONS);
+  const [limit, setLimit] = useState(20);
 
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
@@ -57,6 +62,8 @@ const [batchError, setBatchError] = useState("");
   function applySearch(query) {
     setSearch(query);
     setOffset(0);
+    setSelectedForReady([]);
+    setSelectedForManager([]);
   }
 
   function applyFilter(name, value) {
@@ -166,7 +173,8 @@ useEffect(() => {
           assignee: filters.assignee === UNASSIGNED ? "" : filters.assignee,
           unassigned: filters.assignee === UNASSIGNED,
           q: search,
-          limit: PAGE_SIZE,
+          min_wait_hours: filters.min_wait_hours,
+          limit,
           offset,
         });
 
@@ -176,7 +184,7 @@ useEffect(() => {
 
         // Hồ sơ rời queue làm trang cuối trống: lùi về trang cuối còn dữ liệu.
         if (!result.items.length && result.total > 0 && offset > 0) {
-          setOffset(Math.floor((result.total - 1) / PAGE_SIZE) * PAGE_SIZE);
+          setOffset(Math.floor((result.total - 1) / limit) * limit);
           return;
         }
 
@@ -199,11 +207,17 @@ useEffect(() => {
     return () => {
       active = false;
     };
-  }, [queue, clientId, engagementId, batchId, filters, search, offset, refresh]);
+  }, [queue, clientId, engagementId, batchId, filters, search, offset, limit, refresh]);
 
   async function submitSelectedToManager() {
     if (!selectedForManager.length || managerBusy || (asAdmin && !managerReason.trim())) return;
     const selected = [...selectedForManager];
+    const confirmed = await confirmAction({
+      title: "Xác nhận gửi chứng từ",
+      message: `Gửi ${selected.length} chứng từ đã chọn sang Manager để phê duyệt?`,
+      confirmText: "Gửi Manager",
+    });
+    if (!confirmed) return;
     setManagerBusy(true);
     setManagerNotice("");
     setManagerError("");
@@ -233,6 +247,12 @@ useEffect(() => {
 
   async function moveSelectedToReady() {
     if (!selectedForReady.length || !readyReason.trim() || readyBusy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận chuyển hồ sơ",
+      message: `Chuyển ${selectedForReady.length} hồ sơ đã chọn sang hàng đợi sẵn sàng xem xét?`,
+      confirmText: "Chuyển hồ sơ",
+    });
+    if (!confirmed) return;
     setReadyBusy(true); setReadyNotice(""); setReadyError("");
     let moved = 0;
     const failures = [];
@@ -395,6 +415,12 @@ useEffect(() => {
           </select>
         </label>
 
+        <label>Thời gian chờ (trong hàng đợi)
+          <select value={filters.min_wait_hours} onChange={event => applyFilter("min_wait_hours", event.target.value)}>
+            <option value="">Tất cả</option><option value="1">Từ 1 giờ</option>
+            <option value="24">Từ 24 giờ</option><option value="48">Từ 48 giờ</option><option value="72">Từ 72 giờ</option>
+          </select>
+        </label>
         {hasFilters && (
           <button type="button" className="secondary review-clear-filters"
             onClick={() => { setFilters(NO_FILTERS); setOffset(0); }}>
@@ -450,9 +476,11 @@ useEffect(() => {
                   <th role="columnheader" scope="col">Tên chứng từ</th>
                   <th role="columnheader" scope="col">Loại chứng từ</th>
                   <th role="columnheader" scope="col">Trạng thái xử lý</th>
+                   <th role="columnheader" scope="col">Trạng thái kiểm duyệt</th>
                   <th role="columnheader" scope="col">Người gửi</th>
                   <th role="columnheader" scope="col">Người xử lý</th>
                   <th role="columnheader" scope="col">Ngày tiếp nhận</th>
+                   <th role="columnheader" scope="col">Thời gian chờ</th>
                   <th role="columnheader" scope="col">Thao tác</th>
                 </tr>
               </thead>
@@ -474,16 +502,18 @@ useEffect(() => {
                           ? [...new Set([...current, item.document_id])]
                           : current.filter((id) => id !== item.document_id))} /></td>
                     )}
-                    <td role="cell" data-label="Tên chứng từ">{item.file_name}</td>
+                    <td role="cell" data-label="Tên chứng từ"><ExpandableText>{item.file_name}</ExpandableText></td>
                     <td role="cell" data-label="Loại chứng từ">{documentTypeLabel(item.document_type)}</td>
-                    <td role="cell" data-label="Trạng thái xử lý">{reviewStatusLabel(item.review_status || "NONE")}</td>
-                    <td role="cell" data-label="Người gửi">{item.submitted_by?.join(", ") || item.uploaded_by}</td>
-                    <td role="cell" data-label="Người xử lý">{item.assigned_to || "—"}</td>
+                    <td role="cell" data-label="Trạng thái xử lý">{resolveStatusLabel(item.status)}</td>
+                    <td role="cell" data-label="Trạng thái kiểm duyệt">{reviewStatusLabel(item.review_status || "NONE")}</td>
+                    <td role="cell" data-label="Người gửi"><ExpandableText>{item.submitted_by?.join(", ") || item.uploaded_by}</ExpandableText></td>
+                    <td role="cell" data-label="Người xử lý"><ExpandableText>{item.assigned_to || "—"}</ExpandableText></td>
 
 <td role="cell" data-label="Ngày tiếp nhận">
   {formatTime(item.received_at)}
 </td>
 
+<td role="cell" data-label="Thời gian chờ">{item.queue_wait_seconds == null ? "Chưa rõ" : `${Math.floor(item.queue_wait_seconds / 3600)} giờ ${Math.floor(item.queue_wait_seconds % 3600 / 60)} phút`}</td>
 <td role="cell" data-label="Thao tác">
   <button
     className="secondary"
@@ -520,8 +550,8 @@ useEffect(() => {
 
         {queue === "NEEDS_CORRECTION" && (
           <div className="review-ready-action">
-            <label>Lý do xác nhận đã đối chiếu
-              <input value={readyReason} maxLength={1000} onChange={(event) => setReadyReason(event.target.value)} />
+            <label><span>Lý do xác nhận đã đối chiếu<span className="required-marker"> (*)</span></span>
+              <input value={readyReason} maxLength={1000} required onChange={(event) => setReadyReason(event.target.value)} />
             </label>
             <button className="primary" disabled={readyBusy || !selectedForReady.length || !readyReason.trim()}
               onClick={moveSelectedToReady}>
@@ -531,31 +561,14 @@ useEffect(() => {
             {readyError && <p className="review-error" role="alert">{readyError}</p>}
           </div>
         )}
-        <div className="review-pagination">
-          <button
-            className="secondary"
-            disabled={loading || offset === 0}
-            onClick={() =>
-              setOffset(Math.max(0, offset - PAGE_SIZE))
-            }
-          >
-            Trang trước
-          </button>
-
-          <span>
-            Trang {Math.floor(offset / PAGE_SIZE) + 1}
-            {" / "}
-            {Math.max(1, Math.ceil(total / PAGE_SIZE))}
-          </span>
-
-          <button
-            className="secondary"
-            disabled={loading || offset + PAGE_SIZE >= total}
-            onClick={() => setOffset(offset + PAGE_SIZE)}
-          >
-            Trang sau
-          </button>
-        </div>
+        <TablePagination
+          total={total}
+          offset={offset}
+          limit={limit}
+          disabled={loading}
+          onPageChange={setOffset}
+          onPageSizeChange={(value) => { setLimit(value); setOffset(0); }}
+        />
             </div>
 
       {selectedDocument && (
