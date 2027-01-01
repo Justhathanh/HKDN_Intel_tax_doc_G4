@@ -1018,6 +1018,14 @@ paths:
         schema:
           type: string
           title: Document Id
+      requestBody:
+        content:
+          application/json:
+            schema:
+              anyOf:
+              - $ref: '#/components/schemas/ReprocessIn'
+              - type: 'null'
+              title: Body
       responses:
         '200':
           description: Successful Response
@@ -1103,6 +1111,11 @@ paths:
         được xem.
 
 
+        Mọi bộ lọc chạy trong truy vấn, trước khi đếm `total` và phân trang. Thứ tự
+        cố định theo ngày nhận, mã hồ sơ
+
+        và mã lô nên các trang không lặp hay sót hồ sơ.
+
         NEEDS_RESUBMISSION là danh sách trả về Requester (theo `review_status`), không
         phải queue của Reviewer.'
       operationId: list_queue_review_queues__queue__get
@@ -1144,6 +1157,91 @@ paths:
           - type: string
           - type: 'null'
           title: Batch Id
+      - name: document_type
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 64
+          - type: 'null'
+          title: Document Type
+      - name: review_status
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - enum:
+            - NONE
+            - IN_REVIEW
+            - RETURNED
+            - NEEDS_RESUBMISSION
+            - PROCESSING_RETRY
+            - MANUAL_INVESTIGATION
+            type: string
+          - type: 'null'
+          title: Review Status
+      - name: requester
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          description: Người gửi hồ sơ
+          title: Requester
+        description: Người gửi hồ sơ
+      - name: assignee
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 128
+          - type: 'null'
+          description: Reviewer xử lý gần nhất
+          title: Assignee
+        description: Reviewer xử lý gần nhất
+      - name: unassigned
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Chỉ hồ sơ chưa Reviewer nào nhận
+          default: false
+          title: Unassigned
+        description: Chỉ hồ sơ chưa Reviewer nào nhận
+      - name: q
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            maxLength: 255
+          - type: 'null'
+          description: Tên file, mã chứng từ hoặc người gửi
+          title: Q
+        description: Tên file, mã chứng từ hoặc người gửi
+      - name: min_wait_hours
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 8760
+            minimum: 1
+          - type: 'null'
+          title: Min Wait Hours
+      - name: include_options
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: Trả kèm các giá trị để dựng bộ lọc
+          default: false
+          title: Include Options
+        description: Trả kèm các giá trị để dựng bộ lọc
       - name: limit
         in: query
         required: false
@@ -1287,8 +1385,12 @@ paths:
       tags:
       - review
       summary: Submit Review
-      description: Gửi kết quả review. Gửi Manager chỉ khi không còn kiểm tra chặn
+      description: 'Gửi kết quả review. Gửi Manager chỉ khi không còn kiểm tra chặn
         và hồ sơ không ở PROCESSING_ERROR.
+
+
+        Lúc gửi Manager, phiên bản dữ liệu (mã băm) được ghi lại; Manager chỉ duyệt
+        được đúng phiên bản đó.'
       operationId: submit_review_documents__document_id__submit_review_post
       security:
       - HTTPBearer: []
@@ -1353,8 +1455,14 @@ paths:
       tags:
       - approval
       summary: Approve Batch
-      description: Duyệt cả lô (document_ids = null) hoặc một tập hồ sơ. Hồ sơ không
+      description: 'Duyệt cả lô (document_ids = null) hoặc một tập hồ sơ. Hồ sơ không
         đủ điều kiện bị loại, có lý do.
+
+
+        Chỉ duyệt đúng phiên bản dữ liệu Reviewer đã gửi. Không hồ sơ nào duyệt được
+        -> 409 `nothing_to_approve`, lý do của
+
+        từng hồ sơ nằm trong `details.excluded`.'
       operationId: approve_batch_batches__batch_id__approve_post
       security:
       - HTTPBearer: []
@@ -4124,6 +4232,21 @@ components:
             maxLength: 2000
           - type: 'null'
           title: Note
+          description: Bắt buộc khi Administrator can thiệp
+        expected_versions:
+          additionalProperties:
+            type: string
+          type: object
+          title: Expected Versions
+          description: document_id -> data_version Manager đang xem; khác hiện tại
+            thì không duyệt
+        identity_overrides:
+          items:
+            $ref: '#/components/schemas/IdentityOverrideIn'
+          type: array
+          maxItems: 500
+          title: Identity Overrides
+          description: Lý do duyệt từng hồ sơ bị trùng định danh hóa đơn
       type: object
       title: ApproveIn
     AuthConfigOut:
@@ -5153,6 +5276,35 @@ components:
         reason:
           type: string
           title: Reason
+        job_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Job Id
+          description: Job extract mới nhất
+        job_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Job Status
+        attempt_no:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Attempt No
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        can_retry:
+          type: boolean
+          title: Can Retry
+          description: Gọi được POST /jobs/{job_id}/retry
+        can_reprocess:
+          type: boolean
+          title: Can Reprocess
+          description: Gọi được POST /documents/{document_id}/reprocess
       type: object
       required:
       - document_id
@@ -5161,6 +5313,12 @@ components:
       - review_status
       - triage_decision
       - reason
+      - job_id
+      - job_status
+      - attempt_no
+      - error_code
+      - can_retry
+      - can_reprocess
       title: ExceptionDocumentOut
     ExcludedOut:
       properties:
@@ -5580,6 +5738,53 @@ components:
           title: Detail
       type: object
       title: HTTPValidationError
+    IdentityCollisionOut:
+      properties:
+        document_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Document Id
+          description: null khi người gọi không được xem chứng từ kia
+        file_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: File Name
+        review_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Review Status
+        same_amount:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Same Amount
+          description: Tổng tiền hai chứng từ có bằng nhau; null = không so được
+      type: object
+      required:
+      - document_id
+      - file_name
+      - review_status
+      - same_amount
+      title: IdentityCollisionOut
+    IdentityOverrideIn:
+      properties:
+        document_id:
+          type: string
+          title: Document Id
+        reason:
+          type: string
+          maxLength: 1000
+          minLength: 1
+          title: Reason
+          description: Vì sao vẫn duyệt dù trùng định danh hóa đơn
+      type: object
+      required:
+      - document_id
+      - reason
+      title: IdentityOverrideIn
     IntegrityOut:
       properties:
         document_id:
@@ -5974,6 +6179,26 @@ components:
           - type: string
           - type: 'null'
           title: Ineligible Reason
+        data_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Data Version
+          description: Gửi lại ở expected_versions khi duyệt
+        submitted_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Submitted Version
+        identity_collisions:
+          items:
+            $ref: '#/components/schemas/IdentityCollisionOut'
+          type: array
+          title: Identity Collisions
+        needs_override:
+          type: boolean
+          title: Needs Override
+          description: 'Chỉ còn vướng trùng định danh: duyệt được khi có lý do override'
       type: object
       required:
       - document_id
@@ -5987,7 +6212,42 @@ components:
       - corrections
       - eligible
       - ineligible_reason
+      - data_version
+      - submitted_version
+      - identity_collisions
+      - needs_override
       title: PendingDocumentOut
+    QueueFilterOptionsOut:
+      properties:
+        requesters:
+          items:
+            type: string
+          type: array
+          title: Requesters
+        assignees:
+          items:
+            type: string
+          type: array
+          title: Assignees
+        document_types:
+          items:
+            type: string
+          type: array
+          title: Document Types
+        review_statuses:
+          items:
+            type: string
+          type: array
+          title: Review Statuses
+      type: object
+      required:
+      - requesters
+      - assignees
+      - document_types
+      - review_statuses
+      title: QueueFilterOptionsOut
+      description: Giá trị đang có trong queue để dựng bộ lọc; chỉ tính hồ sơ người
+        gọi được xem.
     QueueItemOut:
       properties:
         document_id:
@@ -6045,11 +6305,38 @@ components:
         uploaded_by:
           type: string
           title: Uploaded By
+        submitted_by:
+          items:
+            type: string
+          type: array
+          title: Submitted By
+          description: Requester đã gửi hồ sơ này trong lô (người gọi được xem)
+        assigned_to:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Assigned To
+          description: Reviewer xử lý gần nhất; null = chưa ai nhận
+        document_type:
+          type: string
+          title: Document Type
+          description: Loại chứng từ của lần trích xuất mới nhất; unknown nếu chưa
+            xác định
         received_at:
           anyOf:
           - type: string
           - type: 'null'
           title: Received At
+        queue_entered_at:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Queue Entered At
+        queue_wait_seconds:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Queue Wait Seconds
       type: object
       required:
       - document_id
@@ -6066,6 +6353,9 @@ components:
       - file_name
       - mime_type
       - uploaded_by
+      - submitted_by
+      - assigned_to
+      - document_type
       - received_at
       title: QueueItemOut
     QueueListOut:
@@ -6081,6 +6371,11 @@ components:
             $ref: '#/components/schemas/QueueItemOut'
           type: array
           title: Items
+        filter_options:
+          anyOf:
+          - $ref: '#/components/schemas/QueueFilterOptionsOut'
+          - type: 'null'
+          description: Chỉ có khi include_options=true
       type: object
       required:
       - queue
@@ -6118,6 +6413,17 @@ components:
       - document_ids
       - reason
       title: RejectIn
+    ReprocessIn:
+      properties:
+        reason:
+          anyOf:
+          - type: string
+            maxLength: 1000
+          - type: 'null'
+          title: Reason
+          description: Bắt buộc khi Administrator can thiệp
+      type: object
+      title: ReprocessIn
     RequesterNoteOut:
       properties:
         source:
@@ -6452,6 +6758,25 @@ components:
             $ref: '#/components/schemas/ReviewChangeOut'
           type: array
           title: Changes
+        data_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Data Version
+          description: Mã băm dữ liệu hiện tại (bản gốc, lần trích xuất, giá trị hiệu
+            lực)
+        submitted_version:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Submitted Version
+          description: Mã băm dữ liệu lúc Reviewer gửi Manager lần gần nhất
+        identity_collisions:
+          items:
+            $ref: '#/components/schemas/IdentityCollisionOut'
+          type: array
+          title: Identity Collisions
+          description: Chứng từ khác có cùng MST người bán, ký hiệu và số hóa đơn
       type: object
       required:
       - document_id
@@ -6474,6 +6799,9 @@ components:
       - fields
       - validations
       - changes
+      - data_version
+      - submitted_version
+      - identity_collisions
       title: ReviewDetailOut
     ReviewFieldOut:
       properties:

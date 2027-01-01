@@ -438,3 +438,18 @@
   flex-basis: 100%;
   margin: 0;
 }
+
+/* G4T-112 - Bộ lọc mở rộng và nội dung trang */
+.review-clear-filters {
+  align-self: end;
+  justify-self: start;
+}
+
+.review-page-text {
+  margin: 16px 0;
+}
+
+.review-page-text summary {
+  cursor: pointer;
+  font-weight: 600;
+}

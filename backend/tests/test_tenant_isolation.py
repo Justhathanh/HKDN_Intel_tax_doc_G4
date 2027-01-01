@@ -302,6 +302,7 @@ def test_dead_letter_list_is_scoped(api, world):
     w, _ = world
     own = api.get("/jobs/dead-letter", headers=bearer("mgr-a")).json()
     assert w["job_dlq"] in {i["job_id"] for i in own["items"]}
+    assert api.get("/jobs/dead-letter", headers=bearer("admin-1")).json()["total"] >= own["total"]
     for user in ("mgr-b", "user-no-role"):
         assert api.get("/jobs/dead-letter", headers=bearer(user)).json() == {"total": 0, "items": []}
     assert api.get("/jobs/dead-letter", headers=bearer("admin-1")).json()["total"] >= 1

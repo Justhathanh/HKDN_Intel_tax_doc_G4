@@ -305,6 +305,77 @@ def test_queue_lists_are_scoped(api, world):
     assert api.get("/review-queues/UNKNOWN", headers=bearer("rev-a")).status_code == 422
 
 
+def test_queue_filters_run_on_server(api, world):
+    """G4T-112: lọc theo loại chứng từ, trạng thái, người gửi, người xử lý, từ khóa; đếm và phân trang sau khi lọc."""
+    batch, flag = world["batch_a1"], {"decision": "INVALID", "field_issues": [
+        {"field_name": "gross_total", "reason": "Cần đối chiếu"}]}
+    owners = {world["doc_req_a"]: "req-a", world["doc_bad"]: "req-a", world["doc_req_a2"]: "req-a2"}
+    for doc_id, owner in owners.items():
+        r = api.post(f"/batches/{batch}/documents/{doc_id}/triage", json=flag, headers=bearer(owner))
+        assert r.status_code == 200, r.text
+    field = _field_id(api, "rev-a", world["doc_req_a"], "buyer_name")
+    r = api.patch(f"/documents/{world['doc_req_a']}/fields/{field}",
+                  json={"value": "Đã đối chiếu", "reason": "Theo bản gốc"}, headers=bearer("rev-a"))
+    assert r.status_code == 200, r.text
+    with SessionLocal() as db:  # một hồ sơ khác loại để thử lọc theo loại chứng từ
+        run = db.scalar(select(ExtractionRun).where(ExtractionRun.document_id == world["doc_req_a2"]))
+        run.metadata_json = {**run.metadata_json, "document_type": "fee_receipt"}
+        db.commit()
+
+    def queue(user="rev-a", status=200, **params):
+        response = api.get("/review-queues/NEEDS_CORRECTION", params=params, headers=bearer(user))
+        assert response.status_code == status, response.text
+        return response.json()
+
+    def ids(**params):
+        body = queue(**params)
+        assert body["total"] == len(body["items"])
+        return {item["document_id"] for item in body["items"]}
+
+    assert ids() == set(owners)
+    assert ids(requester="req-a2") == {world["doc_req_a2"]}
+    from datetime import datetime, timedelta, timezone
+    with SessionLocal() as db:
+        events = db.scalars(select(AuditLog).where(AuditLog.entity_id == world["doc_req_a"])).all()
+        for event in events:
+            data = event.after_data or {}
+            before, after = data.get("before"), data.get("after")
+            if (isinstance(after, dict) and isinstance(before, dict) and after.get("review_queue") == "NEEDS_CORRECTION"
+                    and before.get("review_queue") != "NEEDS_CORRECTION"):
+                event.created_at = datetime.now(timezone.utc) - timedelta(hours=3)
+        db.commit()
+    assert ids(min_wait_hours=1) == {world["doc_req_a"]}
+    assert ids(min_wait_hours=4) == set()
+    assert queue("req-a2", min_wait_hours=1)["total"] == 0
+    assert queue(min_wait_hours=1)["items"][0]["queue_wait_seconds"] >= 3 * 3600
+    queue(status=422, min_wait_hours=0)
+
+    assert ids(document_type="fee_receipt") == {world["doc_req_a2"]}
+    assert ids(assignee="rev-a") == ids(review_status="IN_REVIEW") == {world["doc_req_a"]}
+    assert ids(unassigned=True) == ids(review_status="NONE") == {world["doc_bad"], world["doc_req_a2"]}
+    assert ids(q="LECH_tong") == {world["doc_bad"]} and ids(q="100%") == set()
+    assert ids(requester="req-a", unassigned=True) == {world["doc_bad"]}
+    assert ids(batch_id=batch, client_id=world["client"]["A"], requester="khong-co") == set()
+    queue(status=422, review_status="APPROVED")
+    item = next(i for i in queue()["items"] if i["document_id"] == world["doc_req_a"])
+    assert (item["submitted_by"], item["assigned_to"]) == (["req-a"], "rev-a")
+
+    # Phân trang ổn định: mỗi trang một hồ sơ, không lặp, không sót.
+    pages = [queue(limit=1, offset=n) for n in range(4)]
+    assert [page["total"] for page in pages] == [3] * 4
+    assert [i["document_id"] for page in pages for i in page["items"]] == [i["document_id"] for i in queue()["items"]]
+
+    options = queue(include_options=True, requester="req-a2")["filter_options"]  # không bị bộ lọc đang chọn thu hẹp
+    assert options["requesters"] == ["req-a", "req-a2"] and options["assignees"] == ["rev-a"]
+    assert options["review_statuses"] == ["IN_REVIEW", "NONE"] and "fee_receipt" in options["document_types"]
+    # Bộ lọc không mở rộng phạm vi: Requester chỉ thấy hồ sơ mình gửi, người ngoài engagement không thấy gì.
+    assert queue("req-a", requester="req-a2")["total"] == 0
+    own = queue("req-a2", include_options=True)["filter_options"]
+    assert own["requesters"] == ["req-a2"] and own["assignees"] == []
+    assert not any(queue("rev-a-e2", include_options=True)["filter_options"].values())
+    assert queue()["filter_options"] is None
+
+
 def test_batch_and_engagement_status(api, world):
     api.post(f"/batches/{world['batch_a1']}/documents/{world['doc_req_a']}/triage",
              json={"decision": "ACCEPT"}, headers=bearer("req-a"))

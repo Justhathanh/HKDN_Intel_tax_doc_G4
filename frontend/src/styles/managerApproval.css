@@ -22,6 +22,10 @@
 .manager-approval-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem 1rem; align-items: end; margin-top: 1rem; }
 .manager-approval-actions label:nth-of-type(2) { grid-column: 1; }
 .manager-approval-actions button { white-space: nowrap; }
+.manager-send-back { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.manager-reject { color: #b91c1c; border-color: #fca5a5; }
+.manager-override { display: grid; gap: 0.3rem; margin-top: 0.5rem; min-width: 14rem; }
+.manager-override textarea { width: 100%; box-sizing: border-box; }
 @media (max-width: 760px) {
   .manager-approval-filters, .manager-approval-counts { grid-template-columns: minmax(0, 1fr); }
   .manager-approval-heading { flex-direction: column; }

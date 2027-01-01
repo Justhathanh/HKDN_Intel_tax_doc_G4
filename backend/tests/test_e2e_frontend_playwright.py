@@ -316,7 +316,7 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
 
 
 def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
-    """Chỉ chạy với tài khoản seed cục bộ. Manager và Export dùng API thật."""
+    """Chỉ chạy với tài khoản seed cục bộ. Manager qua UI và export qua API thật."""
     api_url = stack["api_url"]
     reviewer = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
     try:
@@ -356,6 +356,18 @@ def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
             assert doc in doc_ids and state["review_status"] == "WAITING_MANAGER_APPROVAL"
             return doc
 
+        wait_filter = reviewer.get_by_label("Thời gian chờ (trong hàng đợi)")
+        with reviewer.expect_response(lambda r: "/review-queues/" in r.url and "min_wait_hours=24" in r.url) as waiting:
+            wait_filter.select_option("24")
+        assert waiting.value.status == 200 and waiting.value.json()["total"] == 0
+        reviewer.get_by_role("button", name="Bỏ lọc").click()
+        requester_filter = reviewer.get_by_label("Người gửi (Requester)")
+        requester_filter.locator(f'option[value="{stack["requester_user"]}"]').wait_for(state="attached", timeout=10000)
+        with reviewer.expect_response(lambda r: "/review-queues/" in r.url and "requester=" in r.url) as filtered:
+            requester_filter.select_option(stack["requester_user"])
+        assert filtered.value.status == 200
+        assert all(stack["requester_user"] in item["submitted_by"] for item in filtered.value.json()["items"])
+        reviewer.get_by_role("button", name="Bỏ lọc").click()
         doc = submit("Công ty QA lần đầu")
 
         def auth(role):
@@ -368,9 +380,23 @@ def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
         denied = client.post(f"{api_url}/exports", data=payload, headers=requester)
         assert denied.status == 409 and denied.json()["error_code"] == "export_not_allowed"
         manager = auth("manager")
-        returned = client.post(f"{api_url}/batches/{batch_id}/return", headers=manager,
-                               data={"document_ids": [doc], "to": "reviewer", "reason": "Kiểm tra tên bên mua"})
-        assert returned.status == 200 and returned.json()["returned_to"] == "reviewer"
+        manager_return = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
+        try:
+            _ui_login(manager_return, stack["frontend_url"], stack["manager_user"], PW_PASSWORD)
+            manager_return.get_by_role("navigation").get_by_role("link", name="Phê duyệt chứng từ").click()
+            batch_select = manager_return.locator(".manager-approval-filters select").nth(2)
+            batch_select.locator(f'option[value="{batch_id}"]').wait_for(state="attached", timeout=15000)
+            batch_select.select_option(batch_id)
+            manager_return.get_by_role("row").filter(has_text=xml_file.name).get_by_role("checkbox").check()
+            manager_return.get_by_label("Chuyển về").select_option("reviewer")
+            manager_return.get_by_label("Lý do trả hoặc từ chối", exact=False).fill("Kiểm tra tên bên mua")
+            _observe(manager_return, "Manager - return with reason")
+            with manager_return.expect_response(lambda r: r.url.endswith(f"/batches/{batch_id}/return") and r.request.method == "POST") as returned:
+                manager_return.get_by_role("button", name="Trả 1 chứng từ về Reviewer").click()
+                manager_return.locator(".confirmation-dialog button").last.click()
+            assert returned.value.status == 200 and returned.value.json()["returned_to"] == "reviewer"
+        finally:
+            manager_return.close()
         assert client.post(f"{api_url}/exports", data=payload, headers=requester).status == 409
         reviewer.get_by_role("button", name="Cần chỉnh sửa").click(timeout=10000)
         reviewer.get_by_role("row").filter(has_text=xml_file.name).wait_for(timeout=10000)
