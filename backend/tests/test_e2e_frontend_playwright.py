@@ -268,6 +268,7 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
             xml_row = dialog.locator(".g97-file-row").filter(has_text=xml_file.name)
             xml_checkbox = xml_row.locator(".g97-file-checkbox input")
             playwright_sync.expect(xml_checkbox).to_be_enabled(timeout=20000)
+            playwright_sync.expect(dialog.get_by_text("Tên người mua", exact=True).first).to_be_visible(timeout=10000)
             xml_checkbox.check()
             dialog.get_by_role("combobox").select_option("ACCEPT")
             dialog.get_by_role("button", name="Chuyển sang Reviewer · Sẵn sàng xem xét").click()
@@ -306,7 +307,7 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
             page.get_by_role("heading", name="Lịch sử xử lý").wait_for(timeout=10000)
             page.get_by_role("cell", name="tct_hdon_01_vat10_standard.xml").wait_for(timeout=10000)
             page.get_by_role("cell", name="invoice_digital_text_layer.pdf").wait_for(timeout=10000)
-            assert page.get_by_text("Thành công").count() >= 2
+            assert page.get_by_text("Hoàn tất", exact=True).count() >= 2
             _observe(page, "Requester - processing history")
             if live_stack["reviewer_user"]:
                 _review_and_export(browser, live_stack, batch_id, doc_ids, xml_file)
@@ -327,7 +328,7 @@ def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
             reviewer.bring_to_front()
             row.get_by_role("button", name="Kiểm duyệt").click(timeout=10000)
             field = reviewer.locator(".review-field").filter(
-                has=reviewer.get_by_role("heading", name="buyer_name", exact=True))
+                has=reviewer.get_by_role("heading", name="Tên người mua", exact=True))
 
             field.locator("input").fill(corrected, timeout=10000)
             field.locator("textarea").fill("Đối chiếu với hóa đơn gốc")
@@ -376,9 +377,26 @@ def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
         _observe(reviewer, "Reviewer - returned by Manager via API, export blocked")
         corrected = "Công ty QA đã đối chiếu"
         assert submit(corrected, returned=True) == doc
-        approved = client.post(f"{api_url}/batches/{batch_id}/approve",
-                               data={"document_ids": [doc]}, headers=manager)
-        assert approved.status == 200, approved.text()
+        manager_page = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
+        try:
+            _ui_login(manager_page, stack["frontend_url"], stack["manager_user"], PW_PASSWORD)
+            manager_page.get_by_role("navigation").get_by_role("link", name="Phê duyệt chứng từ").click()
+            batch_select = manager_page.locator(".manager-approval-filters select").nth(2)
+            batch_select.locator(f'option[value="{batch_id}"]').wait_for(state="attached", timeout=15000)
+            batch_select.select_option(batch_id)
+            row = manager_page.get_by_role("row").filter(has_text=xml_file.name)
+            row.get_by_role("button", name="Xem bằng chứng").click(timeout=10000)
+            evidence_row = manager_page.get_by_role("row").filter(has_text="Tên người mua")
+            playwright_sync.expect(evidence_row.first).to_contain_text(corrected, timeout=10000)
+            _observe(manager_page, "Manager - Vietnamese field labels and original values")
+            manager_page.get_by_role("button", name="Đóng", exact=True).click()
+            row.get_by_role("checkbox").check()
+            with manager_page.expect_response(lambda r: r.url.endswith(f"/batches/{batch_id}/approve") and r.request.method == "POST") as approved:
+                manager_page.get_by_role("button", name="Phê duyệt 1 chứng từ đủ điều kiện").click()
+                manager_page.locator(".confirmation-dialog button").last.click()
+            assert approved.value.status == 200, approved.value.text()
+        finally:
+            manager_page.close()
         result = client.post(f"{api_url}/exports", data=payload, headers=requester)
         assert result.status == 201, result.text()
         download = f"{api_url}/exports/{result.json()['id']}/download"

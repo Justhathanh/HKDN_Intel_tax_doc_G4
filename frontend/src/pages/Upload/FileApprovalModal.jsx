@@ -1,8 +1,13 @@
+import { resolveStatusLabel } from "../../constants/statusLabels.js";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import React, { useEffect, useRef, useState } from "react";
 import { useConfirm } from "../../components/ConfirmationProvider";
 import ExpandableText from "../../components/ExpandableText";
+import {
+  resolveValidationLabel,
+  resolveValidationStatus,
+} from "../../constants/validationLabels.js";
 import {
   TRIAGE_OPTIONS, getBatchInspection, getInspectionState,
   getInspectionDocument, getInspectionJobs, saveTriage, restoreTriage, fetchOriginal,
@@ -16,37 +21,10 @@ import {
   shouldPollInspection,
 } from "./inspectionEligibility.js";
 import { prepareOriginalPreview } from "./originalPreview.js";
+import { resolveFieldLabel } from "../../constants/fieldLabels.js";
 
-const labels = {
-  tax_invoice: "Hóa đơn GTGT", sales_invoice: "Hóa đơn bán hàng",
-  adjustment_invoice: "Hóa đơn điều chỉnh", replacement_invoice: "Hóa đơn thay thế",
-  state_budget_payment: "Chứng từ nộp NSNN", tax_notice: "Thông báo thuế",
-  fee_receipt: "Biên lai phí, lệ phí", pit_withholding: "Chứng từ khấu trừ thuế TNCN",
-  unknown: "Chưa xác định",
-  ACCEPT: "Sẵn sàng tiếp nhận", DUPLICATE: "Trùng chứng từ",
-  INVALID: "Sai dữ liệu / cần phân loại lại", IRRELEVANT: "Không liên quan",
-  NEEDS_RESUBMISSION: "Cần bổ sung / gửi lại",
-  READY_FOR_REVIEW: "Sẵn sàng xem xét", NEEDS_CORRECTION: "Cần chỉnh sửa",
-  PROCESSING_ERROR: "Lỗi xử lý", WAITING_MANAGER_APPROVAL: "Chờ Manager phê duyệt",
-  APPROVED: "Đã phê duyệt", IN_REVIEW: "Đang kiểm tra",
-  MANUAL_INVESTIGATION: "Điều tra thủ công", PROCESSING_RETRY: "Chờ xử lý lại",
-  passed: "Đạt", failed: "Thất bại", not_checked: "Chưa kiểm tra (không phải thất bại)",
-  warning: "Cảnh báo", skipped: "Bỏ qua do thiếu dữ liệu",
-  accepted: "Đã nhận", duplicate: "Trùng file", rejected: "Không tiếp nhận",
-  unsupported_format: "Định dạng file không được hỗ trợ",
-  archive_not_supported: "Không hỗ trợ file nén",
-  empty_file: "File rỗng",
-  unsupported_document: "Không hỗ trợ loại chứng từ này",
-  extension_content_mismatch: "Phần mở rộng không khớp nội dung file",
-  file_too_large: "File vượt quá dung lượng cho phép",
-  unrelated_document: "Tài liệu không thuộc danh mục chứng từ thuế hỗ trợ",
-  invalid_document_content: "Nội dung file không hợp lệ hoặc không đúng chuẩn hỗ trợ",
-  ownership_mismatch: "Mã số thuế không khớp pháp nhân được phân cho batch",
-  received: "Đã nhận", queued: "Đang chờ", running: "Đang xử lý",
-  processing: "Đang xử lý", succeeded: "Hoàn tất",
-  dead_letter: "Lỗi cuối", needs_ocr: "Cần OCR", quarantined: "Cách ly",
-};
-const label = (value) => labels[value] || value || "Chưa có";
+
+const label = resolveStatusLabel;
 const locked = new Set(["WAITING_MANAGER_APPROVAL", "APPROVED"]);
 const date = (value) => value ? new Date(value).toLocaleString("vi-VN") : "Chưa có";
 GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
@@ -511,7 +489,7 @@ export default function FileApprovalModal({
                   aria-pressed={selected === item.submission_id} disabled={busy}
                   onClick={() => { setSelected(item.submission_id); setNotice(""); }}>
                   <strong>{item.file_name}</strong>
-                  <small>Upload: {label(item.outcome)}</small>
+                  <small>Tải lên: {label(item.outcome)}</small>
                   {item.outcome === "rejected" && (
                     <small className="g97-error" role="alert">
                       Không tiếp nhận: {label(item.reason)}
@@ -523,12 +501,12 @@ export default function FileApprovalModal({
                     </small>
                   )}
                   <small>Xử lý: {label(state?.status || item.status)}</small>
-                  <small>Extraction: {label(state?.extraction_status)}</small>
-                  <small>Validation: {label(state?.document_verdict)}</small>
-                  <small>{state?.unavailable ? "Không tải được trạng thái review"
+                  <small>Trích xuất: {label(state?.extraction_status)}</small>
+                  <small>Kiểm tra: {label(state?.document_verdict)}</small>
+                  <small>{state?.unavailable ? "Không tải được trạng thái rà soát"
                     : state?.review_status ? label(state.review_status)
                       : state?.review_queue ? label(state.review_queue)
-                        : item.reason || label(state?.triage_decision)}</small>
+                        : label(item.reason || state?.triage_decision)}</small>
                   {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
                   {!state?.unavailable && state?.document_type === "unknown" &&
                     <small>Chưa xác định loại chứng từ — có thể chọn Không liên quan / Yêu cầu bổ sung, hoặc Engagement Manager chạy phân loại lại.</small>}
@@ -558,19 +536,19 @@ export default function FileApprovalModal({
           <h3>Thông tin và quyết định tiếp nhận</h3>
           {row && <>
             <dl>
-              <dt>Document ID</dt><dd>{documentId || "Không tạo document"}</dd>
+              <dt>Mã chứng từ</dt><dd>{documentId || "Không tạo chứng từ"}</dd>
               <dt>Người gửi</dt><dd>{row.uploaded_by || "—"}</dd>
               <dt>Thời điểm gửi</dt><dd>{date(row.received_at)}</dd>
-              <dt>Upload</dt><dd>{label(row.outcome)}</dd>
-              <dt>Lý do upload</dt><dd>{row.reason || "—"}</dd>
-              <dt>Pipeline</dt><dd>{label(detail?.status || row.status)}</dd>
+              <dt>Trạng thái tải lên</dt><dd>{label(row.outcome)}</dd>
+              <dt>Lý do tải lên</dt><dd>{label(row.reason, "—")}</dd>
+              <dt>Trạng thái xử lý</dt><dd>{label(detail?.status || row.status)}</dd>
               <dt>Loại chứng từ</dt><dd>{label(detail?.document_type || "unknown")}</dd>
-              <dt>Extraction</dt><dd>{label(detail?.extraction_status)}</dd>
-              <dt>Validation</dt><dd>{label(detail?.document_verdict)}</dd>
-              <dt>Queue hệ thống</dt><dd>{label(detail?.review_queue)}</dd>
-              <dt>Review status</dt><dd>{label(detail?.review_status)}</dd>
-              <dt>Quyết định đã lưu</dt><dd>{detail?.triage_decision ? label(detail.triage_decision) : "Chưa ghi nhận triage"}</dd>
-              <dt>Lý do triage</dt><dd>{detail?.triage_reason || "—"}</dd>
+              <dt>Trích xuất dữ liệu</dt><dd>{label(detail?.extraction_status)}</dd>
+              <dt>Kiểm tra dữ liệu</dt><dd>{label(detail?.document_verdict)}</dd>
+              <dt>Hàng đợi xử lý</dt><dd>{label(detail?.review_queue)}</dd>
+              <dt>Trạng thái rà soát</dt><dd>{label(detail?.review_status)}</dd>
+              <dt>Quyết định đã lưu</dt><dd>{detail?.triage_decision ? label(detail.triage_decision) : "Chưa ghi nhận quyết định tiếp nhận"}</dd>
+              <dt>Lý do tiếp nhận</dt><dd>{label(detail?.triage_reason, "—")}</dd>
               <dt>Người ghi nhận</dt><dd>{detail?.triage_by || "—"}</dd>
               <dt>Thời điểm</dt><dd>{date(detail?.triage_at)}</dd>
             </dl>
@@ -581,7 +559,7 @@ export default function FileApprovalModal({
                   <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Trường dữ liệu</th><th role="columnheader" scope="col">Giá trị trích xuất</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Độ tin cậy</th></tr></thead>
                   <tbody role="rowgroup">{detail.fields.map((field) => (
                     <tr role="row" key={field.id}>
-                      <td role="cell" data-label="Trường dữ liệu"><code><ExpandableText>{field.field_name}</ExpandableText></code></td>
+                      <td role="cell" data-label="Trường dữ liệu"><code title={field.field_name}><ExpandableText>{resolveFieldLabel(field.field_name)}</ExpandableText></code></td>
                       <td role="cell" data-label="Giá trị trích xuất" className="g97-wrap"><ExpandableText>{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</ExpandableText></td>
                       <td role="cell" data-label="Trạng thái">{label(field.field_status)}</td>
                       <td role="cell" data-label="Độ tin cậy">{field.confidence == null ? "—" : (field.confidence * 100).toFixed(1) + "%"}</td>
@@ -591,7 +569,7 @@ export default function FileApprovalModal({
               </div>
             )}
             {detailError && <p role="alert" className="g97-error">{detailError}</p>}
-$1{selectedState?.unavailable && <p role="alert" className="g97-error">{selectedState.unavailable}</p>}
+{selectedState?.unavailable && <p role="alert" className="g97-error">{selectedState.unavailable}</p>}
             {["DUPLICATE", "IRRELEVANT"].includes(selectedState?.triage_decision) &&
               row?.outcome !== "rejected" &&
               row?.outcome !== "quarantined" && (
@@ -606,18 +584,26 @@ $1{selectedState?.unavailable && <p role="alert" className="g97-error">{selected
                   </button>
                 </div>
               )}
-            {!!detail?.blocking?.length && <p className="g97-error">Blocking: {detail.blocking.join(", ")}</p>}
-            {!!detail?.warnings?.length && <p className="g97-warn">Cảnh báo: {detail.warnings.join(", ")}</p>}
+            {!!detail?.blocking?.length && (<p className="g97-error">Lỗi cần xử lý: {detail.blocking.map(resolveValidationLabel).join(", ")}</p>)}
+            {!!detail?.warnings?.length && (<p className="g97-warn">Cảnh báo: {detail.warnings.map(resolveValidationLabel).join(", ")}</p>)}
             {!!detail?.validations?.some((item) => ["failed", "warning", "not_checked"].includes(item.status)) && (
               <div className="g97-validation-details">
-                <h4>Chi tiết Validation</h4>
+                <h4>Chi tiết kiểm tra dữ liệu</h4>
                 <ul>
                   {detail.validations.filter((item) => ["failed", "warning", "not_checked"].includes(item.status))
                     .map((item) => (
                       <li key={item.scope + ":" + item.id} className={item.status === "failed" ? "g97-error" : "g97-warn"}>
-                        <strong>{item.rule_code}</strong> — {item.message || label(item.status)}
-                        {item.details?.expected_value && <span> · Expected: {item.details.expected_value}</span>}
-                        {item.details?.actual_value && <span> · Actual: {item.details.actual_value}</span>}
+                        <strong title={item.rule_code}>
+                          {resolveValidationLabel(item.rule_code)}
+                          </strong>
+                          {" — "}
+                          {item.message || resolveValidationStatus(item.status)}
+                          {item.details?.expected_value && (
+                            <span> · Giá trị mong đợi: {item.details.expected_value}</span>
+                            )}
+                          {item.details?.actual_value && (
+                            <span> · Giá trị thực tế: {item.details.actual_value}</span>
+                          )}
                       </li>
                     ))}
                 </ul>
@@ -677,7 +663,7 @@ $1{selectedState?.unavailable && <p role="alert" className="g97-error">{selected
                                   else delete next[field.field_name];
                                   return next;
                                 })} />
-                              <code>{field.field_name}</code>
+                            <code title={field.field_name}>{resolveFieldLabel(field.field_name)}</code>
                             </label>
                             {Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name) && (
                               <label><span>Lý do sai của {field.field_name}<span className="required-marker"> (*)</span></span>

@@ -1,3 +1,4 @@
+import { resolveStatusLabel } from "../../constants/statusLabels.js";
 
 import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
@@ -407,8 +408,8 @@ useEffect(() => {
                           : current.filter((id) => id !== item.document_id))} /></td>
                     )}
                     <td role="cell" data-label="Tên chứng từ"><ExpandableText>{item.file_name}</ExpandableText></td>
-                    <td role="cell" data-label="Trạng thái xử lý">{item.status}</td>
-                    <td role="cell" data-label="Trạng thái kiểm duyệt">{item.review_status || "—"}</td>
+                    <td role="cell" data-label="Trạng thái xử lý">{resolveStatusLabel(item.status)}</td>
+                    <td role="cell" data-label="Trạng thái kiểm duyệt">{resolveStatusLabel(item.review_status, "—")}</td>
                     <td role="cell" data-label="Người tải lên"><ExpandableText>{item.uploaded_by}</ExpandableText></td>
 
 <td role="cell" data-label="Ngày tiếp nhận">
