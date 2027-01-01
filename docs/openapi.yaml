@@ -3931,6 +3931,12 @@ components:
         is_active:
           type: boolean
           title: Is Active
+        locked_until:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Locked Until
         login_type:
           type: string
           title: Login Type

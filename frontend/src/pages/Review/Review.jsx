@@ -2,6 +2,7 @@
 import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
 import TablePagination from "../../components/TablePagination";
+import ExpandableText from "../../components/ExpandableText";
 import React, { useEffect, useState } from "react";
 import { useConfirm } from "../../components/ConfirmationProvider";
 

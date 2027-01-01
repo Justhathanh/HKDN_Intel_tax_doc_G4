@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from argon2 import PasswordHasher
 from argon2.exceptions import (
     InvalidHashError,
@@ -34,3 +36,13 @@ def verify_password(password: str, password_hash: str) -> bool:
 
 def verify_dummy_password(password: str) -> None:
     verify_password(password, _DUMMY_HASH)
+
+
+def active_lock_until(value: datetime | None) -> datetime | None:
+    """Return an unexpired local password throttle deadline in UTC (SQLite may omit tzinfo)."""
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    value = value.astimezone(timezone.utc)
+    return value if value > datetime.now(timezone.utc) else None

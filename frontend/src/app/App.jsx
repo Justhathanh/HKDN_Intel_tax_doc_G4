@@ -1000,7 +1000,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
                 type="file"
                 multiple
                 accept={ACCEPT}
-                required
+                required={files.length === 0}
                 disabled={uploading}
                 onChange={handleFileSelection}
               />

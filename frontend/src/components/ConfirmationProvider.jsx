@@ -8,6 +8,7 @@ export function ConfirmationProvider({ children }) {
   const resolveRef = useRef(null);
   const cancelRef = useRef(null);
   const confirmRef = useRef(null);
+  const dialogRef = useRef(null);
   const previousFocusRef = useRef(null);
   const wasOpenRef = useRef(false);
 
@@ -39,6 +40,8 @@ export function ConfirmationProvider({ children }) {
       return undefined;
     }
     wasOpenRef.current = true;
+    const element = dialogRef.current;
+    if (element && !element.open) element.showModal();
     cancelRef.current?.focus();
     const closeOnEscape = (event) => {
       if (event.key === "Escape") {
@@ -50,18 +53,21 @@ export function ConfirmationProvider({ children }) {
       }
     };
     document.addEventListener("keydown", closeOnEscape);
-    return () => document.removeEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("keydown", closeOnEscape);
+      if (element?.open) element.close();
+    };
   }, [dialog, finish]);
 
   return (
     <ConfirmationContext.Provider value={confirmAction}>
       {children}
       {dialog && (
-        <div className="confirmation-backdrop" onMouseDown={(event) => {
-          if (event.target === event.currentTarget) finish(false);
-        }}>
-          <section className="confirmation-dialog" role="dialog" aria-modal="true"
-            aria-labelledby="confirmation-title" aria-describedby="confirmation-message">
+        <dialog ref={dialogRef} className="confirmation-backdrop" aria-modal="true"
+          aria-labelledby="confirmation-title" aria-describedby="confirmation-message"
+          onCancel={(event) => { event.preventDefault(); finish(false); }}
+          onMouseDown={(event) => { if (event.target === event.currentTarget) finish(false); }}>
+          <section className="confirmation-dialog">
             <h2 id="confirmation-title">{dialog.title}</h2>
             <p id="confirmation-message">{dialog.message}</p>
             <div className="confirmation-actions">
@@ -71,7 +77,7 @@ export function ConfirmationProvider({ children }) {
               <button type="button" ref={confirmRef} onClick={() => finish(true)}>{dialog.confirmText}</button>
             </div>
           </section>
-        </div>
+        </dialog>
       )}
     </ConfirmationContext.Provider>
   );

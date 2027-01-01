@@ -11,6 +11,9 @@ import "../../styles/adminUsers.css";
 const empty = { user_id: "", display_name: "", email: "", password: "" };
 const label = (role) => roleLabels[role] || role;
 const time = (value) => value ? new Date(value).toLocaleString("vi-VN") : "—";
+const temporarilyLocked = (user) => Boolean(user?.locked_until && Date.parse(user.locked_until) > Date.now());
+const needsUnlock = (user) => !user.is_active || temporarilyLocked(user);
+const accountStatus = (user) => !user.is_active ? "Đã khóa" : temporarilyLocked(user) ? "Khóa tạm đến " + time(user.locked_until) : "Đang hoạt động";
 
 function Scope({ value, onChange, clients }) {
   const engagements = clients.find(c => c.id === value.client_id)?.engagements || [];
@@ -70,6 +73,11 @@ export default function AdminUsers({ me }) {
   const [tab, setTab] = useState("users");
   const canManage = (me?.system_permissions || []).includes("user.manage");
   const selected = data?.items.find(u => u.user_id === selectedId);
+  const [, setStatusTick] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setStatusTick(v => v + 1), 15000);
+    return () => clearInterval(timer);
+  }, []);
   const selectedGrant = selected?.engagement_roles.find(
     r => r.client_id === grant.client_id && r.engagement_id === grant.engagement_id
   );
@@ -122,7 +130,7 @@ export default function AdminUsers({ me }) {
     event.preventDefault();
     if (busy) return;
     const payload = {
-      user_id: form.user_id.trim(),
+      user_id: form.user_id.trim().toLowerCase(),
       display_name: form.display_name.trim() || null,
       email: form.email.trim() || null,
       client_id: createScope.client_id,
@@ -163,14 +171,15 @@ export default function AdminUsers({ me }) {
   }
   async function changeStatus() {
     if (busy) return;
+    const unlock = needsUnlock(selected);
     const confirmed = await confirmAction({
-      title: `Xác nhận ${selected.is_active ? "khóa" : "mở khóa"} tài khoản`,
-      message: `${selected.is_active ? "Khóa" : "Mở khóa"} tài khoản ${selected.user_id}? Các token cũ sẽ không dùng lại được.`,
-      confirmText: selected.is_active ? "Khóa tài khoản" : "Mở khóa",
+      title: `Xác nhận ${!unlock ? "khóa" : "mở khóa"} tài khoản`,
+      message: `${!unlock ? "Khóa" : "Mở khóa"} tài khoản ${selected.user_id}? Các token cũ sẽ không dùng lại được.`,
+      confirmText: !unlock ? "Khóa tài khoản" : "Mở khóa",
     });
     if (!confirmed) return;
     await mutate(() => apiRequest(`/admin/users/${encodeURIComponent(selectedId)}/status`, {
-      method: "PATCH", body: JSON.stringify({ is_active: !selected.is_active }),
+      method: "PATCH", body: JSON.stringify({ is_active: unlock }),
     }), "Đã cập nhật trạng thái.");
   }
   async function deleteAccount() {
@@ -251,9 +260,9 @@ export default function AdminUsers({ me }) {
     {data && tab === "users" && <>
       <div className="panel">
         <h2>Tạo tài khoản</h2>
-        <p className="muted">{data.auth_mode === "oidc" ? "Đăng ký định danh THTAX đã được tạo tại Keycloak. Mật khẩu và MFA do Keycloak quản lý." : "Tạo tài khoản đăng nhập nội bộ. Mật khẩu tối thiểu 12 ký tự."}</p>
+        <p className="muted">{data.auth_mode === "oidc" ? "Đăng ký định danh THTAX đã được tạo tại Keycloak. Mật khẩu và MFA do Keycloak quản lý." : "Mật khẩu ban đầu là mật khẩu tạm thời; người dùng phải đổi khi đăng nhập lần đầu."}</p>
         <form onSubmit={create} className="g107-form">
-          <label><span>Tên đăng nhập<span className="required-marker"> (*)</span></span><input value={form.user_id} maxLength={128} required autoComplete="off" onChange={e => setForm({ ...form, user_id: e.target.value })}/></label>
+          <label><span>Tên đăng nhập<span className="required-marker"> (*)</span></span><input value={form.user_id} maxLength={128} required autoComplete="off" onChange={e => setForm({ ...form, user_id: e.target.value.toLowerCase() })}/></label>
           <label>Tên hiển thị<input value={form.display_name} maxLength={255} onChange={e => setForm({ ...form, display_name: e.target.value })}/></label>
           <label><span>Email nhân viên<span className="required-marker"> (*)</span></span><input type="email" maxLength={320} required value={form.email} onChange={e => setForm({ ...form, email: e.target.value })}/></label>
           {data.auth_mode === "password" && <label><span>Mật khẩu ban đầu<span className="required-marker"> (*)</span></span><input type="password" autoComplete="new-password" minLength={12} maxLength={128} required value={form.password} onChange={e => setForm({ ...form, password: e.target.value })}/></label>}
@@ -278,7 +287,7 @@ export default function AdminUsers({ me }) {
             <td><ExpandableText>{u.display_name || "—"}</ExpandableText></td>
             <td><ExpandableText>{u.email || "—"}</ExpandableText></td>
             <td><ExpandableText>{[...new Set([...u.system_roles, ...u.engagement_roles.map(r => r.role)])].map(label).join(", ") || "Chưa cấp"}</ExpandableText></td>
-            <td>{u.is_active ? "Đang hoạt động" : "Đã khóa"}</td>
+            <td>{accountStatus(u)}</td>
             <td><button className="secondary" type="button" disabled={busy || loading} onClick={() => choose(u)}>Chi tiết</button></td>
           </tr>)}</tbody>
         </table></div>
@@ -294,7 +303,7 @@ export default function AdminUsers({ me }) {
         <header className="g107-detail-header">
           <div>
             <h2 id="g107-detail-title">Chi tiết tài khoản</h2>
-            <p className="muted">{selected.user_id} · {selected.is_active ? "Đang hoạt động" : "Đã khóa"}</p>
+            <p className="muted">{selected.user_id} · {accountStatus(selected)}</p>
           </div>
           <button className="secondary" type="button" disabled={busy} onClick={() => setSelectedId("")}>Đóng</button>
         </header>
@@ -305,7 +314,7 @@ export default function AdminUsers({ me }) {
           <label><span>Tên hiển thị</span><input maxLength={255} value={editName} onChange={e => setEditName(e.target.value)}/></label>
           <label><span>Email nhân viên</span><input type="email" maxLength={320} value={editEmail} onChange={e => setEditEmail(e.target.value)}/></label>
           <button type="submit" disabled={busy || loading}>Lưu thông tin</button>
-          <button className="secondary" type="button" disabled={busy || loading || selectedId === me.user_id || (selected.is_active && selected.system_roles.includes("administrator"))} onClick={changeStatus}>{selected.is_active ? "Khóa tài khoản" : "Mở khóa tài khoản"}</button>
+          <button className="secondary" type="button" disabled={busy || loading || selectedId === me.user_id || (!needsUnlock(selected) && selected.system_roles.includes("administrator"))} onClick={changeStatus}>{needsUnlock(selected) ? "Mở khóa tài khoản" : "Khóa tài khoản"}</button>
           <button className="danger" type="button" disabled={busy || loading || selectedId === me.user_id || selected.system_roles.length > 0} onClick={deleteAccount}>Xóa tài khoản</button>
         </form>
         <h3>Vai trò cấp hệ thống</h3>
@@ -336,7 +345,7 @@ export default function AdminUsers({ me }) {
         <TablePagination total={selectedRolePager.total} offset={selectedRolePager.offset} limit={selectedRolePager.limit}
           onPageChange={selectedRolePager.setOffset} onPageSizeChange={selectedRolePager.setLimit}
           disabled={busy || loading} />
-        {selected.is_active && selectedId !== me.user_id && <>
+        {selected.is_active && !temporarilyLocked(selected) && selectedId !== me.user_id && <>
           <h3>Cấp hoặc sửa vai trò</h3>
           <form className="g107-form" onSubmit={giveRole}>
           <Scope value={grant} onChange={next => setGrant(current => {

@@ -136,7 +136,7 @@ def test_admin_account_and_system_audit_routes_are_admin_only(api, world):
     assert _status(api.patch("/admin/users/req-a/status", json={"is_active": False}, headers=manager)) == (403, "forbidden")
 
     created = api.post("/admin/users", json={"user_id": "managed-user-1",
-        "display_name": "Managed User", "password": "StrongPass123!"}, headers=admin)
+        "display_name": "Managed User"}, headers=admin)
     assert created.status_code == 201, created.text
     updated = api.patch("/admin/users/managed-user-1", json={"display_name": "Managed User Updated"},
                         headers=admin)

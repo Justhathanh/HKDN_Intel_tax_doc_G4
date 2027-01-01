@@ -43,7 +43,7 @@ from .models import (
     UserCredential,
     UserAccount,
 )
-from .passwords import hash_password, verify_password, verify_dummy_password
+from .passwords import active_lock_until, hash_password, verify_password, verify_dummy_password
 from .system_audit import notify_active_admins
 router = APIRouter()
 DEV_TOKEN_TTL_MINUTES = 60
@@ -458,9 +458,6 @@ def _log_role_change(grant_id: int, action: str, correlation_id: str) -> None:
 @router.post("/admin/engagement-roles", status_code=201, response_model=GrantOut, tags=["admin"])
 def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
     user_id = body.user_id.strip()
-    account = db.get(UserAccount, user_id)
-    credential = db.get(UserCredential, user_id)
-
     role = body.role
     audit_role = role
     data = _role_change_data(user_id, body.engagement_id, audit_role)
@@ -489,9 +486,14 @@ def grant_role(body: GrantIn, response: Response, db: Session = Depends(get_db),
     if db.get(Engagement, (body.client_id, body.engagement_id)) is None:
         raise ApiError("not_found")
 
-    if account is None or not account.is_active:
+    # Same lock order as account status updates. Do not race grant against deactivation.
+    account = db.get(UserAccount, user_id, with_for_update=True)
+    credential = db.get(UserCredential, user_id, with_for_update=True)
+    if account is None or not account.is_active or account.deleted_at is not None:
         reject_with_audit(db, ApiError("forbidden"), **audit)
-    if credential is not None and not credential.is_active:
+    if credential is not None and (
+        not credential.is_active or active_lock_until(credential.locked_until) is not None
+    ):
         reject_with_audit(db, ApiError("forbidden"), **audit)
 
     if user_id == user.name:
@@ -542,9 +544,23 @@ def update_role(grant_id: int, body: GrantUpdate, response: Response,
             data=_role_change_data(target.user_id, target.engagement_id, target.role),
         )
 
-    grant = db.get(UserEngagementRole, grant_id, with_for_update=True)
+    target = db.get(UserEngagementRole, grant_id)
+    if target is None or target.revoked_at is not None:
+        raise ApiError("not_found")
+    # Keep account/credential lock order consistent with role creation and account status changes.
+    account = db.get(UserAccount, target.user_id, with_for_update=True)
+    credential = db.get(UserCredential, target.user_id, with_for_update=True)
+    grant = db.get(UserEngagementRole, grant_id, with_for_update=True, populate_existing=True)
     if grant is None or grant.revoked_at is not None:
         raise ApiError("not_found")
+    if account is None or not account.is_active or account.deleted_at is not None or (
+        credential is not None and (not credential.is_active or active_lock_until(credential.locked_until) is not None)
+    ):
+        reject_with_audit(
+            db, ApiError("forbidden"), client_id=grant.client_id, entity_type="user_engagement_role",
+            entity_id=str(grant.id), action="role_updated", actor=user.name,
+            data=_role_change_data(grant.user_id, grant.engagement_id, grant.role),
+        )
     if grant.user_id == user.name:
         reject_with_audit(
             db, ApiError("forbidden"), client_id=grant.client_id, entity_type="user_engagement_role",

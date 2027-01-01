@@ -38,6 +38,7 @@ ERRORS: dict[str, tuple[int, str]] = {
     "email_in_use": (409, "Email này đã được gán cho tài khoản khác."),
     "conflict": (409, "Dữ liệu đã thay đổi đồng thời. Vui lòng tải lại và thử lại."),
     "invalid_account": (400, "Thông tin tài khoản hoặc phạm vi phân quyền không hợp lệ."),
+    "credential_operator_only": (403, "Mật khẩu chỉ được cấp bởi người vận hành độc lập hoặc hệ thống xác thực."),
     "system_role_operator_only": (403, "Role administrator chỉ được cấp/thu hồi bằng công cụ vận hành."),
     "invalid_credentials": (401, "Tên đăng nhập hoặc mật khẩu không chính xác."),
     "password_change_required": (403, "Bạn phải đổi mật khẩu tạm thời trước khi sử dụng hệ thống."),

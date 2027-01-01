@@ -130,7 +130,12 @@ def test_admin_can_trash_restore_and_permanently_delete_an_account(api):
 
     login = api.post("/auth/login", json={"username": user_id, "password": password})
     assert login.status_code == 200, login.text
-    old_token = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert login.json()["password_change_required"] is True
+    temporary_token = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    password = "Changed-Trash-Account-Password-2027!"
+    changed = api.post("/auth/password/change", headers=temporary_token, json={"new_password": password})
+    assert changed.status_code == 200, changed.text
+    old_token = {"Authorization": f"Bearer {changed.json()['access_token']}"}
 
     assert api.delete("/admin/users/admin-1", headers=admin).status_code == 403
     trashed = api.delete(f"/admin/users/{user_id}", headers=admin)
