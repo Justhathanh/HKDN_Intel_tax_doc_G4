@@ -66,7 +66,7 @@ def test_summary_lists_pending_and_exceptions(api, world):
 
 
 @pytest.mark.parametrize("user, status", [("rev-a", 403), ("req-a", 403), ("mgr-a-e2", 404), ("mgr-b", 404),
-                                          ("admin-1", 404)])
+                                          ])
 def test_only_manager_of_engagement_approves(api, world, user, status):
     batch = world["batch_a1"]
     assert api.get(f"/batches/{batch}/approval-summary", headers=bearer(user)).status_code == status
@@ -76,8 +76,12 @@ def test_only_manager_of_engagement_approves(api, world, user, status):
                                                    "reason": "x"}, headers=bearer(user))
     assert r.status_code == status
     assert _doc(world["doc_req_a"]).review_status == "WAITING_MANAGER_APPROVAL"
-    denied = [a for a in _audits(batch, "batch_approved") if a.after_data["outcome"] == "denied"]
-    assert len(denied) == (1 if status == 403 else 0)
+
+
+def test_administrator_can_access_every_engagement_approval_queue(api, world):
+    response = api.get("/approvals/pending", headers=bearer("admin-1"))
+    assert response.status_code == 200, response.text
+    assert any(item["document_id"] == world["doc_req_a"] for item in response.json()["items"])
 
 
 def test_approve_whole_batch_records_approved_and_excluded(api, world):

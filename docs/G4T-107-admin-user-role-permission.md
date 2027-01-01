@@ -13,7 +13,7 @@ của Requester, Reviewer hoặc Engagement Manager.
 | Gán/thu hồi role và permission | Dùng API engagement role đã có; permissions suy ra từ ma trận role, không cấp permission tùy ý. Thu hồi có hiệu lực ở request tiếp theo. |
 | Gán phạm vi | Kiểm tra cặp Client/Engagement có thật; kiểm tra phạm vi ở API nghiệp vụ vẫn dựa trên tài nguyên trong DB. |
 | Chống tự nâng quyền / audit | Chặn tự gán role nghiệp vụ qua HTTP, chặn cấp Administrator qua HTTP, chặn tự khóa; ghi audit khi tạo/sửa/khóa/mở và các thay đổi role. |
-| Admin không mặc nhiên đọc chứng từ | Không thêm bất cứ permission đọc file/OCR/nội dung nào cho Administrator. |
+| Administrator superuser | Administrator có đầy đủ quyền nghiệp vụ và quyền truy cập mọi trang/khách hàng, gồm đọc/sửa chứng từ, upload, duyệt, retry và export; thay thế chính sách ban đầu của G4T-107 theo yêu cầu mới. |
 
 ## API
 
@@ -86,7 +86,7 @@ python -m pytest -q -rs tests/test_admin_users_g4t107.py tests/test_auth_oidc.py
 
 Test riêng G4T-107 gồm tạo từng role, login, chỉnh sửa, khóa/mở, token cũ,
 legacy user, chặn user thường, self-escalation, sai scope, revoke, không rò mật khẩu,
-Admin không đọc chứng từ, OIDC token, CLI cấp/thu hồi Admin, migration append-only.
+Administrator truy cập chứng từ toàn cục, OIDC token, CLI cấp/thu hồi Admin, migration append-only.
 
 Trên PostgreSQL, chỉ sử dụng database test riêng có thể xóa: fixture pytest drop/create
 schema. Không trỏ TEST_DATABASE_URL tới DB thật hoặc DB của nhóm. Chạy Alembic trên

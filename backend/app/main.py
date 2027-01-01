@@ -17,11 +17,16 @@ from .audit import add_audit, log_audit, reject_unrecorded, reject_with_audit
 from .auth import User, current_user
 from .admin_users_api import router as admin_users_router
 from .access_api import router as access_router
+from .password_reset_api import router as password_reset_router
+from .ai_api import router as ai_router
 from .admin_api import router as admin_router
 from .settings_api import router as settings_router
+from .system_audit import notify_active_admins
 from .review_api import router as review_router
 from .approval_api import router as approval_router
 from .export_api import router as export_router
+from .tax_intelligence_api import router as tax_intelligence_router
+from .trash_api import router as trash_router
 from .engagement_api import router as engagement_router, require_open as require_open_engagement
 from .authz import (
     BATCH_CREATE,
@@ -36,6 +41,7 @@ from .authz import (
     client_for,
     document_for,
     engagement_permissions,
+    engagement_scopes,
     job_for,
     visible_documents_condition,
     require_engagement,
@@ -98,12 +104,16 @@ app.add_middleware(
 )
 app.add_exception_handler(ApiError, api_error_handler)
 app.include_router(access_router)
+app.include_router(password_reset_router)
+app.include_router(ai_router)
 app.include_router(admin_router)
 app.include_router(admin_users_router)
 app.include_router(settings_router)
 app.include_router(review_router)  # G4T-98
 app.include_router(approval_router)  # G4T-33
 app.include_router(export_router)  # G4T-60
+app.include_router(tax_intelligence_router)
+app.include_router(trash_router)
 app.include_router(engagement_router)  # G4T-106
 store = create_store()
 
@@ -209,6 +219,10 @@ def _accept(db: Session, batch: Batch, user: User, key: str, name: str, data: by
         # Never return another actor's or engagement's receipt for a reused key.
         if prior.batch_id != batch.id or prior.actor != user.name or prior.sha256 != digest:
             _upload_event(db, batch, user, cid, "conflict", code="idempotency_key_conflict", replay=True)
+            db.commit()
+            raise ApiError("idempotency_key_conflict")
+        if prior.deleted_at is not None:
+            _upload_event(db, batch, user, cid, "conflict", prior, "idempotency_key_conflict", replay=True)
             db.commit()
             raise ApiError("idempotency_key_conflict")
         if prior.outcome in ("rejected", "quarantined"):
@@ -333,6 +347,12 @@ def create_client(
     client_id = client.id
     correlation_id = add_audit(db, client_id=client_id, entity_type="client", entity_id=client_id,
                                action="client_created", actor=user.name)
+    notify_active_admins(
+        db,
+        notification_type="client_created",
+        title="Đã thêm khách hàng",
+        message=f"Đã thêm khách hàng {client.name}.",
+    )
     db.commit()
     log_audit(action="client_created", outcome="success", entity_type="client", entity_id=client_id,
               correlation_id=correlation_id)
@@ -346,9 +366,16 @@ def create_client(
 def create_tax_entity(client_id: str, body: TaxEntityIn, db: Session = Depends(get_db),
                       user: User = Depends(current_user)):
     client_for(db, user, client_id, ENTITY_MANAGE)
+    client = db.get(Client, client_id)
     entity = TaxEntity(client_id=client_id, tax_id=body.tax_id, legal_name=body.legal_name,
                        address=body.address, representative_name=body.representative_name)
     db.add(entity)
+    notify_active_admins(
+        db,
+        notification_type="tax_entity_created",
+        title="Đã thêm pháp nhân",
+        message=f"Đã thêm pháp nhân {entity.legal_name} cho khách hàng {client.name}.",
+    )
 
     try:
         db.commit()
@@ -514,7 +541,11 @@ def list_submissions(
 
     cid = audit.correlation()
     # Submission history belongs to its uploader; document.read must not expose other users' uploads.
-    scope = and_(visible_documents_condition(user), Submission.actor == user.name)
+    scope = and_(
+        visible_documents_condition(user),
+        Submission.deleted_at.is_(None),
+        *([] if user.is_admin else [Submission.actor == user.name]),
+    )
 
     total = db.scalar(
         select(func.count())
@@ -575,7 +606,7 @@ def list_workflow_history(
     """Lịch sử nghiệp vụ theo người thực hiện; không thay thế audit trail toàn hệ thống."""
     reviewer_scopes = []
     manager_scopes = []
-    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+    for client_id, engagement_id in engagement_scopes(db, user):
         permissions = engagement_permissions(user, client_id, engagement_id)
         scope = and_(Batch.client_id == client_id, Batch.engagement_id == engagement_id)
         if DOCUMENT_REVIEW in permissions:
@@ -678,7 +709,7 @@ def list_workflow_history(
 @app.delete("/submissions/{submission_id}", status_code=204, responses=_errors(401, 403, 404, 409))
 def delete_rejected_submission(submission_id: str, db: Session = Depends(get_db),
                                user: User = Depends(current_user)):
-    """Xóa an toàn upload bị từ chối kỹ thuật; không xóa Document đã được tạo/tiếp nhận."""
+    """Chuyển upload bị từ chối kỹ thuật vào thùng rác; không xóa Document đã được tạo/tiếp nhận."""
     sub = db.get(Submission, submission_id)
     if sub is None:
         raise ApiError("not_found")
@@ -691,16 +722,19 @@ def delete_rejected_submission(submission_id: str, db: Session = Depends(get_db)
     if sub.outcome != "rejected" or sub.document_id is not None:
         reject_with_audit(
             db, ApiError("submission_not_deletable"), client_id=sub.client_id,
-            entity_type="submission", entity_id=sub.id, action="submission_deleted", actor=user.name,
+            entity_type="submission", entity_id=sub.id, action="submission_trashed", actor=user.name,
         )
+    if sub.deleted_at is not None:
+        return Response(status_code=204)
     cid = add_audit(
         db, client_id=sub.client_id, entity_type="submission", entity_id=sub.id,
-        action="submission_deleted", actor=user.name,
+        action="submission_trashed", actor=user.name,
         data={"batch_id": sub.batch_id, "reason_code": sub.reason or "technical_rejection"},
     )
-    db.delete(sub)
+    sub.deleted_at = datetime.now(timezone.utc)
+    sub.deleted_by = user.name
     db.commit()
-    log_audit(action="submission_deleted", outcome="success", entity_type="submission",
+    log_audit(action="submission_trashed", outcome="success", entity_type="submission",
               entity_id=submission_id, correlation_id=cid)
     return Response(status_code=204)
 
@@ -849,7 +883,7 @@ def manifest(batch_id: str, response: Response, db: Session = Depends(get_db), u
         audit.denied("manifest_accessed", cid, exc.code)
         exc.correlation_id = cid
         raise
-    in_scope = [Submission.batch_id == batch.id]
+    in_scope = [Submission.batch_id == batch.id, Submission.deleted_at.is_(None)]
     if not can_read_all(perms):  # requester: chỉ các file do chính mình gửi
         in_scope.append(Submission.actor == user.name)
     rows = db.execute(select(Submission, Document.status).outerjoin(Document, Submission.document_id == Document.id)

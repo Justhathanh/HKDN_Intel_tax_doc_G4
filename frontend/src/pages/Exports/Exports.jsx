@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import SearchForm from "../../components/SearchForm";
 import { matchesSearch } from "../../components/search.js";
+import TablePagination, { useTablePagination } from "../../components/TablePagination";
+import { useConfirm } from "../../components/ConfirmationProvider";
+import ExpandableText from "../../components/ExpandableText";
 import { apiRequest } from "../../services/api";
 import { createExport, downloadExport, listExports } from "../../services/exportService";
 import "../../styles/managerApproval.css";
@@ -8,6 +11,7 @@ import "../../styles/managerApproval.css";
 const APPROVED = "APPROVED";
 
 export default function Exports({ me }) {
+  const confirmAction = useConfirm();
   const [submissions, setSubmissions] = useState([]);
   const [batchStats, setBatchStats] = useState({});
   const [batchId, setBatchId] = useState("");
@@ -59,6 +63,12 @@ export default function Exports({ me }) {
 
   async function submitExport() {
     if (!batchId || busy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận tạo Export Job",
+      message: `Tạo tệp ${format.toUpperCase()} cho batch đã chọn?`,
+      confirmText: "Tạo Export Job",
+    });
+    if (!confirmed) return;
     setBusy(true); setError(""); setNotice("");
     try {
       const job = await createExport(batchId, format);
@@ -87,6 +97,7 @@ export default function Exports({ me }) {
   }, [batchId]);
 
   const visibleJobs = jobs.filter(job => matchesSearch(search, job.id, job.batch_id, job.format, job.status));
+  const jobsPager = useTablePagination(visibleJobs, `${batchId}:${search}`);
   const selected = batches.find((item) => item.id === batchId);
   return <section className="manager-approval">
     <div className="manager-approval-heading"><div>
@@ -99,7 +110,7 @@ export default function Exports({ me }) {
       <h2>Tạo Export Job</h2>
       {loading ? <p className="empty">Đang tải Batch...</p> : !batches.length ? <p className="empty">Chưa có Batch trong phạm vi tài khoản.</p> : <>
         <div className="manager-approval-filters">
-          <label>Batch<select value={batchId} onChange={(event) => setBatchId(event.target.value)}>
+          <label><span>Batch<span className="required-marker"> (*)</span></span><select value={batchId} required onChange={(event) => setBatchId(event.target.value)}>
             <option value="">Chọn Batch</option>{batches.map((item) => <option key={item.id} value={item.id}>
               {item.id} · {item.approved} chứng từ đã duyệt
             </option>)}
@@ -119,10 +130,12 @@ export default function Exports({ me }) {
       {loadingJobs ? <p className="empty">Đang tải lịch sử Export...</p> : !visibleJobs.length ? <p className="empty">Không có lượt xuất phù hợp.</p> :
         <div className="manager-approval-table-wrap"><table className="manager-approval-table ux-card-table" role="table">
           <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Export ID</th><th role="columnheader" scope="col">Batch</th><th role="columnheader" scope="col">Định dạng</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Số chứng từ</th><th role="columnheader" scope="col">SHA-256</th><th role="columnheader" scope="col"></th></tr></thead>
-          <tbody role="rowgroup">{visibleJobs.map((job) => <tr role="row" key={job.id}><td role="cell" data-label="Export ID">{job.id}</td><td role="cell" data-label="Batch">{job.batch_id}</td><td role="cell" data-label="Định dạng">{job.format}</td>
-            <td role="cell" data-label="Trạng thái">{job.status}</td><td role="cell" data-label="Số chứng từ">{job.document_ids?.length || 0}</td><td role="cell" data-label="SHA-256"><code>{job.checksum || "—"}</code></td>
+          <tbody role="rowgroup">{jobsPager.items.map((job) => <tr role="row" key={job.id}><td role="cell" data-label="Export ID"><ExpandableText>{job.id}</ExpandableText></td><td role="cell" data-label="Batch"><ExpandableText>{job.batch_id}</ExpandableText></td><td role="cell" data-label="Định dạng">{job.format}</td>
+            <td role="cell" data-label="Trạng thái">{job.status}</td><td role="cell" data-label="Số chứng từ">{job.document_ids?.length || 0}</td><td role="cell" data-label="SHA-256"><code><ExpandableText>{job.checksum || "—"}</ExpandableText></code></td>
             <td role="cell" data-label="Thao tác">{job.status === "completed" && <button className="secondary" type="button" onClick={() => download(job)}>Tải xuống</button>}</td>
           </tr>)}</tbody></table></div>}
+      {!loadingJobs && <TablePagination total={jobsPager.total} offset={jobsPager.offset} limit={jobsPager.limit}
+        onPageChange={jobsPager.setOffset} onPageSizeChange={jobsPager.setLimit} />}
     </div>
   </section>;
 }
