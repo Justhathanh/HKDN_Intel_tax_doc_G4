@@ -369,7 +369,7 @@ def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
         result = client.post(f"{api_url}/exports", data=payload, headers=requester)
         assert result.status == 201, result.text()
         download = f"{api_url}/exports/{result.json()['id']}/download"
-        assert client.get(download, headers=auth("admin")).status == 404
+        assert client.get(download, headers=auth("admin")).status == 200
         response = client.get(download, headers=requester)
         assert response.status == 200
         data = response.json()
@@ -377,7 +377,7 @@ def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
         record, = data["documents"]
         assert record["fields"]["buyer_name"] == corrected
         assert record["approval_status"] == "APPROVED"
-        print("[API] Manager approved, Admin download 404, Requester export 200")
+        print("[API] Manager approved, Admin and Requester export download 200")
     finally:
         reviewer.close()
 

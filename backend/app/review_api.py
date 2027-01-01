@@ -726,7 +726,7 @@ def list_queue(queue: QueueName, client_id: str | None = None, engagement_id: st
     NEEDS_RESUBMISSION là danh sách trả về Requester (theo `review_status`), không phải queue của Reviewer.
     """
     # Lọc theo khách hàng / lô mà người gọi không được xem -> 404, giống như ID không tồn tại
-    if client_id and client_id not in client_ids_with_access(user):
+    if client_id and not user.is_admin and client_id not in client_ids_with_access(user):
         raise ApiError("not_found")
     if batch_id:
         batch_for(db, user, batch_id)

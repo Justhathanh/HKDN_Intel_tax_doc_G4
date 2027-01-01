@@ -33,7 +33,7 @@ export default function Dashboard() {
             <div className="stat-label">{item.label}</div>
             <div className="stat-value">—</div>
             <div className="stat-note">
-              Chờ dữ liệu Backend
+              Chưa có dữ liệu
             </div>
           </div>
         ))}
@@ -98,7 +98,7 @@ export default function Dashboard() {
             <tbody>
               <tr>
                 <td colSpan="4" className="dashboard-empty">
-                  Chưa có dữ liệu hoạt động từ Backend.
+                  Chưa có dữ liệu hoạt động.
                 </td>
               </tr>
             </tbody>

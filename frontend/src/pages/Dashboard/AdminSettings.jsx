@@ -1,5 +1,8 @@
 ﻿import React, { useEffect, useState } from "react";
 import { apiRequest } from "../../services/api";
+import TablePagination, { useTablePagination } from "../../components/TablePagination";
+import { useConfirm } from "../../components/ConfirmationProvider";
+import ExpandableText from "../../components/ExpandableText";
 
 const LABELS = {
   max_attempts: "So lan thu xu ly toi da",
@@ -11,6 +14,7 @@ const LABELS = {
 };
 
 export default function AdminSettings() {
+  const confirmAction = useConfirm();
   const [data, setData] = useState(null);
   const [audit, setAudit] = useState([]);
   const [values, setValues] = useState({});
@@ -18,6 +22,7 @@ export default function AdminSettings() {
   const [saving, setSaving] = useState(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const auditPager = useTablePagination(audit, audit.length);
 
   async function load() {
     setLoading(true);
@@ -71,7 +76,12 @@ export default function AdminSettings() {
       return;
     }
 
-    if (!window.confirm("Confirm configuration change?")) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận cập nhật cấu hình",
+      message: `Lưu giá trị ${raw} cho cấu hình "${LABELS[item.key] || item.key}"?`,
+      confirmText: "Lưu cấu hình",
+    });
+    if (!confirmed) return;
 
     setSaving(item.key);
 
@@ -142,13 +152,14 @@ export default function AdminSettings() {
                   return (
                     <tr key={item.key}>
                       <td>
-                        <strong>{LABELS[item.key] || item.key}</strong>
+                        <strong>{LABELS[item.key] || item.key}{editable && <span className="required-marker"> (*)</span>}</strong>
                         <div><small>{item.key}</small></div>
                       </td>
 
                       <td>
                         <input
                           type="number"
+                          required={editable}
                           min={item.min}
                           max={item.max}
                           step={item.type === "integer" ? 1 : "any"}
@@ -210,22 +221,24 @@ export default function AdminSettings() {
                 </thead>
 
                 <tbody>
-                  {audit.map(item => (
+                  {auditPager.items.map(item => (
                     <tr key={item.correlation_id}>
-                      <td>{item.key}</td>
-                      <td>{String(item.old_value)}</td>
-                      <td>{String(item.new_value)}</td>
-                      <td>{item.actor}</td>
+                      <td><ExpandableText>{item.key}</ExpandableText></td>
+                      <td><ExpandableText>{String(item.old_value)}</ExpandableText></td>
+                      <td><ExpandableText>{String(item.new_value)}</ExpandableText></td>
+                      <td><ExpandableText>{item.actor}</ExpandableText></td>
                       <td>
                         {new Date(item.created_at).toLocaleString()}
                       </td>
-                      <td>{item.correlation_id}</td>
+                      <td><ExpandableText>{item.correlation_id}</ExpandableText></td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+          {audit.length > 0 && <TablePagination total={auditPager.total} offset={auditPager.offset} limit={auditPager.limit}
+            onPageChange={auditPager.setOffset} onPageSizeChange={auditPager.setLimit} disabled={loading || saving !== null} />}
         </>
       )}
     </section>

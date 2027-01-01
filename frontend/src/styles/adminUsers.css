@@ -16,6 +16,11 @@
   min-width: 0;
 }
 .g107-admin .g107-form button { align-self: end; }
+.g107-admin .g107-initial-role-heading {
+  grid-column: 1 / -1;
+  margin: 2px 0 -4px;
+  font-size: 14px;
+}
 .g107-admin .g107-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -24,3 +29,51 @@
 }
 .g107-admin .thtax-table td { overflow-wrap: anywhere; }
 .g107-admin .scroll { overflow-x: auto; }
+.g107-role-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 150px;
+}
+.g107-role-edit select { width: 100%; }
+.g107-detail-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, .62);
+}
+.g107-detail-modal {
+  width: min(1050px, 96vw);
+  max-height: 94vh;
+  overflow: auto;
+  padding: 24px;
+  border: 1px solid var(--border-color, #e2e8f0);
+  border-radius: 14px;
+  background: var(--surface, #fff);
+  box-shadow: 0 22px 65px #0f172a40;
+}
+.g107-detail-header {
+  position: sticky;
+  top: -24px;
+  z-index: 2;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin: -24px -24px 20px;
+  padding: 24px;
+  border-bottom: 1px solid var(--border-color, #e2e8f0);
+  background: var(--surface, #fff);
+}
+.g107-detail-header h2 { margin: 0 0 6px; }
+.g107-detail-header p { margin: 0; }
+.g107-detail-modal > h3 { margin-top: 20px; }
+@media (max-width: 600px) {
+  .g107-detail-backdrop { padding: 6px; }
+  .g107-detail-modal { width: calc(100vw - 12px); max-height: calc(100vh - 12px); padding: 16px; }
+  .g107-detail-header { top: -16px; margin: -16px -16px 16px; padding: 16px; }
+  .g107-detail-header button { flex-shrink: 0; }
+}

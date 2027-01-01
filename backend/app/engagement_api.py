@@ -29,6 +29,7 @@ from .authz import (
 from .db import get_db
 from .errors import ApiError
 from .models import Client, Engagement, UserEngagementRole
+from .system_audit import notify_active_admins
 
 router = APIRouter(tags=["engagements"])
 
@@ -182,6 +183,13 @@ def create_engagement(client_id: str, body: EngagementCreateIn, response: Respon
                   data={"user_id": user.name, "engagement_id": code, "role": "engagement_manager",
                         "active": True, "reason": "engagement_creator"})
         user.engagement_roles.setdefault((client_id, code), set()).add("engagement_manager")
+    client = db.get(Client, client_id)
+    notify_active_admins(
+        db,
+        notification_type="engagement_created",
+        title="Đã tạo hồ sơ dịch vụ",
+        message=f"Đã tạo Engagement {code} cho khách hàng {client.name}.",
+    )
     db.commit()
     log_audit(action="engagement_created", outcome="success", entity_type="engagement",
               entity_id=audit["entity_id"], correlation_id=correlation_id)
@@ -219,6 +227,12 @@ def update_engagement(client_id: str, engagement_id: str, body: EngagementUpdate
     engagement.updated_by, engagement.updated_at = user.name, _now()
     # Chỉ ghi tên trường đã đổi, không ghi nội dung (mô tả có thể chứa thông tin khách hàng).
     correlation_id = add_audit(db, **audit, data={"engagement_id": engagement_id, "fields": sorted(after)})
+    notify_active_admins(
+        db,
+        notification_type="engagement_updated",
+        title="Đã cập nhật hồ sơ dịch vụ",
+        message=f"Đã cập nhật Engagement {engagement_id}.",
+    )
     db.commit()
     log_audit(action=action, outcome="success", entity_type="engagement", entity_id=audit["entity_id"],
               correlation_id=correlation_id)
@@ -242,6 +256,12 @@ def close_engagement(client_id: str, engagement_id: str, body: EngagementCloseIn
     engagement.close_reason = body.reason.strip()
     engagement.updated_by, engagement.updated_at = user.name, now
     correlation_id = add_audit(db, **audit, data={"engagement_id": engagement_id, "from": ACTIVE, "to": CLOSED})
+    notify_active_admins(
+        db,
+        notification_type="engagement_closed",
+        title="Đã đóng hồ sơ dịch vụ",
+        message=f"Đã đóng Engagement {engagement_id}.",
+    )
     db.commit()
     log_audit(action=action, outcome="success", entity_type="engagement", entity_id=audit["entity_id"],
               correlation_id=correlation_id)

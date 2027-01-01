@@ -7,8 +7,7 @@ Ma trận quyền theo PO (Mạnh Hùng, 06/12):
 - engagement_manager: quản lý hồ sơ, retry thủ công, duyệt / trả hồ sơ đã review (G4T-33) trong engagement được
   giao; không duyệt hồ sơ do chính mình gửi hoặc review; export hồ sơ đã duyệt (G4T-60); tạo engagement mới
   cho khách hàng được giao, sửa / đóng engagement mình quản lý (G4T-106).
-- administrator (cấp hệ thống): quản lý khách hàng, engagement, phân quyền. KHÔNG mặc nhiên xem nội dung
-  chứng từ; muốn xem phải được cấp role trong engagement.
+- administrator: quyền superuser trên mọi khách hàng, engagement, trang và thao tác nghiệp vụ.
 
 Nguyên tắc:
 - Phạm vi lấy từ CHÍNH tài nguyên trong database, không từ giá trị người gọi gửi.
@@ -21,12 +20,12 @@ Nguyên tắc:
 """
 from typing import TypeVar
 
-from sqlalchemy import and_, false, or_, select
+from sqlalchemy import and_, false, or_, select, true
 from sqlalchemy.orm import Session
 
 from .auth import User
 from .errors import ApiError
-from .models import Batch, Client, Document, ProcessingJob, Submission
+from .models import Batch, Client, Document, Engagement, ProcessingJob, Submission
 
 T = TypeVar("T")
 
@@ -56,12 +55,24 @@ ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "engagement_manager": frozenset({DOCUMENT_READ, JOB_RETRY, DOCUMENT_APPROVE, EXPORT_CREATE, ENGAGEMENT_LIFECYCLE}),
 }
 SYSTEM_PERMISSIONS: dict[str, frozenset[str]] = {
-    "administrator": frozenset({CLIENT_CREATE, CLIENT_LIST_ALL, ENTITY_MANAGE, ENGAGEMENT_MANAGE, ROLE_GRANT, USER_MANAGE}),
+    "administrator": frozenset(
+        {CLIENT_CREATE, CLIENT_LIST_ALL, ENTITY_MANAGE, ENGAGEMENT_MANAGE, ROLE_GRANT, USER_MANAGE}
+        | set().union(*ROLE_PERMISSIONS.values())
+    ),
 }
 ENGAGEMENT_ROLES = tuple(ROLE_PERMISSIONS)
+ALL_ENGAGEMENT_PERMISSIONS = set().union(*ROLE_PERMISSIONS.values())
+
+
+def engagement_scopes(db: Session, user: User) -> set[tuple[str, str]]:
+    if user.is_admin:
+        return set(db.execute(select(Engagement.client_id, Engagement.code)).all())
+    return set(user.engagement_roles)
 
 
 def engagement_permissions(user: User, client_id: str, engagement_id: str) -> set[str]:
+    if user.is_admin:
+        return set(ALL_ENGAGEMENT_PERMISSIONS)
     perms: set[str] = set()
     for role in user.engagement_roles.get((client_id, engagement_id), ()):
         perms |= ROLE_PERMISSIONS.get(role, frozenset())
@@ -163,6 +174,8 @@ def visible_documents_condition(user: User):
 
     Dùng để lọc danh sách TRƯỚC khi đếm `total` và phân trang.
     """
+    if user.is_admin:
+        return true()
     clauses = []
     for (client_id, engagement_id) in user.engagement_roles:
         perms = engagement_permissions(user, client_id, engagement_id)

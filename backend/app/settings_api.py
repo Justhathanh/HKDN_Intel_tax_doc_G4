@@ -10,6 +10,7 @@ from .auth import User, current_user
 from .authz import require_system, CLIENT_LIST_ALL
 from .db import get_db
 from .audit import log_audit
+from .system_audit import notify_active_admins
 from .system_settings import (
     SystemSetting,
     SystemSettingAuditLog,
@@ -155,6 +156,12 @@ def update_setting(
         correlation_id=cid,
         created_at=timestamp,
     ))
+    notify_active_admins(
+        db,
+        notification_type="system_setting_updated",
+        title="Đã cập nhật cài đặt hệ thống",
+        message=f"Cài đặt {key} đã được cập nhật.",
+    )
 
     db.commit()
 

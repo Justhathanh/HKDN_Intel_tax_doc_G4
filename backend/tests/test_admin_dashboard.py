@@ -45,12 +45,12 @@ def test_g4t108_non_admin_dashboard_denied(api, world, user):
 
 
 @pytest.mark.parametrize("suffix", ["", "/original", "/extraction", "/review"])
-def test_g4t108_admin_document_content_denied(api, world, suffix):
+def test_admin_document_content_available_across_roles(api, world, suffix):
     doc_id = world["doc_req_a"]
     path = f"/documents/{doc_id}{suffix}"
 
     allowed = api.get(path, headers=bearer("rev-a"))
     assert allowed.status_code == 200
 
-    denied = api.get(path, headers=bearer(ADMIN))
-    assert denied.status_code in (403, 404)
+    available = api.get(path, headers=bearer(ADMIN))
+    assert available.status_code == 200, available.text

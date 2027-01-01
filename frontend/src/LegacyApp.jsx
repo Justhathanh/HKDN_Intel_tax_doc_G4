@@ -622,25 +622,23 @@ function App() {
               <h3>Trạng thái xử lý nền</h3>
 
               <p className="note">
-                Backend chưa cung cấp API để lấy trạng
-                thái ProcessingJob cho tài liệu này.
+                Chưa có thông tin trạng thái xử lý cho tài liệu này.
               </p>
 
               <h3>Kết quả OCR</h3>
 
               <p className="note">
-                Chưa có dữ liệu OCR từ API Backend.
+                Chưa có dữ liệu OCR.
                 Nội dung văn bản theo từng trang sẽ
-                được hiển thị tại đây khi API hỗ trợ.
+                được hiển thị tại đây khi có kết quả.
               </p>
 
               <h3>Kết quả phân loại</h3>
 
               <p className="note">
-                Chưa có dữ liệu phân loại từ API Backend.
+                Chưa có dữ liệu phân loại.
                 Loại tài liệu, độ tin cậy và lý do
-                phân loại sẽ được hiển thị khi API
-                cung cấp các trường tương ứng.
+                phân loại sẽ được hiển thị khi có kết quả.
               </p>
             </section>
           )}
