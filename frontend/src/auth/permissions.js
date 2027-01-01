@@ -6,10 +6,10 @@ export const roleLabels = {
 };
 
 export const roleMenus = {
-  administrator: ["clients", "engagements", "permissions"],
-  requester: ["clients", "upload", "documents", "jobs", "exports"],
-  reviewer: ["clients", "documents", "review", "jobs"],
-  engagement_manager: ["clients", "documents", "jobs", "engagements", "approval", "exports"],
+  administrator: ["clients", "upload", "documents", "jobs", "review", "approval", "exports", "engagements", "permissions", "tax-intelligence", "trash"],
+  requester: ["clients", "upload", "documents", "jobs", "exports", "tax-intelligence", "trash"],
+  reviewer: ["clients", "documents", "review", "jobs", "tax-intelligence", "trash"],
+  engagement_manager: ["clients", "documents", "jobs", "engagements", "approval", "exports", "tax-intelligence", "trash"],
 };
 
 export const pages = {
@@ -22,4 +22,6 @@ export const pages = {
   exports: "Xuất dữ liệu",
   engagements: "Engagement",
   permissions: "Tài khoản & phân quyền",
+  "tax-intelligence": "Đối soát & bằng chứng",
+  trash: "Thùng rác",
 };

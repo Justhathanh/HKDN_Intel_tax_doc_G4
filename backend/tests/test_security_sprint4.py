@@ -30,11 +30,13 @@ def test_access_search_and_download_tenant_scope(api, world):
     w = world
     doc = w["doc_req_a"]
     download = f"/documents/{doc}/original"
-    for outsider in ("req-a2", "rev-a-e2", "mgr-b", ADMIN):
+    for outsider in ("req-a2", "rev-a-e2", "mgr-b"):
         assert api.get(download, headers=bearer(outsider)).status_code == 404
         assert api.get(f"/documents/{doc}/integrity", headers=bearer(outsider)).status_code == 404
         result = api.get("/documents", headers=bearer(outsider))
         assert doc not in {r["document_id"] for r in result.json()}
+    assert api.get(download, headers=bearer(ADMIN)).status_code == 200
+    assert api.get(f"/documents/{doc}/integrity", headers=bearer(ADMIN)).status_code == 200
     own = api.get(download, headers=bearer("req-a"))
     assert own.status_code == 200 and own.content == invoice(INVOICE_1)
     assert own.headers["content-disposition"].startswith("attachment")

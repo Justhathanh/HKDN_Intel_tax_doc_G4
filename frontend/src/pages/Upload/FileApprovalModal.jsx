@@ -2,6 +2,8 @@ import { resolveStatusLabel } from "../../constants/statusLabels.js";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
 import pdfWorkerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import React, { useEffect, useRef, useState } from "react";
+import { useConfirm } from "../../components/ConfirmationProvider";
+import ExpandableText from "../../components/ExpandableText";
 import {
   resolveValidationLabel,
   resolveValidationStatus,
@@ -198,6 +200,7 @@ function OriginalPreview({ document }) {
 export default function FileApprovalModal({
   batchId, initialDocumentId, initialSubmissionId, me, onClose, onChanged, onSupplement,
 }) {
+  const confirmAction = useConfirm();
   const dialogRef = useRef(null);
   const [manifest, setManifest] = useState(null);
   const [batch, setBatch] = useState(null);
@@ -359,10 +362,16 @@ export default function FileApprovalModal({
 
   async function deleteRejected(item) {
     if (!scope || item.outcome !== "rejected" || item.document_id || item.uploaded_by !== me?.user_id || busy) return;
+    const confirmed = await confirmAction({
+      title: "Xác nhận chuyển vào thùng rác",
+      message: `Chuyển tệp ${item.file_name} đang bị từ chối kỹ thuật vào thùng rác?`,
+      confirmText: "Chuyển vào thùng rác",
+    });
+    if (!confirmed) return;
     setBusy(true); setError(""); setNotice("");
     try {
       await deleteRejectedSubmission(item.submission_id);
-      setNotice("Đã xóa upload bị từ chối kỹ thuật.");
+      setNotice("Đã chuyển upload bị từ chối kỹ thuật vào thùng rác.");
       setSelected("");
       setRevision((value) => value + 1);
       onChanged?.();
@@ -380,6 +389,12 @@ export default function FileApprovalModal({
       busy
     ) return;
 
+    const confirmed = await confirmAction({
+      title: "Xác nhận khôi phục quyết định",
+      message: `Khôi phục quyết định phân loại cho ${row.file_name}?`,
+      confirmText: "Khôi phục",
+    });
+    if (!confirmed) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -399,6 +414,13 @@ export default function FileApprovalModal({
   async function submit(event) {
     event.preventDefault();
     if (!canTriage) return;
+    const actionName = decision === "ACCEPT" ? "xác nhận tiếp nhận" : "đánh dấu không liên quan";
+    const confirmed = await confirmAction({
+      title: "Xác nhận phân loại chứng từ",
+      message: `Bạn có muốn ${actionName} ${selectedRows.length} chứng từ đã chọn không?`,
+      confirmText: "Lưu quyết định",
+    });
+    if (!confirmed) return;
     setBusy(true); setNotice(""); setError("");
     let saved = 0;
     const failures = [];
@@ -537,8 +559,8 @@ export default function FileApprovalModal({
                   <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Trường dữ liệu</th><th role="columnheader" scope="col">Giá trị trích xuất</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Độ tin cậy</th></tr></thead>
                   <tbody role="rowgroup">{detail.fields.map((field) => (
                     <tr role="row" key={field.id}>
-                      <td role="cell" data-label="Trường dữ liệu"><code title={field.field_name}>{resolveFieldLabel(field.field_name)}</code></td>
-                      <td role="cell" data-label="Giá trị trích xuất" className="g97-wrap">{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</td>
+                      <td role="cell" data-label="Trường dữ liệu"><code title={field.field_name}><ExpandableText>{resolveFieldLabel(field.field_name)}</ExpandableText></code></td>
+                      <td role="cell" data-label="Giá trị trích xuất" className="g97-wrap"><ExpandableText>{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</ExpandableText></td>
                       <td role="cell" data-label="Trạng thái">{label(field.field_status)}</td>
                       <td role="cell" data-label="Độ tin cậy">{field.confidence == null ? "—" : (field.confidence * 100).toFixed(1) + "%"}</td>
                     </tr>
@@ -596,8 +618,8 @@ export default function FileApprovalModal({
             )}
             {jobs.filter((job) => job.error).map((job, index) =>
               <p key={job.job_id || job.id || index} className="g97-error">
-                {job.error.code}: {job.error.message}</p>)}
-            {returnNote && <p className="g97-warn">Lý do trả chứng từ: {returnNote}</p>}
+                <ExpandableText>{job.error.code}: {job.error.message}</ExpandableText></p>)}
+            {returnNote && <p className="g97-warn">Lý do trả chứng từ: <ExpandableText>{returnNote}</ExpandableText></p>}
             {scope && owned && detail?.review_status === "NEEDS_RESUBMISSION" && onSupplement && (
               <button type="button" className="secondary" disabled={busy || loading}
                 onClick={() => onSupplement(batch)}>Gửi chứng từ bổ sung vào batch này</button>
@@ -611,8 +633,8 @@ export default function FileApprovalModal({
             {canOpenTriage && (
               <form onSubmit={submit} className="g97-form">
                 <p>Đã chọn {selectedDocuments.length} chứng từ hợp lệ. Chọn checkbox ở danh sách bên trái để áp dụng hàng loạt.</p>
-                <label>Quyết định tiếp nhận
-                  <select value={decision} onChange={(e) => { setDecision(e.target.value); setFieldIssues({}); setReason(""); }}>
+                <label><span>Quyết định tiếp nhận<span className="required-marker"> (*)</span></span>
+                  <select value={decision} required onChange={(e) => { setDecision(e.target.value); setFieldIssues({}); setReason(""); }}>
                     {TRIAGE_OPTIONS.map(([key, name]) => (
                       <option key={key} value={key}
                         disabled={key === "ACCEPT" && !canAcceptSelected}>
@@ -644,11 +666,12 @@ export default function FileApprovalModal({
                             <code title={field.field_name}>{resolveFieldLabel(field.field_name)}</code>
                             </label>
                             {Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name) && (
-                              <input value={fieldIssues[field.field_name]} maxLength={500}
+                              <label><span>Lý do sai của {field.field_name}<span className="required-marker"> (*)</span></span>
+                              <input value={fieldIssues[field.field_name]} maxLength={500} required
                                 placeholder="Lý do sai của trường này"
                                 onChange={(event) => setFieldIssues((current) => ({
                                   ...current, [field.field_name]: event.target.value,
-                                }))} />
+                                }))} /></label>
                             )}
                           </div>
                         ))}
@@ -656,7 +679,7 @@ export default function FileApprovalModal({
                     )}
                   </>
                 ) : (
-                  <label>Lý do {decision !== "ACCEPT" ? "(bắt buộc)" : "(không bắt buộc)"}
+                  <label><span>Lý do{decision !== "ACCEPT" && <span className="required-marker"> (*)</span>} {decision !== "ACCEPT" ? "(bắt buộc)" : "(không bắt buộc)"}</span>
                     <textarea rows={3} maxLength={1000} required={decision !== "ACCEPT"}
                       value={reason} onChange={(e) => setReason(e.target.value)} />
                   </label>

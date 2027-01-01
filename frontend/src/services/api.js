@@ -28,10 +28,18 @@ export async function apiRequest(path, options = {}) {
   try {
     response = await fetch(`${API_BASE}${path}`, { ...options, headers });
   } catch {
-    throw new ApiError("Không thể kết nối Backend. Hãy kiểm tra API và Docker.", 0, "network_error");
+    throw new ApiError("Không thể kết nối với dịch vụ. Hãy kiểm tra kết nối mạng và thử lại.", 0, "network_error");
   }
 
-  if (response.status === 204) return null;
+  const method = (options.method || "GET").toUpperCase();
+  const isSuccessfulMutation = !["GET", "HEAD", "OPTIONS"].includes(method)
+    && path !== "/admin/notifications/read-all";
+  if (response.status === 204) {
+    if (isSuccessfulMutation && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("app:mutation-success"));
+    }
+    return null;
+  }
   const contentType = response.headers.get("content-type") || "";
   const payload = contentType.includes("application/json")
     ? await response.json()
@@ -40,12 +48,15 @@ export async function apiRequest(path, options = {}) {
   if (!response.ok) {
     if (response.status === 401) clearSession();
     const message = typeof payload === "object" && payload
-      ? (payload.message || payload.detail || payload.error_code || "Backend trả về lỗi.")
-      : (payload || "Backend trả về lỗi.");
+      ? (payload.message || payload.detail || payload.error_code || "Hệ thống trả về lỗi.")
+      : (payload || "Hệ thống trả về lỗi.");
     const code = typeof payload === "object" && payload
       ? (payload.error_code || "api_error")
       : "api_error";
     throw new ApiError(message, response.status, code, payload);
+  }
+  if (isSuccessfulMutation && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("app:mutation-success"));
   }
   return payload;
 }

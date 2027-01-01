@@ -30,7 +30,7 @@ from . import review
 from .approval_api import _batch_documents, _exception_reason
 from .audit import add_audit, log_audit, reject_with_audit
 from .auth import User, current_user
-from .authz import DOCUMENT_READ, EXPORT_CREATE, batch_for, engagement_permissions
+from .authz import DOCUMENT_READ, EXPORT_CREATE, batch_for, engagement_permissions, engagement_scopes
 from .db import get_db
 from .domain_models import ApprovalRecord, ExportJob
 from .errors import ApiError
@@ -200,7 +200,7 @@ def list_exports(batch_id: str | None = None, limit: int = Query(50, ge=1, le=20
                  user: User = Depends(current_user)):
     """Lịch sử Export Job theo đúng Engagement; Requester chỉ xem job do mình tạo."""
     clauses = []
-    for (client_id, engagement_id), _roles in user.engagement_roles.items():
+    for client_id, engagement_id in engagement_scopes(db, user):
         perms = engagement_permissions(user, client_id, engagement_id)
         if EXPORT_CREATE not in perms:
             continue
