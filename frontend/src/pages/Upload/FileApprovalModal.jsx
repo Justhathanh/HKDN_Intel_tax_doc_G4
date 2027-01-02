@@ -7,6 +7,7 @@ import ExpandableText from "../../components/ExpandableText";
 import {
   resolveValidationLabel,
   resolveValidationStatus,
+  describeValidationDetails,
 } from "../../constants/validationLabels.js";
 import {
   TRIAGE_OPTIONS, getBatchInspection, getInspectionState,
@@ -21,7 +22,7 @@ import {
   shouldPollInspection,
 } from "./inspectionEligibility.js";
 import { prepareOriginalPreview } from "./originalPreview.js";
-import { resolveFieldLabel } from "../../constants/fieldLabels.js";
+import { resolveFieldLabel, resolveDocumentFieldLabel, isApplicableDocumentField } from "../../constants/fieldLabels.js";
 
 
 const label = resolveStatusLabel;
@@ -510,7 +511,7 @@ export default function FileApprovalModal({
                   {state?.triage_decision && <small>Đã quyết định: {label(state.triage_decision)} · không thể chọn lại</small>}
                   {!state?.unavailable && state?.document_type === "unknown" &&
                     <small>Chưa xác định loại chứng từ — có thể chọn Không liên quan / Yêu cầu bổ sung, hoặc Engagement Manager chạy phân loại lại.</small>}
-                  {!state?.unavailable && !["succeeded", "needs_review"].includes(state?.extraction_status) &&
+                  {!state?.unavailable && !["failed", "rejected", "quarantined"].includes(state?.status) && !["succeeded", "needs_review", "failed"].includes(state?.extraction_status) &&
                     <small>Đang chờ trích xuất hoàn tất — chưa thể quyết định</small>}
                   {state?.extraction_status === "needs_review" && state?.document_type !== "unknown" &&
                     <small>Đã có dữ liệu nhưng cần kiểm tra; chỉ được chọn quyết định ngoại lệ, chưa thể Sẵn sàng tiếp nhận.</small>}
@@ -557,9 +558,9 @@ export default function FileApprovalModal({
                 <h4>Dữ liệu trích xuất</h4>
                 <table className="ux-card-table" role="table">
                   <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Trường dữ liệu</th><th role="columnheader" scope="col">Giá trị trích xuất</th><th role="columnheader" scope="col">Trạng thái</th><th role="columnheader" scope="col">Độ tin cậy</th></tr></thead>
-                  <tbody role="rowgroup">{detail.fields.map((field) => (
+                  <tbody role="rowgroup">{detail.fields.filter(isApplicableDocumentField).map((field) => (
                     <tr role="row" key={field.id}>
-                      <td role="cell" data-label="Trường dữ liệu"><code title={field.field_name}><ExpandableText>{resolveFieldLabel(field.field_name)}</ExpandableText></code></td>
+                      <td role="cell" data-label="Trường dữ liệu"><code title={field.field_name}><ExpandableText>{resolveDocumentFieldLabel(field.field_name, detail?.document_type)}</ExpandableText></code></td>
                       <td role="cell" data-label="Giá trị trích xuất" className="g97-wrap"><ExpandableText>{field.effective_value ?? field.normalized_value ?? field.raw_value ?? "—"}</ExpandableText></td>
                       <td role="cell" data-label="Trạng thái">{label(field.field_status)}</td>
                       <td role="cell" data-label="Độ tin cậy">{field.confidence == null ? "—" : (field.confidence * 100).toFixed(1) + "%"}</td>
@@ -598,6 +599,7 @@ export default function FileApprovalModal({
                           </strong>
                           {" — "}
                           {item.message || resolveValidationStatus(item.status)}
+                          {describeValidationDetails(item) && <span> - {describeValidationDetails(item)}</span>}
                           {item.details?.expected_value && (
                             <span> · Giá trị mong đợi: {item.details.expected_value}</span>
                             )}
@@ -611,9 +613,7 @@ export default function FileApprovalModal({
             )}
             {detail?.document_verdict === "not_checked" && (
               <p className="g97-warn">
-                Kiểm tra toàn chứng từ chưa được triển khai cho PDF/ảnh trong Sprint 4.
-                Đây không phải lỗi validation; hệ thống vẫn kiểm tra các trường đã trích xuất
-                và chuyển Reviewer đối chiếu bản gốc nếu không còn lỗi/cảnh báo khác.
+                Chưa đủ dữ liệu để kiểm tra toàn chứng từ. Vui lòng đối chiếu các trường đã trích xuất với bản gốc.
               </p>
             )}
             {jobs.filter((job) => job.error).map((job, index) =>
@@ -653,7 +653,7 @@ export default function FileApprovalModal({
                       <p className="g97-warn">Để đánh dấu sai dữ liệu, chỉ chọn một hóa đơn đang mở ở khung chi tiết.</p>
                     ) : (
                       <div className="g97-field-issues">
-                        {(detail?.fields || []).filter((field) => field.field_name !== "page_text").map((field) => (
+                        {(detail?.fields || []).filter((field) => field.field_name !== "page_text" && isApplicableDocumentField(field)).map((field) => (
                           <div className="g97-field-issue" key={field.id}>
                             <label>
                               <input type="checkbox" checked={Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name)}
@@ -663,7 +663,7 @@ export default function FileApprovalModal({
                                   else delete next[field.field_name];
                                   return next;
                                 })} />
-                            <code title={field.field_name}>{resolveFieldLabel(field.field_name)}</code>
+                            <code title={field.field_name}>{resolveDocumentFieldLabel(field.field_name, detail?.document_type)}</code>
                             </label>
                             {Object.prototype.hasOwnProperty.call(fieldIssues, field.field_name) && (
                               <label><span>Lý do sai của {field.field_name}<span className="required-marker"> (*)</span></span>

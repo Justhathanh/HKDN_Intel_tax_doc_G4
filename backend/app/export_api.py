@@ -34,6 +34,7 @@ from .authz import DOCUMENT_READ, EXPORT_CREATE, batch_for, engagement_permissio
 from .db import get_db
 from .domain_models import ApprovalRecord, ExportJob
 from .errors import ApiError
+from . import google_oauth
 from .google_sheets import DEFAULT_DATA_TAB, DEFAULT_PAGE_TEXT_TAB, _is_mock_mode, export_to_google_sheets
 from .models import Batch, Document, Submission
 from .review_api import _iso
@@ -284,6 +285,8 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
     if batch.entity_id is None:
         raise ApiError("no_tax_entity")
     included, excluded = _select_documents(db, batch, user, body)
+    oauth_active = body.format == "google_sheets" and not _is_mock_mode() and google_oauth.configured()
+    google_subject = None
     if body.format == "google_sheets":
         if not body.sheet_name.strip() or body.sheet_name == DEFAULT_PAGE_TEXT_TAB or re.search(r"[\[\]:*?/\\]", body.sheet_name):
             raise ApiError("invalid_sheet_name")
@@ -301,6 +304,13 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
             expected_mode = "mock" if _is_mock_mode() else "live"
             if (targets[0].manifest or {}).get("mode") != expected_mode:
                 raise ApiError("google_sheets_not_configured")
+            destination_subject = (targets[0].manifest or {}).get("google_subject")
+            if oauth_active:
+                google_subject = google_oauth.connection_subject(db, user)
+                if destination_subject != google_subject:
+                    _deny(db, ApiError("not_found"), batch, user)
+            elif destination_subject:
+                _deny(db, ApiError("not_found"), batch, user)
 
     job = ExportJob(client_id=batch.client_id, entity_id=batch.entity_id, export_format=body.format,
                     status="processing", requested_by=user.name, engagement_id=batch.engagement_id,
@@ -322,6 +332,10 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
         clean_rows, page_text_rows = _split_page_text(raw_rows)
         clean_names = sorted({k for r in clean_rows for k in r["fields"].keys()})
         if body.format == "google_sheets":
+            oauth_credentials = None
+            if oauth_active:
+                google_subject = google_oauth.connection_subject(db, user)
+                oauth_credentials = google_oauth.credentials_for(db, user)
             result = export_to_google_sheets(
                 title=f"THTAX-Export-{batch.id}-{job.id[:8]}",
                 meta_columns=META_COLUMNS,
@@ -333,6 +347,7 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
                 page_text_tab=DEFAULT_PAGE_TEXT_TAB,
                 rejected=excluded,
                 user_id=user.name,
+                oauth_credentials=oauth_credentials,
             )
             extra_manifest = {
                 "target_url": result["spreadsheet_url"],
@@ -341,6 +356,7 @@ def create_export(body: ExportIn, db: Session = Depends(get_db), user: User = De
                 "page_text_tab": result["page_text_tab"],
                 "reconciliation": result["reconciliation"],
                 "mode": result["mode"],
+                "google_subject": google_subject,
             }
             job.checksum = hashlib.sha256(
                 json.dumps(result, sort_keys=True, ensure_ascii=False).encode("utf-8")

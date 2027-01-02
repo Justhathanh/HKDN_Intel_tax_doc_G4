@@ -8,6 +8,7 @@ Tuân thủ:
 """
 import io
 import os
+import re
 import shutil
 import time
 import unicodedata
@@ -20,7 +21,7 @@ from .jobs import JobError
 from .ocr_preprocessing import preprocess_image_bytes
 
 OCR_ENGINE_NAME = "tesseract-ocr"
-OCR_ENGINE_VERSION = "0.2.0"
+OCR_ENGINE_VERSION = "0.3.0"
 MIN_OCR_CHARS = 5
 
 
@@ -83,7 +84,7 @@ def _normalize_text(raw: str) -> str:
     return "\n".join(line for line in lines if line).strip()
 
 
-def extract_ocr_with_lines(image: Image.Image) -> tuple[str, float | None, list[tuple[str, float | None]]]:
+def extract_ocr_with_lines(image: Image.Image, *, psm: int | None = None, timeout_override: float | None = None) -> tuple[str, float | None, list[tuple[str, float | None]]]:
     """Chạy Tesseract OCR và tính điểm tin cậy cho cả trang lẫn từng dòng văn bản."""
     try:
         import pytesseract
@@ -93,8 +94,11 @@ def extract_ocr_with_lines(image: Image.Image) -> tuple[str, float | None, list[
 
     lang = os.getenv("OCR_LANG", "vie+eng")
     timeout = float(os.getenv("OCR_TIMEOUT_SECONDS", "30"))
+    if timeout_override is not None:
+        timeout = min(timeout, timeout_override)
+    config = f"--psm {psm}" if psm is not None else ""
     try:
-        data = pytesseract.image_to_data(image, lang=lang, timeout=timeout, output_type=Output.DICT)
+        data = pytesseract.image_to_data(image, lang=lang, timeout=timeout, config=config, output_type=Output.DICT)
     except RuntimeError as exc:
         raise OcrError("ocr_timeout") from exc
     except (TesseractNotFoundError, TesseractError, OSError) as exc:
@@ -141,6 +145,57 @@ def extract_ocr_with_lines(image: Image.Image) -> tuple[str, float | None, list[
     full_text = "\n".join(item[0] for item in line_results)
     avg_conf = round(sum(all_confs) / len(all_confs), 4) if all_confs else None
     return full_text, avg_conf, line_results
+
+
+def _fold_ocr_header(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", text.lower()) if not unicodedata.combining(c)).replace("đ", "d")
+
+
+_HEADER_FORM = re.compile(r"\bmau\s+so\s*[:.]?\s*([0-9][a-z0-9/-]{0,19})\b", re.I)
+_HEADER_NUMBER = re.compile(r"\bso(?:\s+hoa\s+don|\s+hd)?\s*[:.]\s*([0-9]{1,8})(?![0-9/])", re.I)
+
+
+def _header_identifiers(lines):
+    found = {}
+    for raw, confidence in lines:
+        folded = _fold_ocr_header(raw)
+        form = _HEADER_FORM.search(folded)
+        if form:
+            found.setdefault("form", (raw[form.start():form.end()], confidence))
+        for number in _HEADER_NUMBER.finditer(folded):
+            if re.search(r"(?:mau|ma|ho)\s*$", folded[:number.start()]):
+                continue
+            found.setdefault("number", (raw[number.start():number.end()], confidence))
+    return found
+
+
+def missing_invoice_header_fields(lines):
+    heading = _fold_ocr_header(" ".join(line for line, _ in lines[:10]))
+    if not re.search(r"hoa\s+don\s+(?:gia\s+tri\s+gia\s+tang|gtgt|ban\s+hang|dieu\s+chinh|thay\s+the)", heading):
+        return set()
+    return {"form", "number"} - _header_identifiers(lines[:12]).keys()
+
+
+def recover_invoice_header(image: Image.Image, page: OcrPageResult) -> OcrPageResult:
+    """A bounded sparse-text retry only for missing explicit invoice header labels."""
+    missing = missing_invoice_header_fields(page.lines)
+    if not missing:
+        return page
+    try:
+        crop = image.crop((0, 0, image.width, max(1, round(image.height * .27))))
+        _, _, secondary = extract_ocr_with_lines(crop, psm=11, timeout_override=10)
+    except OcrError:
+        return page  # A retry must never discard primary OCR evidence.
+    candidates = _header_identifiers(secondary)
+    recovered = [candidates[key] for key in sorted(missing) if key in candidates and candidates[key][1] is not None and candidates[key][1] >= .60]
+    if recovered:
+        evidence = "\n".join(line for line, _ in recovered)
+        page.lines = recovered + page.lines
+        page.raw_text += "\n" + evidence
+        page.text = "\n".join(line for line, _ in page.lines)
+        page.char_count = sum(not c.isspace() for c in page.text)
+        page.preprocess_metadata = {**(page.preprocess_metadata or {}), "header_ocr_recovered": len(recovered)}
+    return page
 
 
 def default_ocr_backend(image: Image.Image) -> tuple[str, float | None]:
@@ -191,7 +246,7 @@ def run_ocr_on_image_bytes(
             preprocess_metadata=prep.to_metadata(),
             lines=line_entries,
         )
-    return OcrPageResult(
+    result = OcrPageResult(
         page_number=page_number,
         raw_text=raw_text,
         text=text,
@@ -202,6 +257,8 @@ def run_ocr_on_image_bytes(
         preprocess_metadata=prep.to_metadata(),
         lines=line_entries,
     )
+
+    return recover_invoice_header(prep.working_image, result) if backend is default_ocr_backend else result
 
 
 def render_pdf_pages_to_png(pdf_bytes: bytes, page_numbers: list[int], dpi: int = 200) -> dict[int, bytes]:

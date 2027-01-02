@@ -26,6 +26,58 @@ export default function Exports({ me }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [google, setGoogle] = useState(null);
+  const [googleBusy, setGoogleBusy] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("code"), state = params.get("state"), denied = params.get("error");
+    const expected = sessionStorage.getItem("thtax.google_sheets_state");
+    if (code || denied || state) {
+      window.history.replaceState({}, document.title, window.location.pathname);
+      sessionStorage.removeItem("thtax.google_sheets_state");
+      setFormat("google_sheets");
+      if (denied || !code || !expected || state !== expected) {
+        setError("Liên kết Google bị hủy hoặc phiên liên kết không hợp lệ.");
+        return;
+      }
+      setGoogleBusy(true);
+      apiRequest("/google-sheets/callback", {method: "POST", body: JSON.stringify({code, state})})
+        .then(result => { setGoogle(result); setNotice("Đã liên kết Google. Bạn có thể xuất dữ liệu."); })
+        .catch(err => setError(err.message))
+        .finally(() => setGoogleBusy(false));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (format !== "google_sheets" || googleBusy) return;
+    let active = true;
+    apiRequest("/google-sheets/connection").then(result => { if (active) setGoogle(result); })
+      .catch(err => { if (active) setError(err.message); });
+    return () => { active = false; };
+  }, [format, googleBusy]);
+
+  async function connectGoogle() {
+    setGoogleBusy(true); setError("");
+    try {
+      const result = await apiRequest("/google-sheets/connect", {method: "POST"});
+      sessionStorage.setItem("thtax.google_sheets_state", result.state);
+      window.location.assign(result.authorization_url);
+    } catch (err) { setError(err.message); setGoogleBusy(false); }
+  }
+
+  async function disconnectGoogle() {
+    if (!await confirmAction({title: "Ngắt liên kết Google", message: "Ngắt quyền xuất dữ liệu từ THTAX. Bảng đã tạo vẫn nằm trong Google Drive.", confirmText: "Ngắt liên kết"})) return;
+    setGoogleBusy(true); setError("");
+    try {
+      await apiRequest("/google-sheets/connection", {method: "DELETE"});
+      setGoogle(current => ({...current, linked: false, email: null})); setSpreadsheetId("");
+    } catch (err) { setError(err.message); }
+    finally { setGoogleBusy(false); }
+  }
+
+  const googleReady = format !== "google_sheets" || (google && (google.mode === "mock" || google.mode === "service_account" || (google.mode === "oauth" && google.linked)));
+
 
   useEffect(() => {
     let active = true;
@@ -65,7 +117,7 @@ export default function Exports({ me }) {
   }, [submissions, batchStats]);
 
   async function submitExport() {
-    if (!batchId || busy) return;
+    if (!batchId || busy || !googleReady) return;
     const confirmed = await confirmAction({
       title: "Xác nhận tạo Export Job",
       message: `Tạo tệp ${format.toUpperCase()} cho batch đã chọn?`,
@@ -79,7 +131,15 @@ export default function Exports({ me }) {
         : {};
       const job = await createExport(batchId, format, options);
       setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
-      if (job.status !== "completed") throw new Error(job.error_message || "Export chưa hoàn tất.");
+      if (job.status !== "completed") {
+        const messages = {
+          google_sheets_not_configured: "Google Sheets chưa được cấu hình.",
+          google_oauth_not_linked: "Hãy liên kết tài khoản Google trước khi xuất.",
+          google_oauth_reconnect_required: "Phiên Google hết hạn. Hãy bấm Liên kết lại.",
+          google_sheets_reconciliation_failed: "Đối soát Google Sheets không khớp. Kiểm tra bảng trước khi thử lại.",
+        };
+        throw new Error(messages[job.error_message] || job.error_message || "Export chưa hoàn tất.");
+      }
       const extra = job.format === "google_sheets" ? (job.mode === "mock" ? " Chế độ mô phỏng, không ghi Google Sheets thật." : " Đã đồng bộ lên Google Sheets.") : "";
       if (job.format === "google_sheets") setSheetHistory(current => [job, ...current]);
       setNotice(`Đã tạo Export Job. ${job.document_ids?.length || 0} chứng từ được đưa vào tệp.${extra}`);
@@ -115,7 +175,7 @@ export default function Exports({ me }) {
   const selected = batches.find((item) => item.id === batchId);
   const availableSheets = [...new Map([...sheetHistory, ...jobs].filter(job => job.format === "google_sheets" && job.status === "completed" &&
     job.spreadsheet_id && job.client_id === selected?.client_id && job.engagement_id === selected?.engagement_id &&
-    job.requested_by === me?.user_id).map(job => [job.spreadsheet_id, job])).values()];
+    job.requested_by === me?.user_id && (google?.mode === "mock" ? job.mode === "mock" : job.mode === "live")).map(job => [job.spreadsheet_id, job])).values()];
   useEffect(() => { setSpreadsheetId(""); setSheetName("approved_documents"); }, [batchId]);
   return <section className="manager-approval">
     <div className="manager-approval-heading"><div><div className="eyebrow">APPROVED DATA EXPORT</div>
@@ -152,8 +212,20 @@ export default function Exports({ me }) {
             <label>Tên tab<input value={sheetName} disabled={!!spreadsheetId} maxLength={100} onChange={event => setSheetName(event.target.value)} /></label>
           </>}
         </div>
+        {format === "google_sheets" && <div className="notice">
+          {!google ? "Đang kiểm tra kết nối Google..." :
+            google.mode === "unconfigured" ? "Google Sheets chưa được cấu hình OAuth. Hãy liên hệ quản trị viên." :
+            google.mode === "mock" ? "Chế độ mô phỏng: không tạo Google Sheet thật." :
+            google.mode === "service_account" ? "Kết nối bằng tài khoản dịch vụ đã cấu hình." :
+            <>
+              <p>{google.linked ? `Đã liên kết: ${google.email}` : "Liên kết Google để tạo bảng trong Drive của bạn."}</p>
+              <button type="button" className="secondary" disabled={googleBusy} onClick={connectGoogle}>{google.linked ? "Liên kết lại" : "Liên kết Google"}</button>
+              {google.linked && <button type="button" className="secondary" disabled={googleBusy} onClick={disconnectGoogle}>Ngắt liên kết</button>}
+            </>
+          }
+        </div>}
         {selected && <p className="muted">Client: {selected.client_id || "—"} · Engagement: {selected.engagement_id || "—"} · Đã duyệt: {selected.approved}/{selected.total}</p>}
-        <button type="button" disabled={!selected || !selected.approved || busy} onClick={submitExport}>
+        <button type="button" disabled={!selected || !selected.approved || busy || googleBusy || !googleReady} onClick={submitExport}>
           {busy ? "Đang tạo..." : "Tạo Export Job"}
         </button>
       </>}

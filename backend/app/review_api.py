@@ -931,7 +931,7 @@ def correct_field(document_id: str, field_id: str, body: FieldCorrectionIn, db: 
     value = None
     if body.value is not None:
         try:
-            value = normalize_correction(field.field_name, body.value)
+            value = normalize_correction(field.field_name, body.value, document_type=(run.metadata_json or {}).get("document_type"))
         except InvalidValue as bad:
             reject_with_audit(db, ApiError("invalid_field_value", document_id=doc.id,
                                            details={"field_name": bad.field_name, "expected": bad.expected}),

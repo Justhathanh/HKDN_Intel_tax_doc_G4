@@ -105,6 +105,7 @@ export async function loginWithKeycloak(config) {
 }
 
 export async function completeOidcCallback(config) {
+  if (window.location.pathname !== "/") return false;
   const params = new URLSearchParams(window.location.search);
   const error = params.get("error");
   const code = params.get("code");

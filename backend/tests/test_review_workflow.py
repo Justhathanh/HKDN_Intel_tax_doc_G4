@@ -630,3 +630,15 @@ def test_g4t104_unified_verification_queue(api, world):
     assert valid not in queue_ids()
     assert corrected not in queue_ids()
     
+
+
+def test_ocr_needs_review_waits_for_requester_not_processing_error(monkeypatch):
+    from types import SimpleNamespace
+    from app import review, jobs
+    monkeypatch.setattr(review, "latest_job", lambda *_: SimpleNamespace(status=jobs.JobStatus.SUCCEEDED))
+    monkeypatch.setattr(review, "latest_run", lambda *_: SimpleNamespace(status="needs_review"))
+    monkeypatch.setattr(review, "run_fields", lambda *_: [SimpleNamespace(field_name="tax_withheld")])
+    document = SimpleNamespace(id="doc", triage_decision=None)
+    assert review.compute_queue(None, document) == (None, "awaiting_requester_decision")
+    document.triage_decision = review.INVALID
+    assert review.compute_queue(None, document)[0] == review.NEEDS_CORRECTION

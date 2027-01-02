@@ -35,7 +35,7 @@ def _valid_invoice(**override):
     values = {
         "seller_tax_id": "0109988776", "buyer_tax_id": "0108877665", "invoice_number": "0000045",
         "invoice_series": "1C26TNN", "issue_date": "2026-03-15", "net_total": "45000000",
-        "tax_total": "4500000", "gross_total": "49500000",
+        "tax_total": "4500000", "gross_total": "49500000", "buyer_name": "Demo buyer",
     }
     values.update(override)
     return [_field(k, v) if v is not None else _field(k, None, None, "missing") for k, v in values.items()]

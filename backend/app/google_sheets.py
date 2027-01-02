@@ -194,11 +194,16 @@ def _amount(records):
 def export_to_google_sheets(*, title: str, meta_columns: tuple[str, ...], field_names: list[str], rows: list[dict[str, Any]],
                             page_text_rows: list[dict[str, Any]], spreadsheet_id: str | None = None,
                             sheet_name: str = DEFAULT_DATA_TAB, page_text_tab: str = DEFAULT_PAGE_TEXT_TAB,
-                            rejected: list[dict[str, Any]] | None = None, user_id: str | None = None) -> dict[str, Any]:
+                            rejected: list[dict[str, Any]] | None = None, user_id: str | None = None,
+                            oauth_credentials=None) -> dict[str, Any]:
     mock = _is_mock_mode()
     recipient = None
     if mock:
         service = drive = None
+    elif oauth_credentials is not None:
+        from googleapiclient.discovery import build
+        service = build("sheets", "v4", credentials=oauth_credentials, cache_discovery=False)
+        drive = None
     else:
         try:
             recipient = json.loads(os.getenv("GOOGLE_SHEETS_USER_EMAILS_JSON", "{}" )).get(user_id)
@@ -241,7 +246,7 @@ def export_to_google_sheets(*, title: str, meta_columns: tuple[str, ...], field_
                        "total_amount": expected_amount, "written_total_amount": actual_amount,
                        "unknown_amount_count": unknown_amount, "page_text": page_recon,
                        "mismatch": data_recon["mismatch"] or page_recon["mismatch"] or expected_amount != actual_amount or unknown_amount != unknown_actual})
-    if not mock and is_new and not data_recon["mismatch"]:
+    if not mock and oauth_credentials is None and is_new and not data_recon["mismatch"]:
         # Only share with the operator-configured Google identity of the authenticated requester.
         # No public links or user-supplied recipient; grant only after readback succeeds.
         _execute_with_retry(drive.permissions().create(fileId=spreadsheet_id,

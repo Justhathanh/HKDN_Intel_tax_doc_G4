@@ -153,7 +153,7 @@ def _check_issue_date(field: FieldLike, today: date) -> FieldCheck:
                       actual_value=parsed.isoformat())
 
 
-def _check_amount(field: FieldLike) -> FieldCheck:
+def _check_amount(field: FieldLike, *, allow_signed: bool = False) -> FieldCheck:
     try:
         amount = Decimal(field.normalized_value) if field.normalized_value is not None else None
     except InvalidOperation:
@@ -161,7 +161,7 @@ def _check_amount(field: FieldLike) -> FieldCheck:
     if amount is None or not amount.is_finite():
         return FieldCheck(field.field_name, "amount_valid", "failed", "Số tiền không phải số hợp lệ.",
                           expected_value="số, dấu chấm thập phân", actual_value=field.raw_value)
-    if amount < 0:
+    if amount < 0 and not allow_signed:
         return FieldCheck(field.field_name, "amount_non_negative", "failed", "Số tiền âm.",
                           expected_value=">= 0", actual_value=str(amount))
     return FieldCheck(field.field_name, "amount_valid", "passed", "Số tiền hợp lệ.", actual_value=str(amount))
@@ -173,6 +173,22 @@ def _check_confidence(field: FieldLike) -> FieldCheck | None:
         return FieldCheck(field.field_name, "confidence_threshold", "warning",
                           "Độ tin cậy OCR dưới ngưỡng, cần người xem.", actual_value=field.raw_value)
     return None
+
+
+SUPPORTED_VAT_RATES = frozenset({"0", "5", "8", "10", "KCT", "KKKNT"})
+
+
+def _check_vat_rate(field: FieldLike) -> FieldCheck:
+    value = (field.normalized_value or field.raw_value or "").strip().upper().rstrip("%")
+    try:
+        number = Decimal(value.replace(",", "."))
+        if number.is_finite():
+            value = format(number.normalize(), "f")
+    except InvalidOperation:
+        pass
+    if value in SUPPORTED_VAT_RATES:
+        return FieldCheck(field.field_name, "vat_rate_supported", "passed", "Thuế suất nằm trong dải hỗ trợ.", actual_value=value)
+    return FieldCheck(field.field_name, "vat_rate_supported", "failed", "Thuế suất ngoài dải hỗ trợ, cần kiểm tra bản gốc.", expected_value="0%, 5%, 8%, 10%, KCT, KKKNT", actual_value=value)
 
 
 def validate_fields(
@@ -196,6 +212,9 @@ def validate_fields(
         else REQUIRED_FIELDS if is_invoice
         else frozenset()
     )
+    buyer_tax = by_name.get("buyer_tax_id")
+    if is_invoice and buyer_tax and buyer_tax.normalized_value and TAX_ID_RE.fullmatch(buyer_tax.normalized_value):
+        required_fields = required_fields | {"buyer_name"}
     issue = by_name.get("issue_date")
     issue_date = _parse_date(issue) if issue is not None else None
 
@@ -212,6 +231,8 @@ def validate_fields(
             or name in required_fields
             or (is_invoice and name in INVOICE_VALIDATED_FIELDS)
             or _is_amount_field(name)
+            or name == "vat_rate"
+            or (name.startswith("tax_breakdown[") and name.endswith(".rate"))
         ):
             continue  # trường khác (page_text, địa chỉ, ...) chưa có quy tắc ở G4T-29
         early = _presence(field, required_fields)
@@ -231,8 +252,10 @@ def validate_fields(
             checks.append(_check_invoice_series(field, issue_date))
         elif name == "issue_date":
             checks.append(_check_issue_date(field, today))
+        elif name == "vat_rate" or (name.startswith("tax_breakdown[") and name.endswith(".rate")):
+            checks.append(_check_vat_rate(field))
         elif _is_amount_field(name):
-            checks.append(_check_amount(field))
+            checks.append(_check_amount(field, allow_signed=document_type == "adjustment_invoice" and name in {"net_total", "tax_total", "gross_total"}))
     return checks
 
 

@@ -361,3 +361,41 @@ def test_sheet_resize_and_raw_update_for_wide_or_long_exports():
     assert grid == {"rowCount":1001, "columnCount":42}
     assert operations[1]["range"] == "'tax data'!A1001" and operations[1]["valueInputOption"] == "RAW"
     assert operations[1]["body"]["values"][0][0] == "=formula"
+
+
+
+def test_oauth_export_requires_link_and_binds_append_to_google_identity(api, world, monkeypatch):
+    from app import google_oauth
+    from app.models import GoogleSheetsConnection
+    from cryptography.fernet import Fernet
+    monkeypatch.delenv("GOOGLE_SHEETS_MOCK", raising=False)
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_ID", "test-client")
+    monkeypatch.setenv("GOOGLE_OAUTH_CLIENT_SECRET", "test-secret")
+    monkeypatch.setenv("GOOGLE_OAUTH_ENCRYPTION_KEY", Fernet.generate_key().decode())
+    _approve(api, world["batch_a1"])
+    missing = _export(api, world["batch_a1"], format="google_sheets").json()
+    assert missing["status"] == "failed" and missing["error_message"] == "google_oauth_not_linked"
+    with SessionLocal() as db:
+        db.add(GoogleSheetsConnection(user_id="req-a", google_sub="google-a", email="a@example.test", encrypted_refresh="test"))
+        db.commit()
+    sentinel = object()
+    calls = []
+    monkeypatch.setattr(google_oauth, "credentials_for", lambda *args: sentinel)
+    def fake_provider(**kwargs):
+        assert kwargs["oauth_credentials"] is sentinel
+        calls.append(kwargs)
+        return {"spreadsheet_id": "provider-test", "spreadsheet_url": "https://docs.google.com/spreadsheets/d/provider-test",
+                "sheet_name": kwargs["sheet_name"], "page_text_tab": "page_text", "mode": "live",
+                "reconciliation": {"mismatch": False}}
+    monkeypatch.setattr(export_api, "export_to_google_sheets", fake_provider)
+    first = _export(api, world["batch_a1"], format="google_sheets").json()
+    assert first["status"] == "completed" and first["target_url"]
+    with SessionLocal() as db:
+        assert db.get(ExportJob, first["id"]).manifest["google_subject"] == "google-a"
+    assert _export(api, world["batch_a1"], format="google_sheets", spreadsheet_id="provider-test").json()["status"] == "completed"
+    assert _export(api, world["batch_a1"], user="req-a2", format="google_sheets", spreadsheet_id="provider-test").status_code == 404
+    with SessionLocal() as db:
+        db.get(GoogleSheetsConnection, "req-a").google_sub = "different-account"
+        db.commit()
+    assert _export(api, world["batch_a1"], format="google_sheets", spreadsheet_id="provider-test").status_code == 404
+    assert len(calls) == 2

@@ -198,6 +198,14 @@ class UserAccount(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now, onupdate=_now)
 
 
+class GoogleSheetsConnection(Base):
+    __tablename__ = "google_sheets_connections"
+    user_id: Mapped[str] = mapped_column(ForeignKey("user_accounts.user_id", ondelete="CASCADE"), primary_key=True)
+    google_sub: Mapped[str] = mapped_column(String(255), unique=True, nullable=False)
+    email: Mapped[str] = mapped_column(String(320), nullable=False)
+    encrypted_refresh: Mapped[str] = mapped_column(Text, nullable=False)
+
+
 class PasswordResetRequest(Base):
     __tablename__ = "password_reset_requests"
     __table_args__ = (
