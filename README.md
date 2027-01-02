@@ -69,3 +69,9 @@ Chạy môi trường Docker sẽ áp dụng các migration mới nhất (hiện
 | Duyệt, sửa, phê duyệt, xuất dữ liệu | Chưa có | 3 |
 
 Backlog: xem `THTax_Product_Backlog.xlsx`. Mọi story gắn mã yêu cầu RFP.
+
+### Google Sheets export
+
+- Local testing: set `GOOGLE_SHEETS_MOCK=1`. The UI explicitly marks simulated results; no Google sheet is created.
+- Live: use `GOOGLE_SHEETS_CREDENTIALS_JSON` (or `GOOGLE_SHEETS_CREDENTIALS_FILE` for a directly launched backend), enable the Sheets and Drive APIs, and configure `GOOGLE_SHEETS_USER_EMAILS_JSON` as a JSON mapping of THTAX user IDs to operator-verified Google account email addresses. Never commit secrets. The service account must be permitted to create spreadsheets and grant individual access; verify this with synthetic data in the intended Google environment before deployment.
+- Only append to a spreadsheet previously created by the same user for the same customer, entity and engagement. Google Sheets uses separate structured data and `page_text` tabs; JSON contains a separate `page_text` array; CSV contains structured data only. The adapter verifies readback and records reconciliation.

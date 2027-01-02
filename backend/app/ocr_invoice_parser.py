@@ -12,6 +12,8 @@ import json
 import os
 import re
 import unicodedata
+from functools import lru_cache
+from contextvars import ContextVar
 from datetime import date
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from typing import Any, Literal, Sequence
@@ -19,9 +21,10 @@ from typing import Any, Literal, Sequence
 from pydantic import BaseModel
 
 from .ocr_handler import OcrPageResult
+from .classification import classify_text, DocumentType, normalize_classification_text
 
 OCR_PARSER_NAME = "ocr-invoice-parser"
-OCR_PARSER_VERSION = "0.4.0"
+OCR_PARSER_VERSION = "0.5.0"
 
 FieldStatus = Literal["present", "missing", "not_present", "needs_review", "conflict"]
 
@@ -50,6 +53,11 @@ REQUIRED_OCR_FIELDS: tuple[str, ...] = (
     "gross_total",
 )
 REQUIRED_RECEIPT_FIELDS: tuple[str, ...] = ("receipt_number", "issue_date", "seller_name", "gross_total")
+REQUIRED_NON_INVOICE_FIELDS = {
+    "state_budget_payment": ("reference_code", "issue_date", "buyer_tax_id", "gross_total"),
+    "tax_notice": ("reference_code", "issue_date", "buyer_tax_id", "gross_total"),
+    "pit_withholding": ("reference_code", "issue_date", "seller_tax_id", "taxable_income", "tax_withheld", "income_period"),
+}
 
 ALL_OCR_FIELDS: tuple[str, ...] = (
     "receipt_number",
@@ -94,10 +102,46 @@ _REF_TOKEN_CHAR_RE = re.compile(r"^[A-Za-z0-9À-ỹ./\-]+$")
 _REF_DATE_TOKEN_RE = re.compile(r"^\d{1,2}/\d{1,2}/\d{4}$|^\d{4}-\d{1,2}-\d{1,2}$")
 
 
+def _fold_label(text: str) -> str:
+    # Keep one codepoint per input character so match offsets remain evidence offsets.
+    return "".join("".join(c for c in unicodedata.normalize("NFD", ch) if not unicodedata.combining(c))[:1] or ch for ch in text).translate(str.maketrans({"đ": "d", "Đ": "D"}))
+
+
+_OCR_LABEL_FALLBACK = ContextVar("ocr_label_fallback", default=False)
+
+
+@lru_cache(maxsize=128)
+def _folded_pattern(pattern: re.Pattern) -> re.Pattern:
+    return re.compile(_fold_label(pattern.pattern), pattern.flags)
+
+
+class _EvidenceMatch:
+    def __init__(self, match, source: str):
+        self.match, self.source = match, source
+
+    def group(self, index=0):
+        a, b = self.match.span(index)
+        return None if a < 0 else self.source[a:b]
+
+    def groups(self):
+        return tuple(self.group(i) for i in range(1, self.match.re.groups + 1))
+
+    def end(self, index=0):
+        return self.match.end(index)
+
+
+def _label_match(pattern: re.Pattern, line: str, start: int = 0):
+    match = pattern.search(line, start)
+    if match is not None or not _OCR_LABEL_FALLBACK.get():
+        return match
+    match = _folded_pattern(pattern).search(_fold_label(line), start)
+    return _EvidenceMatch(match, line) if match else None
+
+
 def _extract_reference_code(line: str) -> str | None:
     """Bắt mã/số tham chiếu có tiếng Việt và khoảng trắng (vd: GNT-2026-GIẢ LẬP-01)."""
     text = unicodedata.normalize("NFC", line)
-    m = _REFERENCE_LABEL_RE.search(text)
+    m = _label_match(_REFERENCE_LABEL_RE, text)
     if not m:
         return None
     tail = text[m.end():].lstrip()
@@ -187,7 +231,7 @@ _ISO_DATE_RE = re.compile(
     re.IGNORECASE,
 )
 _TAX_ID_LABEL_RE = re.compile(
-    r"(?:mã\s+số\s+thuế|mst)\s*[:\-]?\s*([0-9\s.\-]{8,20})",
+    r"(?:m[aã]\s+s[oố]\s+thu[eế]|mst)\s*[:\-]?\s*([0-9\s.\-]{8,20})",
     re.IGNORECASE,
 )
 _SELLER_NAME_RE = re.compile(
@@ -204,8 +248,12 @@ _BUYER_NAME_RE = re.compile(
     r"tên\s+đơn\s+vị\s+mua\s+hàng|tên\s+đơn\s+vị\s+mua|"
     r"đơn\s+vị\s+mua\s+hàng|đơn\s+vị\s+mua|"
     r"họ\s+tên\s+người\s+mua\s+hàng|họ\s+tên\s+người\s+mua|khách\s+hàng)"
-    r"\s*[:\-]\s*(.+)",
+    r"\s*[:.\-]\s*(.+)",
     re.IGNORECASE,
+)
+_OCR_BUYER_NO_DELIMITER_RE = re.compile(
+    r"^\s*(?:don\s+vi\s+nhan\s*/\s*nguoi\s+nop\s*/\s*nguoi\s+mua|"
+    r"ten\s+don\s+vi\s+mua(?:\s+hang)?|nguoi\s+nhan\s+thu\s+nhap)\s+(.+)", re.IGNORECASE,
 )
 _ADDRESS_RE = re.compile(
     r"(?:địa\s+chỉ(?:\s+(?:bán|mua|trụ\s+sở))?|đ/c)\s*[:\-]?\s*(.+)",
@@ -261,7 +309,7 @@ _PIT_TAX_WITHHELD_RE = re.compile(
     re.IGNORECASE,
 )
 _PIT_INCOME_PERIOD_RE = re.compile(
-    r"(?:kỳ\s+trả\s+thu\s+nhập|kỳ\s+tính\s+thuế|thời\s+gian\s+chi\s+trả)\s*[:\-]?\s*(.+)$",
+    r"(?:kỳ\s+trả(?:\s+thu\s+nhập)?|kỳ\s+tính\s+thuế|thời\s+gian\s+chi\s+trả)\s*[:\-]?\s*([^|]+)$",
     re.IGNORECASE,
 )
 _GROSS_TOTAL_RE = re.compile(
@@ -274,10 +322,10 @@ _GROSS_TOTAL_RE = re.compile(
 )
 # Dòng hàng hóa dịch vụ: "1 | Dịch vụ tư vấn thuế | Gói | 1 | 10.000.000 | 10.000.000" hoặc tách bằng tab / >=2 khoảng trắng
 _LINE_ITEM_PIPE_RE = re.compile(
-    r"^\s*(\d{1,3})\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*([0-9.,]+)\s*\|\s*([0-9.,]+)\s*\|\s*([0-9.,]+)\s*$"
+    r"^\s*(\d{1,3})\s*\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*\|\s*(-?[0-9.,]+)\s*\|\s*(-?[0-9.,]+)\s*\|\s*(-?[0-9.,]+)\s*$"
 )
 _LINE_ITEM_COLS_RE = re.compile(
-    r"^\s*(\d{1,3})\s{2,}(.+?)\s{2,}(\S+)\s{2,}([0-9.,]+)\s{2,}([0-9.,]+)\s{2,}([0-9.,]+)\s*$"
+    r"^\s*(\d{1,3})\s{2,}(.+?)\s{2,}(\S+)\s{2,}(-?[0-9.,]+)\s{2,}(-?[0-9.,]+)\s{2,}(-?[0-9.,]+)\s*$"
 )
 
 
@@ -410,17 +458,17 @@ def _build_iso_date(year_s: str, month_s: str, day_s: str) -> tuple[str | None, 
 
 
 def _extract_date_from_line(line: str) -> tuple[str, str | None, FieldStatus] | None:
-    m_vn = _VN_WORDS_DATE_RE.search(line)
+    m_vn = _label_match(_VN_WORDS_DATE_RE, line)
     if m_vn:
         norm, status = _build_iso_date(m_vn.group(3), m_vn.group(2), m_vn.group(1))
         return m_vn.group(0).strip(), norm, status
 
-    m_iso = _ISO_DATE_RE.search(line)
+    m_iso = _label_match(_ISO_DATE_RE, line)
     if m_iso:
         norm, status = _build_iso_date(m_iso.group(1), m_iso.group(2), m_iso.group(3))
         return f"{m_iso.group(1)}-{m_iso.group(2)}-{m_iso.group(3)}", norm, status
 
-    m_slash = _SLASH_DATE_RE.search(line)
+    m_slash = _label_match(_SLASH_DATE_RE, line)
     if m_slash:
         norm, status = _build_iso_date(m_slash.group(3), m_slash.group(2), m_slash.group(1))
         return f"{m_slash.group(1)}/{m_slash.group(2)}/{m_slash.group(3)}", norm, status
@@ -456,7 +504,7 @@ def _parse_line_item_row(line: str) -> dict[str, str] | None:
 
 
 _MONEY_TOKEN_RE = re.compile(r"^-?\d{1,3}(?:[.,]\d{3})+$|^-?\d+(?:[.,]\d+)?$")
-_QTY_TOKEN_RE = re.compile(r"^\d+(?:[.,]\d+)?$")
+_QTY_TOKEN_RE = re.compile(r"^-?\d+(?:[.,]\d+)?$")
 _VAT_TOKEN_RE = re.compile(r"^(?:\d{1,2}(?:[.,]\d+)?\s*%|kct|kkknt)$", re.IGNORECASE)
 
 
@@ -678,7 +726,7 @@ def ocr_document_findings(
         if document_type == "fee_receipt"
         else REQUIRED_OCR_FIELDS
         if is_invoice
-        else ()
+        else REQUIRED_NON_INVOICE_FIELDS.get(document_type, ())
     )
 
     # Không truy cập by_name[name] trực tiếp vì parser có thể không trả
@@ -686,7 +734,7 @@ def ocr_document_findings(
     missing = [
         name
         for name in required_fields
-        if name not in by_name or by_name[name].field_status == "missing"
+        if name not in by_name or by_name[name].field_status in {"missing", "not_present"} or by_name[name].normalized_value is None
     ]
 
     low_conf = [
@@ -749,8 +797,28 @@ def ocr_document_findings(
         },
     ]
 
+    if is_invoice:
+        buyer_tax = by_name.get("buyer_tax_id")
+        buyer_name = by_name.get("buyer_name")
+        if buyer_tax and buyer_tax.normalized_value and TAX_ID_RE.fullmatch(buyer_tax.normalized_value):
+            missing_buyer = buyer_name is None or not buyer_name.normalized_value
+            findings.append({"rule_code": "buyer_identity_complete", "status": "failed" if missing_buyer else "passed",
+                             "details": {"missing": ["buyer_name"] if missing_buyer else [], "blocking": True}})
+        items_field = by_name.get("line_items")
+        if items_field and items_field.normalized_value and document_type != "adjustment_invoice":
+            negative = []
+            try:
+                for item in json.loads(items_field.normalized_value):
+                    quantity = Decimal(str(item.get("quantity")))
+                    if quantity.is_finite() and quantity < 0:
+                        negative.append(item.get("line_no"))
+            except (ValueError, TypeError, InvalidOperation, AttributeError):
+                pass  # Missing/unreadable item cells are not fabricated.
+            findings.append({"rule_code": "line_quantity_non_negative", "status": "failed" if negative else "passed",
+                             "details": {"line_numbers": negative, "blocking": True}})
+
     # Phép đối chiếu net + tax = gross chỉ có ý nghĩa với hóa đơn.
-    if not is_invoice:
+    if not is_invoice or document_type == "sales_invoice":
         findings.append(
             {
                 "rule_code": "totals_consistent",
@@ -817,6 +885,16 @@ def ocr_document_findings(
 
 def _detect_document_type(text: str) -> str:
     # Dataset Generator taxonomy; only explicit document signals can assign a type.
+    heading_type = classify_text(text).document_type
+    # Reuse the same explicit heading matcher for receipts and PIT certificates.
+    # Mixed documents must not be forced into a single receipt type.
+    if heading_type in {DocumentType.MIXED, DocumentType.FEE_RECEIPT, DocumentType.PIT_WITHHOLDING,
+                        DocumentType.ADJUSTMENT_INVOICE, DocumentType.REPLACEMENT_INVOICE, DocumentType.TAX_NOTICE,
+                        DocumentType.STATE_BUDGET_PAYMENT, DocumentType.SALES_INVOICE}:
+        return heading_type.value
+    folded_heading = normalize_classification_text(text)
+    if heading_type == DocumentType.TAX_INVOICE and any(phrase in folded_heading for phrase in ("hoa don gtgt", "hoa don gia tri gia tang", "vat invoice")):
+        return "tax_invoice"
     normalized_text = unicodedata.normalize("NFC", text).lower()
     if re.search(r"biên\s+lai\s+(?:thu\s+tiền|thu\s+phí|thu\s+lệ\s+phí)", normalized_text):
         return "fee_receipt"
@@ -867,6 +945,33 @@ def _detect_document_type(text: str) -> str:
     return "unknown"
 
 
+def _contains_distinct_page_documents(page_entries) -> bool:
+    """Multiple explicit identifiers indicate separate documents, not continuation pages."""
+    identities = set()
+    known_page = False
+    independent_receipt = False
+    for _, rows in page_entries:
+        text = "\n".join(line for line, _ in rows)
+        document_type = _detect_document_type(text)
+        heading = normalize_classification_text("\n".join(line for line, _ in rows[:12]))
+        if document_type == "unknown":
+            independent_receipt |= "bien nhan nop ho so khai thue" in heading
+            continue
+        known_page = True
+        if document_type not in {"tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"}:
+            continue
+        # Only use the explicit invoice number near the heading, not original references or totals.
+        for line, _ in rows[:12]:
+            folded = _fold_label(line).lower()
+            if re.search(r"(?:hoa don goc|tham chieu|ma tai lieu)", folded):
+                continue
+            number = re.search(r"(?:^|[|;])\s*so(?:\s+hoa\s+don)?\s*[:.]?\s*(\d{1,8})(?![\d/])", folded)
+            if number:
+                identities.add((document_type, number.group(1)))
+                break
+    return len(identities) > 1 or (known_page and independent_receipt)
+
+
 def _parse_line_stream(
     page_entries: list[tuple[int, list[tuple[str, float | None]]]],
     extraction_method: Literal["ocr", "pdf_text"],
@@ -877,7 +982,7 @@ def _parse_line_stream(
         for _, rows in page_entries
     }
     page_types.discard("unknown")
-    if len(page_types) > 1:
+    if len(page_types) > 1 or _contains_distinct_page_documents(page_entries):
         document_type = "MIXED"
     elif len(page_types) == 1:
         document_type = next(iter(page_types))
@@ -904,12 +1009,13 @@ def _parse_line_stream(
                     {"page_number": page_number, "line_number": line_no,
                      "layout": "verified_vertical_table_summary", "label": field_name}))
         in_buyer_section = False
+        explicit_invoice_numbers = []
         for line_no, (raw_line, line_conf) in enumerate(line_items, start=1):
-            line = raw_line.strip()
+            line = unicodedata.normalize("NFC", raw_line.strip())
             if not line:
                 continue
 
-            if _BUYER_SECTION_RE.search(line):
+            if _label_match(_BUYER_SECTION_RE, line):
                 in_buyer_section = True
 
             anchor_base = {"page_number": page_number, "line_number": line_no}
@@ -922,14 +1028,14 @@ def _parse_line_stream(
 
             if document_type in {"tax_notice", "state_budget_payment", "pit_withholding"}:
                 raw_reference = _extract_reference_code(line)
-                if raw_reference:
+                if raw_reference and not (document_type == "tax_notice" and raw_reference.upper() == "01/NVT" and re.search(r"mã\s+thông\s+báo", line, re.I)):
                     candidates["reference_code"].append(
                         (raw_reference, raw_reference, "present", line_conf,
                          {**anchor_base, "label": "reference_code"})
                     )
 
             if document_type == "fee_receipt":
-                m_receipt = _RECEIPT_NUMBER_RE.search(line)
+                m_receipt = _label_match(_RECEIPT_NUMBER_RE, line)
                 if m_receipt:
                     raw_receipt = m_receipt.group(1).strip(" -/")
                     candidates["receipt_number"].append(
@@ -937,41 +1043,54 @@ def _parse_line_stream(
                          {**anchor_base, "label": "receipt_number"})
                     )
 
-            m_form = _INVOICE_FORM_RE.search(line)
+            m_form = _label_match(_INVOICE_FORM_RE, line)
+            if document_type == "pit_withholding" and not m_form and line_no <= 12:
+                m_form = _label_match(re.compile(r"\bmẫu(?:\s+chứng\s+từ)?\s*[:.]\s*([0-9]{1,2}/TNCN)\b", re.I), line)
             if m_form:
                 raw_v = m_form.group(1).strip()
                 val = raw_v.upper()
                 candidates["invoice_form"].append((raw_v, val, "present", line_conf, {**anchor_base, "label": "invoice_form"}))
 
-            m_series = _INVOICE_SERIES_RE.search(line)
-            if m_series and not m_form:
+            m_series = _label_match(_INVOICE_SERIES_RE, line, m_form.end() if m_form else 0)
+            if m_series:
                 raw_v = m_series.group(1).strip()
                 val = raw_v.upper()
                 candidates["invoice_series"].append((raw_v, val, "present", line_conf, {**anchor_base, "label": "invoice_series"}))
 
-            m_addr = _ADDRESS_RE.search(line)
+            m_addr = _label_match(_ADDRESS_RE, line)
             inv_num_val = _extract_invoice_number(line, is_address_line=bool(m_addr))
+            if extraction_method == "ocr" and document_type in {"tax_invoice", "sales_invoice", "adjustment_invoice", "replacement_invoice"}:
+                folded = _fold_label(line).lower()
+                if line_no <= 14 and not re.search(r"(?:hoa don goc|tham chieu|ma tai lieu)", folded):
+                    for hit in re.finditer(r"\bso(?:\s+hoa\s+don|\s+hd)?\s*[:.]\s*(\d{1,8})(?![\d/])", folded):
+                        if not re.search(r"(?:mau|ma|ho)\s*$", folded[:hit.start()]):
+                            raw_v = hit.group(1)
+                            explicit_invoice_numbers.append((raw_v, raw_v, "present", line_conf, {**anchor_base, "label":"invoice_number"}))
+                # Weak body candidates must not override a missing header or invent a short number.
+                inv_num_val = None
             if inv_num_val is not None:
                 raw_v = inv_num_val
                 candidates["invoice_number"].append((raw_v, raw_v, "present", line_conf, {**anchor_base, "label": "invoice_number"}))
 
-            date_hit = None if _SIGNATURE_DATE_RE.search(line) else _extract_date_from_line(line)
+            # Related invoice dates and payment deadlines are not issue dates.
+            other_date = re.search(r"(?:ngày\s+hóa\s+đơn\s+gốc|hạn\s+nộp|ngày\s+đến\s+hạn)", line, re.I)
+            date_hit = None if _SIGNATURE_DATE_RE.search(line) or other_date else _extract_date_from_line(line)
             if date_hit:
                 raw_d, norm_d, status_d = date_hit
                 candidates["issue_date"].append((raw_d, norm_d, status_d, line_conf, {**anchor_base, "label": "issue_date"}))
 
-            m_curr = _CURRENCY_RE.search(line)
+            m_curr = _label_match(_CURRENCY_RE, line)
             if m_curr:
                 raw_c = m_curr.group(1).strip()
                 norm_c, status_c = _normalize_currency(raw_c)
                 candidates["currency"].append((raw_c, norm_c, status_c, line_conf, {**anchor_base, "label": "currency"}))
 
-            m_mccqt = _MCCQT_RE.search(line)
+            m_mccqt = _label_match(_MCCQT_RE, line)
             if m_mccqt:
                 raw_m = m_mccqt.group(1).strip()
                 candidates["tax_authority_code"].append((raw_m, raw_m.upper(), "present", line_conf, {**anchor_base, "label": "mccqt"}))
 
-            m_vat = _VAT_RATE_RE.search(line) or _TAX_TOTAL_WITH_RATE_RE.search(line)
+            m_vat = _label_match(_VAT_RATE_RE, line) or _label_match(_TAX_TOTAL_WITH_RATE_RE, line)
             if m_vat:
                 raw_vr = next((g for g in m_vat.groups() if g is not None), "").strip()
                 norm_vr, status_vr = _normalize_vat_rate(raw_vr)
@@ -982,7 +1101,7 @@ def _parse_line_stream(
                                                {**anchor_base, "label": "vat_rate", "layout": "vertical_table_cell"}))
 
             # "Mã của cơ quan thuế" contains the substring "cơ quan thuế"; it is an authority code, not a seller name.
-            m_seller = None if m_mccqt else _SELLER_NAME_RE.search(line)
+            m_seller = None if m_mccqt else _label_match(_SELLER_NAME_RE, line)
             if m_seller:
                 raw_s = m_seller.group(1).strip()
                 cleaned_seller = _clean_text_value(raw_s)
@@ -991,7 +1110,11 @@ def _parse_line_stream(
                         (raw_s, cleaned_seller, "present", line_conf, {**anchor_base, "label": "seller_name"})
                     )
 
-            m_buyer = _BUYER_NAME_RE.search(line)
+            m_buyer = _label_match(_BUYER_NAME_RE, line)
+            if m_buyer is None and extraction_method == "ocr":
+                hit = _OCR_BUYER_NO_DELIMITER_RE.search(_fold_label(line))
+                if hit:
+                    m_buyer = _EvidenceMatch(hit, line)
             if m_buyer:
                 raw_b = m_buyer.group(1).strip()
                 cleaned_buyer = _clean_text_value(raw_b)
@@ -1009,7 +1132,7 @@ def _parse_line_stream(
                         (raw_a, cleaned_addr, "present", line_conf, {**anchor_base, "label": addr_target})
                     )
 
-            m_mst = _TAX_ID_LABEL_RE.search(line)
+            m_mst = _label_match(_TAX_ID_LABEL_RE, line)
             if m_mst:
                 raw_mst = m_mst.group(1).strip()
                 norm_mst, status_mst = _normalize_tax_id(raw_mst)
@@ -1017,44 +1140,73 @@ def _parse_line_stream(
                 candidates[target].append((raw_mst, norm_mst, status_mst, line_conf, {**anchor_base, "label": target}))
 
             if document_type == "pit_withholding":
-                m_taxable = _PIT_TAXABLE_INCOME_RE.search(line)
+                m_taxable = _label_match(_PIT_TAXABLE_INCOME_RE, line)
                 if m_taxable:
                     raw_amount = m_taxable.group(1).strip()
                     normalized, status = _normalize_vn_decimal(raw_amount)
                     candidates["taxable_income"].append((raw_amount, normalized, status, line_conf,
                         {**anchor_base, "label": "taxable_income"}))
 
-                m_withheld = _PIT_TAX_WITHHELD_RE.search(line)
+                m_withheld = _label_match(_PIT_TAX_WITHHELD_RE, line)
                 if m_withheld:
                     raw_amount = m_withheld.group(1).strip()
                     normalized, status = _normalize_vn_decimal(raw_amount)
                     candidates["tax_withheld"].append((raw_amount, normalized, status, line_conf,
                         {**anchor_base, "label": "tax_withheld"}))
 
-                m_period = _PIT_INCOME_PERIOD_RE.search(line)
+                # A line-ending withholding label followed by a standalone amount is
+                # common in OCR. Do not borrow amounts from unrelated table rows.
+                if not m_withheld and re.search(r"thuế\s+(?:tncn\s+)?(?:đã\s+)?khấu\s+trừ\s*:\s*$", line, re.I) and line_no < len(line_items):
+                    next_raw, next_conf = line_items[line_no]
+                    if re.fullmatch(r"\s*[0-9][0-9.,\s]*(?:vnđ|vnd|đ|₫)\s*", next_raw, re.I):
+                        raw_amount = next_raw.strip()
+                        normalized, status = _normalize_vn_decimal(raw_amount)
+                        confidence = min(c for c in (line_conf, next_conf) if c is not None) if line_conf is not None or next_conf is not None else None
+                        candidates["tax_withheld"].append((raw_amount, normalized, status, confidence,
+                            {**anchor_base, "line_numbers": [line_no, line_no + 1], "label": "tax_withheld"}))
+
+                m_period = _label_match(_PIT_INCOME_PERIOD_RE, line)
                 if m_period:
                     raw_period = m_period.group(1).strip()
                     if raw_period:
                         candidates["income_period"].append((raw_period, _clean_text_value(raw_period),
                             "present", line_conf, {**anchor_base, "label": "income_period"}))
 
-            m_gross = _GROSS_TOTAL_RE.search(line)
+            # The generated GTGT adjustment/replacement PDF prints a numeric
+            # grand total immediately before its explicit total-in-words label.
+            # Extract the visible number, never derive VAT or invent a total.
+            if (document_type in {"adjustment_invoice", "replacement_invoice"} and vertical_items
+                    and re.match(r"^số\s+tiền\s+viết\s+bằng\s+chữ\s*:", line, re.I)
+                    and line_no > 1 and not candidates["gross_total"]):
+                previous_raw, previous_conf = line_items[line_no - 2]
+                previous_amount = previous_raw.strip()
+                if _MONEY_TOKEN_RE.fullmatch(previous_amount):
+                    amount, amount_status = _normalize_vn_decimal(previous_amount)
+                    if amount is not None:
+                        conf = min(c for c in (previous_conf, line_conf) if c is not None) if previous_conf is not None or line_conf is not None else None
+                        candidates["gross_total"].append((previous_amount, amount, amount_status, conf,
+                            {"page_number": page_number, "line_number": line_no - 1,
+                             "line_numbers": [line_no - 1, line_no], "layout": "printed_total_before_amount_in_words", "label": "gross_total"}))
+
+            m_gross = _label_match(_GROSS_TOTAL_RE, line)
             if m_gross:
                 raw_g = m_gross.group(1).strip()
                 norm_g, status_g = _normalize_vn_decimal(raw_g)
                 candidates["gross_total"].append((raw_g, norm_g, status_g, line_conf, {**anchor_base, "label": "gross_total"}))
             else:
-                m_net = _NET_TOTAL_RE.search(line)
+                m_net = _label_match(_NET_TOTAL_RE, line)
                 if m_net:
                     raw_n = m_net.group(1).strip()
                     norm_n, status_n = _normalize_vn_decimal(raw_n)
                     candidates["net_total"].append((raw_n, norm_n, status_n, line_conf, {**anchor_base, "label": "net_total"}))
 
-                m_tax = _TAX_TOTAL_RE.search(line)
+                m_tax = _label_match(_TAX_TOTAL_RE, line)
                 if m_tax:
                     raw_t = m_tax.group(1).strip()
                     norm_t, status_t = _normalize_vn_decimal(raw_t)
                     candidates["tax_total"].append((raw_t, norm_t, status_t, line_conf, {**anchor_base, "label": "tax_total"}))
+
+        candidates["invoice_number"].extend(explicit_invoice_numbers)
 
     if parsed_items:
         raw_joined = "\n".join(x[0] for x in parsed_items)
@@ -1078,7 +1230,14 @@ def _parse_line_stream(
         )
 
     resolved_fields: list[OcrExtractedField] = []
+    pit_not_applicable = {"receipt_number", "invoice_number", "vat_rate", "net_total", "tax_total", "gross_total", "tax_authority_code", "line_items"}
     for name in ALL_OCR_FIELDS:
+        if document_type == "pit_withholding" and name in pit_not_applicable:
+            # These invoice-only values must not duplicate withholding evidence or trigger false warnings.
+            resolved_fields.append(OcrExtractedField(field_name=name, raw_value=None, normalized_value=None,
+                field_status="not_present", confidence=None, extraction_method=extraction_method,
+                source_anchor={"page_number": 1, "reason": "not_applicable_for_document_type"}))
+            continue
         hits = candidates[name]
         if not hits:
             resolved_fields.append(
@@ -1200,7 +1359,11 @@ def parse_invoice_ocr_results(pages: list[OcrPageResult]) -> OcrInvoiceParseResu
             else [(ln.strip(), page.confidence) for ln in page.text.splitlines() if ln.strip()]
         )
         entries.append((page.page_number, lines))
-    return _parse_line_stream(entries, extraction_method="ocr")
+    token = _OCR_LABEL_FALLBACK.set(True)
+    try:
+        return _parse_line_stream(entries, extraction_method="ocr")
+    finally:
+        _OCR_LABEL_FALLBACK.reset(token)
 
 
 def _split_pdf_text_layer(text: str) -> list[str]:

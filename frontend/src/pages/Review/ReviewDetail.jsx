@@ -1,12 +1,13 @@
 import { resolveStatusLabel } from "../../constants/statusLabels.js";
 
 import React, { useEffect, useState } from "react";
-import { resolveFieldLabel } from "../../constants/fieldLabels.js";
+import { resolveFieldLabel, resolveDocumentFieldLabel, isApplicableDocumentField } from "../../constants/fieldLabels.js";
 import { useConfirm } from "../../components/ConfirmationProvider";
 
 import {
   resolveValidationLabel,
   resolveValidationStatus,
+  describeValidationDetails,
 } from "../../constants/validationLabels.js";
 import {
   getDocumentReview,
@@ -201,6 +202,7 @@ export function ChangeHistory({ changes }) {
 
 function FieldEditor({
   field,
+  documentType,
   validations,
   disabled,
   onSave,
@@ -247,7 +249,7 @@ function FieldEditor({
           : "review-field"
       }
     >
-      <h4 title={field.field_name}>{resolveFieldLabel(field.field_name)}</h4>
+      <h4 title={field.field_name}>{resolveDocumentFieldLabel(field.field_name, documentType)}</h4>
 
       <p>
         Trạng thái: {resolveStatusLabel(field.field_status)}
@@ -656,10 +658,11 @@ export default function ReviewDetail({
                 <p>Chưa có dữ liệu trích xuất.</p>
               )}
 
-              {detail.fields.filter((field) => field.field_name !== "page_text").map((field) => (
+              {detail.fields.filter((field) => field.field_name !== "page_text" && isApplicableDocumentField(field)).map((field) => (
                 <FieldEditor
                   key={field.id}
                   field={field}
+                  documentType={detail.document_type}
                   validations={detail.validations}
                   disabled={busy || !reviewable}
                   onSave={handleSave}
@@ -690,7 +693,7 @@ export default function ReviewDetail({
                     {": "}
                     {resolveValidationStatus(item.status)}
                     {" — "}
-                    {item.message || ""}
+                    {item.message || describeValidationDetails(item)}
                   </p>
                 ))}
             </div>

@@ -142,7 +142,7 @@ def process_one(
                 if exc.code in rejection_codes:
                     reason = (
                         "ownership_mismatch" if exc.code == "ownership_mismatch"
-                        else "unrelated_document" if exc.code == "xml_unsupported_variant"
+                        else "xml_unsupported_variant" if exc.code == "xml_unsupported_variant"
                         else "invalid_document_content"
                     )
                     _sync_document_finished(

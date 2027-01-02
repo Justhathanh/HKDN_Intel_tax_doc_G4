@@ -1,5 +1,10 @@
+import { resolveFieldLabel } from "./fieldLabels.js";
+
 export const VALIDATION_RULE_LABELS = Object.freeze({
   // Field-level validation
+  vat_rate_supported: "Thuế suất GTGT ngoài dải hỗ trợ",
+  buyer_identity_complete: "Kiểm tra thông tin người mua",
+  line_quantity_non_negative: "Kiểm tra số lượng hàng hóa không âm",
   required_present: "Kiểm tra trường bắt buộc",
   no_conflict: "Kiểm tra xung đột giá trị",
   tax_id_format: "Kiểm tra định dạng mã số thuế",
@@ -23,6 +28,7 @@ export const VALIDATION_RULE_LABELS = Object.freeze({
 
   // OCR and extraction validation
   pdf_text_layer_available: "Kiểm tra lớp văn bản PDF",
+  ocr_image_quality: "Chất lượng ảnh / độ tin cậy OCR cần kiểm tra",
   ocr_text_extracted: "Trích xuất văn bản OCR",
   document_type_identified: "Xác định loại chứng từ",
   ocr_field_confidence_thresholds: "Kiểm tra ngưỡng độ tin cậy OCR",
@@ -64,4 +70,26 @@ export function resolveValidationStatus(status) {
     VALIDATION_STATUS_LABELS,
     "Chưa xác định"
   );
+}
+// Explain the evidence behind a failed rule, without exposing internal JSON keys.
+export function describeValidationDetails(item) {
+  const d = item?.details || {};
+  const parts = [];
+  for (const [key, label] of [
+    ["missing", "Thiếu trường"],
+    ["needs_review_fields", "Cần đối chiếu bản gốc"],
+    ["conflicts", "Giá trị mâu thuẫn"],
+  ]) {
+    if (Array.isArray(d[key]) && d[key].length) {
+      parts.push(`${label}: ${d[key].map(resolveFieldLabel).join(", ")}`);
+    }
+  }
+  if (item?.rule_code === "document_type_identified") {
+    if (d.document_type === "MIXED") parts.push("Tệp chứa nhiều chứng từ; tách thành từng chứng từ rồi gửi lại.");
+    if (d.document_type === "unknown") parts.push("Chưa đủ dấu hiệu nhận diện; kiểm tra bản gốc hoặc yêu cầu xử lý lại.");
+  }
+  if (d.is_blurry) parts.push("Ảnh mờ; nên gửi bản scan rõ hơn.");
+  if (Array.isArray(d.unreadable_pages) && d.unreadable_pages.length) parts.push(`Trang không đọc được: ${d.unreadable_pages.join(", ")}`);
+  if (Array.isArray(d.low_confidence_pages) && d.low_confidence_pages.length) parts.push(`Trang OCR độ tin cậy thấp: ${d.low_confidence_pages.join(", ")}`);
+  return parts.join("; ");
 }

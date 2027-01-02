@@ -113,3 +113,20 @@ export function resolveFieldLabel(fieldKey) {
 
   return fieldKey;
 }
+
+
+export function resolveDocumentFieldLabel(fieldKey, documentType) {
+  if (documentType === "pit_withholding") {
+    const labels = {
+      invoice_form: "Mẫu chứng từ", invoice_series: "Ký hiệu chứng từ", reference_code: "Số chứng từ / mã tham chiếu",
+      seller_name: "Tên đơn vị chi trả", seller_tax_id: "Mã số thuế đơn vị chi trả", seller_address: "Địa chỉ đơn vị chi trả",
+      buyer_name: "Tên người nhận thu nhập", buyer_tax_id: "Mã số thuế người nhận", buyer_address: "Địa chỉ người nhận",
+    };
+    if (Object.hasOwn(labels, fieldKey)) return labels[fieldKey];
+  }
+  return resolveFieldLabel(fieldKey);
+}
+
+export function isApplicableDocumentField(field) {
+  return field?.source_anchor?.reason !== "not_applicable_for_document_type";
+}

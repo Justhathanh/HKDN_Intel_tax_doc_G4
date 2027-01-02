@@ -20,12 +20,12 @@ from PIL import Image, ImageFilter, ImageOps, UnidentifiedImageError
 from .jobs import JobError
 
 PREPROCESSOR_NAME = "pillow_ocr_preprocessor"
-PREPROCESSOR_VERSION = "1.1.0"
+PREPROCESSOR_VERSION = "1.2.0"
 
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
 MAX_IMAGE_DIMENSION = 5000
 MAX_TOTAL_PIXELS = 20_000_000
-MIN_TARGET_WIDTH = 1000
+MIN_TARGET_WIDTH = 1900
 SHARPNESS_WARNING_THRESHOLD = 1000.0
 
 SUPPORTED_IMAGE_MIMES = frozenset({"image/jpeg", "image/jpg", "image/png"})
@@ -178,7 +178,7 @@ def preprocess_image_bytes(
         scale = MIN_TARGET_WIDTH / float(w)
         new_w = int(round(w * scale))
         new_h = int(round(h * scale))
-        if new_w <= MAX_IMAGE_DIMENSION and new_h <= MAX_IMAGE_DIMENSION:
+        if new_w <= MAX_IMAGE_DIMENSION and new_h <= MAX_IMAGE_DIMENSION and new_w * new_h <= MAX_TOTAL_PIXELS:
             working = working.resize((new_w, new_h), Image.Resampling.LANCZOS)
             resized = True
             warnings.append("low_resolution_upscaled")
@@ -192,9 +192,10 @@ def preprocess_image_bytes(
     if is_blurry:
         warnings.append("low_image_quality_blur")
 
-    working = working.filter(ImageFilter.MedianFilter(size=3))
-    working = ImageOps.autocontrast(working, cutoff=1)
-    denoised = True
+    # Median filtering erases thin Vietnamese vowel marks and small digits.
+    # Preserve the grayscale evidence and stretch only the actual tonal range.
+    working = ImageOps.autocontrast(working, cutoff=0)
+    denoised = False
 
     buf = io.BytesIO()
     working.save(buf, format="PNG", optimize=True)

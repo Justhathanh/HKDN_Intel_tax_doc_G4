@@ -24,6 +24,7 @@ from .settings_api import router as settings_router
 from .system_audit import notify_active_admins
 from .review_api import router as review_router
 from .approval_api import router as approval_router
+from .google_oauth import router as google_oauth_router
 from .export_api import router as export_router
 from .tax_intelligence_api import router as tax_intelligence_router
 from .trash_api import router as trash_router
@@ -112,6 +113,7 @@ app.include_router(settings_router)
 app.include_router(review_router)  # G4T-98
 app.include_router(approval_router)  # G4T-33
 app.include_router(export_router)  # G4T-60
+app.include_router(google_oauth_router)
 app.include_router(tax_intelligence_router)
 app.include_router(trash_router)
 app.include_router(engagement_router)  # G4T-106

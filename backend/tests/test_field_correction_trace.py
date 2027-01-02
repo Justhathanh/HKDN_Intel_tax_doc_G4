@@ -123,3 +123,13 @@ def test_type_rules_unit():
     assert field_kind("tax_breakdown[2].rate") == "code" and field_kind("seller_address") == "text"
     with pytest.raises(InvalidValue):
         normalize_correction("exchange_rate", "abc")
+
+
+def test_non_invoice_series_can_be_confirmed_without_relaxing_invoice_validation():
+    from app.field_types import InvalidValue, normalize_correction
+    assert normalize_correction("invoice_series", "CT26AA", document_type="pit_withholding") == "CT26AA"
+    assert normalize_correction("invoice_series", "C1-02/NS", document_type="state_budget_payment") == "C1-02/NS"
+    with pytest.raises(InvalidValue):
+        normalize_correction("invoice_series", "CT26AA", document_type="tax_invoice")
+    with pytest.raises(InvalidValue):
+        normalize_correction("related_invoice_series", "CT26AA", document_type="pit_withholding")
