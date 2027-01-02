@@ -1866,6 +1866,70 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /google-sheets/connection:
+    get:
+      tags:
+      - Google Sheets
+      summary: Status
+      operationId: status_google_sheets_connection_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+    delete:
+      tags:
+      - Google Sheets
+      summary: Disconnect
+      operationId: disconnect_google_sheets_connection_delete
+      responses:
+        '204':
+          description: Successful Response
+      security:
+      - HTTPBearer: []
+  /google-sheets/connect:
+    post:
+      tags:
+      - Google Sheets
+      summary: Connect
+      operationId: connect_google_sheets_connect_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+      security:
+      - HTTPBearer: []
+  /google-sheets/callback:
+    post:
+      tags:
+      - Google Sheets
+      summary: Callback
+      operationId: callback_google_sheets_callback_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConnectCallback'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - HTTPBearer: []
   /tax-intelligence/scopes:
     get:
       tags:
@@ -4618,6 +4682,23 @@ components:
       - tax_id
       - engagements
       title: ClientWithEngagementsOut
+    ConnectCallback:
+      properties:
+        code:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: Code
+        state:
+          type: string
+          maxLength: 4096
+          minLength: 1
+          title: State
+      type: object
+      required:
+      - code
+      - state
+      title: ConnectCallback
     DeadLetterListOut:
       properties:
         total:

@@ -43,6 +43,7 @@ def test_oauth_link_identity_and_isolation(api, oauth, monkeypatch):
         {"refresh_token": "secret-refresh", "scope": google_oauth.DRIVE_SCOPE},
         {"sub": "google-a", "email": "a@example.test", "email_verified": True, "nonce": nonce}))
     assert complete(api, "req-a2", a["state"]).status_code == 400
+    assert complete(api, "req-b", a["state"]).status_code == 400
     assert complete(api, "req-a", "X" + a["state"][1:]).status_code == 400
     result = complete(api, "req-a", a["state"])
     assert result.status_code == 200 and result.json()["linked"]
@@ -55,6 +56,8 @@ def test_oauth_link_identity_and_isolation(api, oauth, monkeypatch):
     nonce = json.loads(oauth.decrypt(b["state"].encode()))["nonce"]
     assert complete(api, "req-a2", b["state"]).status_code == 409
     assert api.delete("/google-sheets/connection", headers=bearer("req-a2")).status_code == 204
+    assert not api.get("/google-sheets/connection", headers=bearer("req-b")).json()["linked"]
+    assert api.delete("/google-sheets/connection", headers=bearer("req-b")).status_code == 204
     assert api.get("/google-sheets/connection", headers=bearer("req-a")).json()["linked"]
     assert api.delete("/google-sheets/connection", headers=bearer("req-a")).status_code == 204
     assert not api.get("/google-sheets/connection", headers=bearer("req-a")).json()["linked"]
@@ -68,3 +71,26 @@ def test_invalid_google_identity_rejected(api, oauth, monkeypatch):
         {"sub": "google-a", "email": "a@example.test", "email_verified": True, "nonce": "wrong"}))
     assert complete(api, "req-a", a["state"]).status_code == 400
     assert not api.get("/google-sheets/connection", headers=bearer("req-a")).json()["linked"]
+
+
+
+@pytest.mark.parametrize("method,path,body", [
+    ("GET", "/google-sheets/connection", None),
+    ("POST", "/google-sheets/connect", None),
+    ("POST", "/google-sheets/callback", {"code": "dummy", "state": "dummy"}),
+    ("DELETE", "/google-sheets/connection", None),
+])
+def test_oauth_routes_require_authentication(api, method, path, body):
+    kwargs = {"json": body} if body is not None else {}
+    assert api.request(method, path, **kwargs).status_code == 401
+
+
+def test_oauth_export_permission(api, oauth):
+    build_world(api)
+    reviewer = bearer("rev-a")
+    assert api.get("/google-sheets/connection", headers=reviewer).status_code == 403
+    assert api.post("/google-sheets/connect", headers=reviewer).status_code == 403
+    assert api.post("/google-sheets/callback", headers=reviewer,
+                    json={"code": "dummy", "state": "dummy"}).status_code == 403
+    # An account without export permission can still revoke its own grant.
+    assert api.delete("/google-sheets/connection", headers=reviewer).status_code == 204

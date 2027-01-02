@@ -131,6 +131,10 @@ ADMIN_ROUTES = {
 }
 # API không trả dữ liệu của một khách hàng cụ thể, hoặc tự lọc theo quyền. Lý do ghi bên cạnh.
 NO_TENANT_ROUTES = {
+    ("GET", "/google-sheets/connection"): "Self-only OAuth grant, requires export permission; test_google_oauth.py",
+    ("POST", "/google-sheets/connect"): "OAuth state bound to authenticated exporter; test_google_oauth.py",
+    ("POST", "/google-sheets/callback"): "OAuth code/state bound to authenticated exporter; test_google_oauth.py",
+    ("DELETE", "/google-sheets/connection"): "Unlinks only the current user's grant, including revoked exporters; test_google_oauth.py",
     ("GET", "/health"): "không có dữ liệu",
     ("GET", "/retry-policy"): "cấu hình chung",
     ("GET", "/auth/config"): "cấu hình đăng nhập OIDC công khai",
