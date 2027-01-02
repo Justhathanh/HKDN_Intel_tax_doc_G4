@@ -4,6 +4,7 @@
 .manager-approval-filters { display: grid; grid-template-columns: repeat(3, minmax(180px, 1fr)); gap: 1rem; }
 .manager-approval-filters label, .manager-approval-actions label { display: grid; gap: 0.4rem; }
 .manager-approval-filters select, .manager-approval-actions textarea { width: 100%; box-sizing: border-box; }
+.manager-approval-filters > button { align-self: start; justify-self: start; width: auto; min-height: 44px; padding: 8px 14px; }
 .manager-approval-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; }
 .manager-approval-counts .panel { display: grid; gap: 0.4rem; }
 .manager-approval-counts span { color: var(--muted, #64748b); }
@@ -12,6 +13,8 @@
 .manager-approval-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .manager-approval-table th, .manager-approval-table td { padding: 0.75rem; border-bottom: 1px solid var(--border-color, #e2e8f0); text-align: left; vertical-align: top; }
 .manager-approval-table td small { display: block; margin-top: 0.25rem; overflow-wrap: anywhere; color: var(--muted, #64748b); }
+.trash-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.trash-actions .danger { background: #b91c1c; }
 .manager-error { color: #b91c1c !important; }
 .manager-warning { color: #a16207 !important; }
 .manager-eligible { color: #15803d; font-weight: 600; }
@@ -19,6 +22,10 @@
 .manager-approval-actions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem 1rem; align-items: end; margin-top: 1rem; }
 .manager-approval-actions label:nth-of-type(2) { grid-column: 1; }
 .manager-approval-actions button { white-space: nowrap; }
+.manager-send-back { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.manager-reject { color: #b91c1c; border-color: #fca5a5; }
+.manager-override { display: grid; gap: 0.3rem; margin-top: 0.5rem; min-width: 14rem; }
+.manager-override textarea { width: 100%; box-sizing: border-box; }
 @media (max-width: 760px) {
   .manager-approval-filters, .manager-approval-counts { grid-template-columns: minmax(0, 1fr); }
   .manager-approval-heading { flex-direction: column; }

@@ -1,12 +1,15 @@
-﻿import AdminDashboard from "../pages/Dashboard/AdminDashboard";
+import { resolveStatusLabel } from "../constants/statusLabels.js";
+﻿import { resolveFieldLabel } from "../constants/fieldLabels.js";
+import AdminDashboard from "../pages/Dashboard/AdminDashboard";
+import { resolveValidationLabel } from "../constants/validationLabels.js";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
-  BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate,
+  BrowserRouter, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useSearchParams,
 } from "react-router-dom";
 import {
-  Activity, ArrowUpRight, Building2, ChevronRight, Database,
-  FileCheck, FileDown, Files, History, LayoutDashboard, Menu, X, ShieldCheck,
-  UploadCloud, UserRound, Users,
+  Activity, ArrowUpRight, Building2, ChevronLeft, ChevronRight, Database,
+  Eye, EyeOff, FileCheck, FileDown, Files, History, LayoutDashboard, Menu, X, ShieldCheck,
+  Trash2, UploadCloud, Users, CircleHelp,
 } from "lucide-react";
 import { roleLabels, roleMenus, pages } from "../auth/permissions";
 import {
@@ -16,6 +19,10 @@ import {
   getAuthConfig,
   loginWithPassword,
   loginWithKeycloak,
+  requestPasswordReset,
+  confirmPasswordReset,
+  requiresPasswordChange,
+  changeTemporaryPassword,
   logout,
 } from "../auth/oidc";
 import { apiRequest } from "../services/api";
@@ -27,15 +34,59 @@ import ManagerApproval from "../pages/Approval/ManagerApproval";
 import Exports from "../pages/Exports/Exports";
 import Engagements from "../pages/Engagements/Engagements";
 import AdminUsers from "../pages/AdminUsers/AdminUsers";
+import TaxIntelligence from "../pages/TaxIntelligence/TaxIntelligence";
+import Trash from "../pages/Trash/Trash";
+import AiAssistant from "../components/AiAssistant";
 import FileApprovalModal from "../pages/Upload/FileApprovalModal";
 import { listReturnedDocuments, requesterScope } from "../services/triageService";
+import { useConfirm } from "../components/ConfirmationProvider";
+import ExpandableText from "../components/ExpandableText";
 import ClassificationPanel from "../pages/DocumentDetail/ClassificationPanel";
 import { getClassification } from "../pages/DocumentDetail/classification.js";
 import SearchForm from "../components/SearchForm";
 import { matchesSearch } from "../components/search.js";
+import TablePagination, { useTablePagination } from "../components/TablePagination";
 import AccountMenu from "../components/AccountMenu";
 import "../styles/portal.css";
 import "../styles/responsiveUx.css";
+
+function showValidationMessage(event) {
+  const field = event.target;
+  if (!field.setCustomValidity || !field.validity) return;
+
+  const validity = field.validity;
+  if (validity.valid) {
+    field.setCustomValidity("");
+    return;
+  }
+
+  let message = "Vui lòng kiểm tra lại thông tin đã nhập.";
+  if (validity.valueMissing) message = "Vui lòng nhập trường này.";
+  else if (validity.typeMismatch) message = "Vui lòng nhập đúng định dạng.";
+  else if (validity.tooShort) message = `Vui lòng nhập ít nhất ${field.minLength} ký tự.`;
+  else if (validity.tooLong) message = `Vui lòng nhập không quá ${field.maxLength} ký tự.`;
+  else if (validity.rangeUnderflow) message = `Giá trị phải từ ${field.min} trở lên.`;
+  else if (validity.rangeOverflow) message = `Giá trị không được vượt quá ${field.max}.`;
+  else if (validity.stepMismatch) message = "Vui lòng nhập giá trị phù hợp.";
+  else if (validity.badInput) message = "Vui lòng nhập giá trị hợp lệ.";
+
+  field.setCustomValidity(message);
+}
+
+function prepareValidationMessages(event) {
+  const target = event.target;
+  const button = target.closest?.('button[type="submit"], input[type="submit"], input[type="image"]');
+  if (!button?.form) return;
+
+  button.form.querySelectorAll("input, select, textarea").forEach((field) => {
+    if (!field.validity.valid) showValidationMessage({ target: field });
+  });
+}
+
+function clearValidationMessage(event) {
+  const field = event.target;
+  if (field.setCustomValidity) field.setCustomValidity("");
+}
 
 const icons = {
   clients: Building2,
@@ -47,9 +98,27 @@ const icons = {
   exports: FileDown,
   engagements: Users,
   permissions: ShieldCheck,
+  "tax-intelligence": Activity,
+  trash: Trash2,
+};
+
+const pageHelp = {
+  dashboard: "Xem tổng quan hoạt động tiếp nhận, xử lý và tình trạng dữ liệu trong phạm vi tài khoản.",
+  clients: "Tìm khách hàng theo tên, mã số thuế hoặc mã nội bộ. Chọn một dòng để xem thông tin khách hàng.",
+  upload: "Chọn khách hàng, hồ sơ dịch vụ và tải chứng từ. Kiểm tra tên file, định dạng và kết quả tiếp nhận trước khi gửi.",
+  documents: "Theo dõi chứng từ theo trạng thái, người gửi và thời điểm. Dùng ô tìm kiếm để lọc hoặc mở chi tiết.",
+  jobs: "Xem lịch sử xử lý, kết quả OCR/xử lý nền và mã lỗi. Chỉ dữ liệu trong phạm vi tài khoản được phép xem.",
+  review: "Kiểm tra dữ liệu trích xuất, sửa trường có sai lệch và gửi kết quả cho quản lý phê duyệt.",
+  approval: "Xem hồ sơ chờ duyệt, kiểm tra gói bằng chứng và phê duyệt hoặc trả lại đúng phạm vi được giao.",
+  exports: "Tạo/tải gói dữ liệu đã được phê duyệt. Chỉ chứng từ hợp lệ trong phạm vi quyền mới được xuất.",
+  engagements: "Tạo và quản lý hồ sơ dịch vụ theo khách hàng; phân công vai trò nghiệp vụ trong từng hồ sơ.",
+  permissions: "Quản lý tài khoản, trạng thái hoạt động và vai trò theo khách hàng/hồ sơ. Cấp quyền hệ thống chỉ qua công cụ vận hành.",
+  "tax-intelligence": "Chọn lô hồ sơ, kỳ hóa đơn và bảng kê CSV để đối soát. Kết quả chỉ là tín hiệu hỗ trợ rà soát, không thay thế kết luận cơ quan thuế.",
+  trash: "Khôi phục dữ liệu đã chuyển vào thùng rác hoặc xóa vĩnh viễn nếu có quyền quản trị.",
 };
 
 function rolesFor(me) {
+  if (me?.system_roles?.includes("administrator")) return [...new Set(me.system_roles)];
   return [...new Set([
     ...(me?.system_roles || []),
     ...(me?.engagements || []).flatMap((item) => item.roles || []),
@@ -105,9 +174,50 @@ function mergeResults(current, incoming) {
   return [...merged.values()];
 }
 
+function PasswordField({ label, value, onChange, placeholder, autoComplete, minLength, maxLength, required }) {
+  const [visible, setVisible] = useState(false);
+  const Icon = visible ? EyeOff : Eye;
+
+  return (
+    <label>
+      <span>{label}{required && <span className="required-marker"> (*)</span>}</span>
+      <span className="password-field">
+        <input
+          type={visible ? "text" : "password"}
+          aria-label={label}
+          value={value}
+          onChange={onChange}
+          placeholder={placeholder}
+          autoComplete={autoComplete}
+          minLength={minLength}
+          maxLength={maxLength}
+          required={required}
+        />
+        <button
+          className="password-toggle"
+          type="button"
+          aria-label={visible ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+          aria-pressed={visible}
+          onClick={() => setVisible((current) => !current)}
+        >
+          <Icon size={20} aria-hidden="true" />
+        </button>
+      </span>
+    </label>
+  );
+}
+
 function LoginPage({ config, error, onLogin, busy }) {
+  const confirmAction = useConfirm();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [resetStep, setResetStep] = useState("login");
+  const [resetToken, setResetToken] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState("");
+  const [resetMessage, setResetMessage] = useState("");
 
   const isPassword = config?.mode === "password";
   const isOidc = config?.mode === "oidc";
@@ -115,6 +225,66 @@ function LoginPage({ config, error, onLogin, busy }) {
   async function submit(event) {
     event.preventDefault();
     await onLogin(username, password);
+  }
+
+  async function requestReset(event) {
+    event.preventDefault();
+    const confirmed = await confirmAction({
+      title: "Xác nhận gửi yêu cầu đặt lại mật khẩu",
+      message: `Gửi yêu cầu quên mật khẩu cho tài khoản ${username}?`,
+      confirmText: "Gửi yêu cầu",
+    });
+    if (!confirmed) return;
+    setResetBusy(true);
+    setResetError("");
+    setResetMessage("");
+    try {
+      const result = await requestPasswordReset(username);
+      setResetMessage(result.message);
+      setResetStep("confirm");
+    } catch (requestError) {
+      setResetError(requestError.message || "Không thể gửi yêu cầu đặt lại mật khẩu.");
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  async function confirmReset(event) {
+    event.preventDefault();
+    setResetError("");
+    if (newPassword !== confirmNewPassword) {
+      setResetError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+    const confirmed = await confirmAction({
+      title: "Xác nhận đặt mật khẩu mới",
+      message: `Đặt mật khẩu mới cho tài khoản ${username}?`,
+      confirmText: "Đổi mật khẩu",
+    });
+    if (!confirmed) return;
+    setResetBusy(true);
+    try {
+      const result = await confirmPasswordReset(username, resetToken, newPassword);
+      setResetMessage(result.message);
+      setResetStep("login");
+      setResetToken("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      setPassword("");
+    } catch (requestError) {
+      setResetError(requestError.message || "Không thể đặt lại mật khẩu.");
+    } finally {
+      setResetBusy(false);
+    }
+  }
+
+  function backToLogin() {
+    setResetError("");
+    setResetMessage("");
+    setResetToken("");
+    setNewPassword("");
+    setConfirmNewPassword("");
+    setResetStep("login");
   }
 
   return (
@@ -137,12 +307,14 @@ function LoginPage({ config, error, onLogin, busy }) {
           Sử dụng tài khoản được quản trị viên cấp để truy cập hệ thống.
         </p>
 
-        {error && <div className="notice" role="alert">{error}</div>}
+        {resetStep === "login" && error && <div className="notice" role="alert">{error}</div>}
+        {resetStep === "login" && resetMessage && <div className="notice success" role="status">{resetMessage}</div>}
+        {resetError && <div className="notice" role="alert">{resetError}</div>}
 
-        {isPassword && (
+        {isPassword && resetStep === "login" && (
           <form onSubmit={submit}>
             <label>
-              Tên đăng nhập
+              <span>Tên đăng nhập<span className="required-marker"> (*)</span></span>
               <input
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
@@ -152,17 +324,14 @@ function LoginPage({ config, error, onLogin, busy }) {
               />
             </label>
 
-            <label>
-              Mật khẩu
-              <input
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                placeholder="Nhập mật khẩu"
-                autoComplete="current-password"
-                required
-              />
-            </label>
+            <PasswordField
+              label="Mật khẩu"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="Vui lòng nhập mật khẩu"
+              autoComplete="current-password"
+              required
+            />
 
             <button
               type="submit"
@@ -170,6 +339,89 @@ function LoginPage({ config, error, onLogin, busy }) {
             >
               {busy ? "Đang xác thực..." : "Đăng nhập"}
             </button>
+          </form>
+        )}
+
+        {isPassword && resetStep === "login" && (
+          <button
+            className="login-link"
+            type="button"
+            onClick={() => {
+              setResetError("");
+              setResetMessage("");
+              setResetStep("request");
+            }}
+          >
+            Quên mật khẩu?
+          </button>
+        )}
+
+        {isPassword && resetStep === "request" && (
+          <form onSubmit={requestReset}>
+            <h2>Yêu cầu đặt lại mật khẩu</h2>
+            <p className="muted">Nhập tên đăng nhập. Nếu tài khoản đủ điều kiện, mã dùng một lần sẽ được gửi đến email đã đăng ký.</p>
+            <label>
+              <span>Tên đăng nhập<span className="required-marker"> (*)</span></span>
+              <input
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+                placeholder="Nhập tên đăng nhập"
+                autoComplete="username"
+                required
+              />
+            </label>
+            <button type="submit" disabled={resetBusy || !username.trim()}>
+              {resetBusy ? "Đang gửi yêu cầu..." : "Gửi yêu cầu"}
+            </button>
+            <button className="login-link" type="button" onClick={backToLogin}>Quay lại đăng nhập</button>
+          </form>
+        )}
+
+        {isPassword && resetStep === "confirm" && (
+          <form onSubmit={confirmReset}>
+            <h2>Tạo mật khẩu mới</h2>
+            {resetMessage && <div className="notice success" role="status">{resetMessage}</div>}
+            <p className="muted">Nhập mã trong email đã đăng ký. Mã chỉ dùng một lần và hết hạn sau 20 phút.</p>
+            <label>
+              <span>Tên đăng nhập</span>
+              <input value={username} readOnly autoComplete="username"/>
+            </label>
+            <label>
+              <span>Mã đặt lại mật khẩu<span className="required-marker"> (*)</span></span>
+              <input
+                value={resetToken}
+                onChange={(event) => setResetToken(event.target.value.trim())}
+                placeholder="Dán mã trong email"
+                minLength={32}
+                maxLength={64}
+                autoComplete="one-time-code"
+                required
+              />
+            </label>
+            <PasswordField
+              label="Mật khẩu mới"
+              value={newPassword}
+              onChange={setNewPassword}
+              placeholder="Nhập mật khẩu mới (ít nhất 12 ký tự)"
+              minLength={12}
+              maxLength={128}
+              autoComplete="new-password"
+              required
+            />
+            <PasswordField
+              label="Nhập lại mật khẩu mới"
+              value={confirmNewPassword}
+              onChange={setConfirmNewPassword}
+              placeholder="Nhập lại mật khẩu mới"
+              minLength={12}
+              maxLength={128}
+              autoComplete="new-password"
+              required
+            />
+            <button type="submit" disabled={resetBusy || !resetToken || !newPassword || !confirmNewPassword}>
+              {resetBusy ? "Đang cập nhật..." : "Đặt mật khẩu mới"}
+            </button>
+            <button className="login-link" type="button" disabled={resetBusy} onClick={backToLogin}>Quay lại đăng nhập</button>
           </form>
         )}
 
@@ -184,6 +436,76 @@ function LoginPage({ config, error, onLogin, busy }) {
             Chưa thể đăng nhập. Vui lòng liên hệ quản trị viên.
           </div>
         )}
+      </div>
+    </div>
+  );
+}
+
+function PasswordChangePage({ busy, onChange, onLogout }) {
+  const confirmAction = useConfirm();
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+
+  async function submit(event) {
+    event.preventDefault();
+    setError("");
+    if (password !== confirmPassword) {
+      setError("Mật khẩu xác nhận không khớp.");
+      return;
+    }
+    const confirmed = await confirmAction({
+      title: "Xác nhận đổi mật khẩu",
+      message: "Mật khẩu tạm thời sẽ bị thay thế bằng mật khẩu mới này.",
+      confirmText: "Đổi mật khẩu",
+    });
+    if (!confirmed) return;
+    try {
+      await onChange(password);
+    } catch (changeError) {
+      setError(changeError.message || "Không thể đổi mật khẩu.");
+    }
+  }
+
+  return (
+    <div className="login">
+      <div className="loginbrand">
+        <div className="logo">TH</div>
+        <h1>THTAX</h1>
+        <p>Hệ thống quản lý chứng từ thuế nội bộ.</p>
+      </div>
+      <div className="loginform">
+        <h1>Đổi mật khẩu tạm thời</h1>
+        <p className="muted">Bạn cần tạo mật khẩu riêng trước khi tiếp tục sử dụng hệ thống.</p>
+        {error && <div className="notice" role="alert">{error}</div>}
+        <form onSubmit={submit}>
+          <PasswordField
+            label="Mật khẩu mới"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            placeholder="Nhập mật khẩu mới (ít nhất 12 ký tự)"
+            minLength={12}
+            maxLength={128}
+            autoComplete="new-password"
+            required
+          />
+          <PasswordField
+            label="Nhập lại mật khẩu mới"
+            value={confirmPassword}
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            placeholder="Nhập lại mật khẩu mới"
+            minLength={12}
+            maxLength={128}
+            autoComplete="new-password"
+            required
+          />
+          <button type="submit" disabled={busy || !password || !confirmPassword}>
+            {busy ? "Đang cập nhật..." : "Đổi mật khẩu"}
+          </button>
+        </form>
+        <button className="login-link" type="button" disabled={busy} onClick={onLogout}>
+          Đăng xuất
+        </button>
       </div>
     </div>
   );
@@ -314,6 +636,7 @@ function Dashboard({ me, menus }) {
 }
 
 function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
+  const confirmAction = useConfirm();
   const [inspection, setInspection] = useState(null);
   const isRequester = (me?.engagements || []).some((scope) => scope.roles?.includes("requester"));
   const isReviewer = (me?.engagements || []).some((scope) => scope.roles?.includes("reviewer"));
@@ -500,6 +823,12 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
       return;
     }
 
+    const confirmed = await confirmAction({
+      title: "Xác nhận tải chứng từ",
+      message: `${activeBatch ? "Tải lên" : "Tạo batch mới và tải lên"} ${files.length} chứng từ cho khách hàng ${selectedClient?.name || clientId}, Engagement ${engagementId}?`,
+      confirmText: activeBatch ? "Tải chứng từ" : "Tạo batch và tải",
+    });
+    if (!confirmed) return;
     setUploading(true);
 
     try {
@@ -628,7 +957,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
         ) : (
           <form onSubmit={submit}>
             <label className="field-label">
-              Khách hàng
+              <span>Khách hàng<span className="required-marker"> (*)</span></span>
               <select
                 value={clientId}
                 onChange={handleClientChange}
@@ -645,7 +974,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
             </label>
 
             <label className="field-label">
-              Engagement
+              <span>Engagement<span className="required-marker"> (*)</span></span>
               <select
                 value={engagementId}
                 onChange={handleEngagementChange}
@@ -666,7 +995,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
 
             <label className="drop premium-drop">
               <UploadCloud size={40} />
-              <strong>Chọn chứng từ PDF, JPG, PNG hoặc XML</strong>
+              <strong>Chọn chứng từ PDF, JPG, PNG hoặc XML<span className="required-marker"> (*)</span></strong>
               <span>
                 Tối đa 20 MiB mỗi file. PDF tối đa 30 trang.
               </span>
@@ -674,6 +1003,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
                 type="file"
                 multiple
                 accept={ACCEPT}
+                required={files.length === 0}
                 disabled={uploading}
                 onChange={handleFileSelection}
               />
@@ -760,7 +1090,7 @@ function UploadPage({ activeBatch, setActiveBatch, results, setResults, me }) {
               <strong>{item.file}</strong>
               <span>
                 {item.ok
-                  ? `Đã nhận — ${item.status || item.outcome || "accepted"}`
+                  ? `Đã nhận — ${resolveStatusLabel(item.status || item.outcome || "accepted")}`
                   : item.error}
               </span>
               {isRequester && item.batchId && !item.local && (
@@ -808,34 +1138,13 @@ function formatBytes(value) {
   return `${(value / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-const statusLabels = {
-  accepted: "Đã tiếp nhận",
-  duplicate: "Trùng lặp",
-  rejected: "Bị từ chối",
-  quarantined: "Cách ly",
-  received: "Đã tiếp nhận",
-  queued: "Đang chờ",
-  running: "Đang xử lý",
-  succeeded: "Thành công",
-  failed: "Thất bại",
-  dead_letter: "Thất bại cuối",
-  needs_review: "Cần kiểm tra",
-  needs_ocr: "Cần OCR",
-  approved: "Đã duyệt",
-  waiting_manager_approval: "Chờ Manager phê duyệt",
-  needs_resubmission: "Cần bổ sung / gửi lại",
-  returned: "Trả về Reviewer",
-  in_review: "Đang được Reviewer kiểm tra",
-  processing_retry: "Chờ xử lý lại",
-  manual_investigation: "Chờ điều tra thủ công",
-  superseded: "Đã thay thế",
-};
+
 
 function StatusBadge({ value }) {
   const status = String(value || "unknown").toLowerCase();
   return (
     <span className={`thtax-status status-${status}`}>
-      {statusLabels[status] || value || "Chưa xác định"}
+      {resolveStatusLabel(value, "Chưa xác định")}
     </span>
   );
 }
@@ -990,9 +1299,9 @@ function DocumentDetail({ item, onClose }) {
                     <tbody role="rowgroup">
                       {fields.map((field) => (
                         <tr role="row" key={field.id}>
-                          <td role="cell" data-label="Trường dữ liệu">{field.field_name}</td>
-                          <td role="cell" data-label="Giá trị gốc">{field.raw_value ?? "—"}</td>
-                          <td role="cell" data-label="Giá trị chuẩn hóa">{field.normalized_value ?? "—"}</td>
+                          <td role="cell" data-label="Trường dữ liệu"><ExpandableText>{resolveFieldLabel(field.field_name)}</ExpandableText></td>
+                          <td role="cell" data-label="Giá trị gốc"><ExpandableText>{field.raw_value ?? "—"}</ExpandableText></td>
+                          <td role="cell" data-label="Giá trị chuẩn hóa"><ExpandableText>{field.normalized_value ?? "—"}</ExpandableText></td>
                           <td role="cell" data-label="Độ tin cậy">
                             {field.confidence == null
                               ? "—"
@@ -1018,14 +1327,14 @@ function DocumentDetail({ item, onClose }) {
               {fieldValidations.map((validation) => (
                 <div className="thtax-validation" key={validation.id}>
                   <StatusBadge value={validation.status} />
-                  <strong>{validation.rule_code}</strong>
+                  <strong title={validation.rule_code}>{resolveValidationLabel(validation.rule_code)}</strong>
                   <span>{validation.message || "Không có mô tả"}</span>
                 </div>
               ))}
               {documentValidations.map((validation) => (
                 <div className="thtax-validation" key={validation.id}>
                   <StatusBadge value={validation.status} />
-                  <strong>{validation.rule_code}</strong>
+                  <strong title={validation.rule_code}>{resolveValidationLabel(validation.rule_code)}</strong>
                   <span>{validation.message || "Không có mô tả"}</span>
                 </div>
               ))}
@@ -1056,7 +1365,7 @@ function DocumentDetail({ item, onClose }) {
                       <td role="cell" data-label="Trạng thái"><StatusBadge value={job.display_status || job.status} /></td>
                       <td role="cell" data-label="Bắt đầu">{formatDate(job.started_at)}</td>
                       <td role="cell" data-label="Kết thúc">{formatDate(job.finished_at)}</td>
-                      <td role="cell" data-label="Lỗi">{job.error?.message || job.error?.code || "—"}</td>
+                      <td role="cell" data-label="Lỗi"><ExpandableText>{job.error?.message || job.error?.code || "—"}</ExpandableText></td>
                     </tr>
                   ))}
                 </tbody>
@@ -1071,20 +1380,22 @@ function DocumentDetail({ item, onClose }) {
 
 function DocumentsPage({ me, setActiveBatch }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [inspection, setInspection] = useState(null);
   const [returned, setReturned] = useState(null);
   const [returnedOffset, setReturnedOffset] = useState(0);
+  const [returnedLimit, setReturnedLimit] = useState(50);
   const [returnedError, setReturnedError] = useState("");
   const [returnedLoading, setReturnedLoading] = useState(false);
   const isRequester = (me?.engagements || []).some((scope) => scope.roles?.includes("requester"));
   const isReviewer = (me?.engagements || []).some((scope) => scope.roles?.includes("reviewer"));
   const isManager = (me?.engagements || []).some((scope) => scope.roles?.includes("engagement_manager"));
 
-  async function loadReturned(nextOffset = 0) {
+  async function loadReturned(nextOffset = 0, nextLimit = returnedLimit) {
     setReturnedLoading(true);
     setReturnedError("");
     try {
-      const data = await listReturnedDocuments(nextOffset);
+      const data = await listReturnedDocuments(nextOffset, nextLimit);
       setReturned(data);
       setReturnedOffset(nextOffset);
     } catch (err) {
@@ -1097,30 +1408,57 @@ function DocumentsPage({ me, setActiveBatch }) {
   const [items, setItems] = useState([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
+  const [limit, setLimit] = useState(50);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
   const [selected, setSelected] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const limit = 50;
+  const requestedDocumentId = searchParams.get("document_id");
 
+  useEffect(() => {
+    const requestedSearch = searchParams.get("search")?.trim();
+    if (requestedSearch) setSearch(requestedSearch);
+  }, [searchParams]);
   async function load() {
     setLoading(true);
     setError("");
     try {
-      const [submissions, workflow] = await Promise.all([
-        apiRequest(`/submissions?limit=${limit}&offset=${offset}`),
-        apiRequest(`/workflow-history?limit=${limit}&offset=${offset}`),
+      const target = offset + limit;
+      const firstLimit = Math.min(200, target);
+      const [firstSubmissions, firstWorkflow] = await Promise.all([
+        apiRequest(`/submissions?limit=${firstLimit}&offset=0`),
+        apiRequest(`/workflow-history?limit=${firstLimit}&offset=0`),
       ]);
-      const workflowItems = (workflow?.items || []).map((item) => ({
+      async function loadSource(path, firstPage) {
+        const pageOffsets = [];
+        for (let pageOffset = firstPage.limit; pageOffset < Math.min(firstPage.total, target); pageOffset += 200) {
+          pageOffsets.push(pageOffset);
+        }
+        const pages = await Promise.all(pageOffsets.map((pageOffset) =>
+          apiRequest(`${path}?limit=200&offset=${pageOffset}`)
+        ));
+        return {
+          total: firstPage.total || 0,
+          items: [...(firstPage.items || []), ...pages.flatMap((page) => page.items || [])],
+        };
+      }
+      const [submissions, workflow] = await Promise.all([
+        loadSource("/submissions", firstSubmissions),
+        loadSource("/workflow-history", firstWorkflow),
+      ]);
+      const workflowItems = workflow.items.map((item) => ({
         ...item,
         submission_id: item.event_id,
         outcome: item.event,
         history_role: item.role,
         received_at: item.event_at,
       }));
-      setItems([...(submissions?.items || []), ...workflowItems]);
-      setTotal((submissions?.total || 0) + (workflow?.total || 0));
+      const orderedItems = [...submissions.items, ...workflowItems].sort((first, second) =>
+        new Date(second.event_at || second.received_at || 0) - new Date(first.event_at || first.received_at || 0)
+      );
+      setItems(orderedItems.slice(offset, target));
+      setTotal(submissions.total + workflow.total);
     } catch (err) {
       setError(err.message || "Không thể tải danh sách chứng từ.");
     } finally {
@@ -1130,7 +1468,7 @@ function DocumentsPage({ me, setActiveBatch }) {
 
   useEffect(() => {
     load();
-  }, [offset]);
+  }, [offset, limit]);
 
   const visibleItems = items.filter((item) => {
     const matchesKeyword = matchesSearch(search, item.file_name, item.uploaded_by, item.document_id, item.batch_id);
@@ -1143,6 +1481,18 @@ function DocumentsPage({ me, setActiveBatch }) {
 
     return matchesKeyword && matchesFilter;
   });
+
+  useEffect(() => {
+    if (!requestedDocumentId || loading) return;
+    const timer = window.setTimeout(() => {
+      const row = document.querySelector(`[data-document-id="${CSS.escape(requestedDocumentId)}"]`);
+      if (!row) return;
+      row.scrollIntoView({ behavior: "smooth", block: "center" });
+      row.classList.add("ai-target-row");
+      window.setTimeout(() => row.classList.remove("ai-target-row"), 3000);
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [requestedDocumentId, loading, search, offset, limit]);
 
   return (
     <section>
@@ -1172,7 +1522,7 @@ function DocumentsPage({ me, setActiveBatch }) {
               {returned.items?.filter((item) => requesterScope(me, item) && item.uploaded_by === me.user_id)
                 .map((item) => (
                   <div className="file" key={item.batch_id + ":" + item.document_id}>
-                    <strong>{item.file_name}</strong>
+                    <strong><ExpandableText>{item.file_name}</ExpandableText></strong>
                     <span>{item.engagement_id} · Cần bổ sung</span>
                     <button type="button" className="secondary"
                       onClick={() => setInspection({ batchId: item.batch_id, documentId: item.document_id, submissionId: item.submission_id })}>
@@ -1182,10 +1532,10 @@ function DocumentsPage({ me, setActiveBatch }) {
                 ))}
               {returned.total === 0 && <p>Không có chứng từ cần bổ sung.</p>}
               <div className="g97-actions">
-                <button type="button" className="secondary" disabled={!returnedOffset}
-                  onClick={() => loadReturned(Math.max(0, returnedOffset - 50))}>Trước</button>
-                <button type="button" className="secondary" disabled={returnedOffset + 50 >= returned.total}
-                  onClick={() => loadReturned(returnedOffset + 50)}>Tiếp</button>
+                <TablePagination total={returned.total} offset={returnedOffset} limit={returnedLimit}
+                  disabled={returnedLoading}
+                  onPageChange={loadReturned}
+                  onPageSizeChange={(value) => { setReturnedLimit(value); loadReturned(0, value); }} />
               </div>
             </>
           )}
@@ -1194,10 +1544,10 @@ function DocumentsPage({ me, setActiveBatch }) {
 
       <div className="panel">
         <div className="thtax-toolbar">
-          <SearchForm value={search} onSearch={setSearch} disabled={loading}
+          <SearchForm value={search} onSearch={(value) => { setSearch(value); setOffset(0); }} disabled={loading}
             label="Tìm chứng từ" placeholder="Tên file, người gửi, mã chứng từ…"
             scope="Tìm trong trang hiện tại." />
-          <select aria-label="Lọc trạng thái" value={filter} onChange={(event) => setFilter(event.target.value)}>
+          <select aria-label="Lọc trạng thái" value={filter} onChange={(event) => { setFilter(event.target.value); setOffset(0); }}>
             <option value="all">Tất cả trạng thái</option>
             <option value="accepted">Đã tiếp nhận</option>
             <option value="processing">Đang xử lý</option>
@@ -1226,7 +1576,7 @@ function DocumentsPage({ me, setActiveBatch }) {
               </thead>
               <tbody role="rowgroup">
                 {visibleItems.map((item) => (
-                  <tr role="row" key={item.event_id || item.submission_id}>
+                  <tr role="row" key={item.event_id || item.submission_id} data-document-id={item.document_id}>
                     <td role="cell" data-label="Tên file">
                       <strong>{item.file_name}</strong>
                       <div className="muted">{formatBytes(item.size)}</div>
@@ -1243,7 +1593,7 @@ function DocumentsPage({ me, setActiveBatch }) {
                     </td>
                     <td role="cell" data-label="Trạng thái xử lý"><StatusBadge value={item.status || item.outcome} /></td>
                     <td role="cell" data-label="Trạng thái nghiệp vụ"><StatusBadge value={item.review_status || "Chưa chuyển xử lý"} /></td>
-                    <td role="cell" data-label="Người gửi">{item.uploaded_by || "—"}</td>
+                    <td role="cell" data-label="Người gửi"><ExpandableText>{item.uploaded_by || "—"}</ExpandableText></td>
                     <td role="cell" data-label="Thời điểm gửi">{formatDate(item.history_role ? item.event_at : item.received_at)}</td>
                     <td role="cell" data-label="Chi tiết">
                       {(item.document_id || (isRequester && item.batch_id)) ? (
@@ -1257,7 +1607,7 @@ function DocumentsPage({ me, setActiveBatch }) {
                           Xem
                         </button>
                       ) : (
-                        <span className="muted">{item.reason || "Không tạo tài liệu"}</span>
+                        <span className="muted"><ExpandableText>{resolveStatusLabel(item.reason, "Không tạo tài liệu")}</ExpandableText></span>
                       )}
                     </td>
                   </tr>
@@ -1267,27 +1617,10 @@ function DocumentsPage({ me, setActiveBatch }) {
           </div>
         )}
 
-        <div className="thtax-pagination">
-          <span>{search || filter !== "all" ? `${visibleItems.length} kết quả trên trang · ` : ""}{total} bản ghi</span>
-          <div>
-            <button
-              className="secondary"
-              type="button"
-              disabled={offset === 0 || loading}
-              onClick={() => setOffset((value) => Math.max(0, value - limit))}
-            >
-              Trước
-            </button>
-            <button
-              className="secondary"
-              type="button"
-              disabled={offset + limit >= total || loading}
-              onClick={() => setOffset((value) => value + limit)}
-            >
-              Tiếp
-            </button>
-          </div>
-        </div>
+        {search || filter !== "all" ? <p className="muted">{visibleItems.length} kết quả phù hợp trên trang hiện tại.</p> : null}
+        <TablePagination total={total} offset={offset} limit={limit} disabled={loading}
+          onPageChange={setOffset}
+          onPageSizeChange={(value) => { setLimit(value); setOffset(0); }} />
       </div>
 
       {selected && (
@@ -1370,6 +1703,7 @@ function ProcessingHistoryPage() {
   }, []);
 
   const visibleRows = rows.filter(job => matchesSearch(search, job.file_name, job.document_id, job.status, job.display_status));
+  const pager = useTablePagination(visibleRows, search);
   return (
     <section>
       <div className="enterprise-heading">
@@ -1406,14 +1740,14 @@ function ProcessingHistoryPage() {
                 </tr>
               </thead>
               <tbody role="rowgroup">
-                {visibleRows.map((job) => (
+                {pager.items.map((job) => (
                   <tr role="row" key={job.job_id}>
-                    <td role="cell" data-label="Tên chứng từ">{job.file_name}</td>
+                    <td role="cell" data-label="Tên chứng từ"><ExpandableText>{job.file_name}</ExpandableText></td>
                     <td role="cell" data-label="Lần chạy">{job.attempt_no}/{job.max_attempts}</td>
                     <td role="cell" data-label="Trạng thái Job"><StatusBadge value={job.display_status || job.status} /></td>
                     <td role="cell" data-label="Thời điểm tạo">{formatDate(job.created_at)}</td>
                     <td role="cell" data-label="Thời gian xử lý">{job.duration_ms == null ? "—" : `${job.duration_ms} ms`}</td>
-                    <td role="cell" data-label="Lỗi">{job.error?.message || job.error?.code || "—"}</td>
+                    <td role="cell" data-label="Lỗi"><ExpandableText>{job.error?.message || job.error?.code || "—"}</ExpandableText></td>
                     <td role="cell" data-label="Chi tiết">
                       <button
                         className="secondary"
@@ -1429,6 +1763,8 @@ function ProcessingHistoryPage() {
             </table>
           </div>
         )}
+        {!loading && <TablePagination total={pager.total} offset={pager.offset} limit={pager.limit}
+          onPageChange={pager.setOffset} onPageSizeChange={pager.setLimit} />}
       </div>
 
       {selected && (
@@ -1466,6 +1802,7 @@ function Placeholder({ title }) {
 }
 
 function Portal() {
+  const confirmAction = useConfirm();
   const [auth, setAuth] = useState({
     status: "loading",
     config: null,
@@ -1528,9 +1865,12 @@ function Portal() {
   const navigate = useNavigate();
   const location = useLocation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const menuButton = useRef(null);
   const sidebarClose = useRef(null);
   useEffect(() => { setSidebarOpen(false); }, [location.pathname]);
+  useEffect(() => { setHelpOpen(false); }, [location.pathname]);
   useEffect(() => {
     if (!sidebarOpen) return;
     sidebarClose.current?.focus();
@@ -1557,6 +1897,18 @@ function Portal() {
           if (active) {
             setAuth({
               status: "anonymous",
+              config,
+              me: null,
+              error: "",
+            });
+          }
+          return;
+        }
+
+        if (requiresPasswordChange()) {
+          if (active) {
+            setAuth({
+              status: "password_change",
               config,
               me: null,
               error: "",
@@ -1610,7 +1962,16 @@ function Portal() {
         return;
       }
 
-      await loginWithPassword(username, password);
+      const result = await loginWithPassword(username, password);
+      if (result.password_change_required) {
+        setAuth((current) => ({
+          ...current,
+          status: "password_change",
+          me: null,
+          error: "",
+        }));
+        return;
+      }
 
       const me = await apiRequest("/me");
 
@@ -1627,7 +1988,29 @@ function Portal() {
     }
   }
 
+  async function handlePasswordChange(password) {
+    setBusy(true);
+    try {
+      await changeTemporaryPassword(password);
+      const me = await apiRequest("/me");
+      setAuth((current) => ({
+        ...current,
+        status: "authenticated",
+        me,
+        error: "",
+      }));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleLogout() {
+    const confirmed = await confirmAction({
+      title: "Xác nhận đăng xuất",
+      message: "Bạn có muốn đăng xuất không?",
+      confirmText: "Đăng xuất",
+    });
+    if (!confirmed) return;
     const userId = auth.me?.user_id;
     if (userId) {
       sessionStorage.removeItem(`thtax:active-upload-batch:${userId}`);
@@ -1652,6 +2035,15 @@ function Portal() {
   }
 
   if (auth.status !== "authenticated") {
+    if (auth.status === "password_change") {
+      return (
+        <PasswordChangePage
+          busy={busy}
+          onChange={handlePasswordChange}
+          onLogout={handleLogout}
+        />
+      );
+    }
     return (
       <LoginPage
         config={auth.config}
@@ -1687,48 +2079,34 @@ function Portal() {
   return (
     <div className="shell">
       {sidebarOpen && <button type="button" className="ux-nav-backdrop" aria-label="Đóng menu" onClick={() => { setSidebarOpen(false); menuButton.current?.focus(); }} />}
-      <aside id="workspace-navigation" className={sidebarOpen ? "ux-sidebar-open" : ""}>
-        <div className="brand">
-          <div className="logo">TH</div>
-          <div>
-            <b>THTAX</b>
-            <small>Enterprise Platform</small>
-          </div>
-          <button ref={sidebarClose} type="button" className="ux-sidebar-close" aria-label="Đóng điều hướng" onClick={() => { setSidebarOpen(false); menuButton.current?.focus(); }}><X size={20} /></button>
-        </div>
-
+      <aside id="workspace-navigation" className={`${sidebarOpen ? "ux-sidebar-open" : ""}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
         <div className="navlabel">KHÔNG GIAN LÀM VIỆC</div>
 
         <nav>
-          <NavLink to="/" end onClick={() => setSidebarOpen(false)}>
+          <NavLink to="/" end aria-label="Dashboard" title={sidebarCollapsed ? "Dashboard" : undefined} onClick={() => setSidebarOpen(false)}>
             <LayoutDashboard size={19} />
-            Dashboard
+            <span className="sidebar-link-label">Dashboard</span>
           </NavLink>
 
           {menus.map((id) => {
             const Icon = icons[id] || Files;
 
             return (
-              <NavLink key={id} to={`/${id}`} onClick={() => setSidebarOpen(false)}>
+              <NavLink key={id} to={`/${id}`} aria-label={pages[id]} title={sidebarCollapsed ? pages[id] : undefined}
+                onClick={() => setSidebarOpen(false)}>
                 <Icon size={19} />
-                {pages[id]}
+                <span className="sidebar-link-label">{pages[id]}</span>
               </NavLink>
             );
           })}
         </nav>
 
         <footer>
-          <div className="sidebar-profile">
-            <UserRound size={22} />
-            <div>
-              <strong>{auth.me.user_id}</strong>
-              <small>
-                {roleNames
-                  .map((role) => roleLabels[role] || role)
-                  .join(", ")}
-              </small>
-            </div>
-          </div>
+          <button type="button" className="sidebar-collapse" aria-label={sidebarCollapsed ? "Mở rộng menu" : "Thu gọn menu"}
+            title={sidebarCollapsed ? "Mở rộng" : "Thu gọn"} onClick={() => setSidebarCollapsed(value => !value)}>
+            {sidebarCollapsed ? <ChevronRight size={19} aria-hidden="true" /> : <ChevronLeft size={19} aria-hidden="true" />}
+            <span>{sidebarCollapsed ? "Mở rộng" : "Thu gọn"}</span>
+          </button>
         </footer>
       </aside>
 
@@ -1739,14 +2117,31 @@ function Portal() {
               aria-expanded={sidebarOpen} aria-controls="workspace-navigation" onClick={() => setSidebarOpen(value => !value)}>
               {sidebarOpen ? <X size={22} /> : <Menu size={22} />}
             </button>
+            <div className="ux-header-brand" aria-label="THTAX">
+              <span className="ux-header-logo">TH</span>
+              <div className="ux-header-brand-text">
+                <strong>THTAX</strong>
+                <small>Enterprise Platform</small>
+              </div>
+            </div>
             <div className="breadcrumbs" aria-label="Đường dẫn trang">
               {currentPage === "dashboard" ? <span aria-current="page">Dashboard</span> : <><NavLink to="/">Dashboard</NavLink><ChevronRight size={15} aria-hidden="true" /><span aria-current="page">{pageName}</span></>}
             </div>
           </div>
           <div className="header-actions">
+            <button type="button" className="ux-help-trigger" aria-label="Hướng dẫn trang"
+              aria-expanded={helpOpen} aria-controls="ux-page-help"
+              title="Hướng dẫn trang" onClick={() => setHelpOpen(value => !value)}>
+              <CircleHelp size={20} aria-hidden="true" />
+            </button>
             <AccountMenu me={auth.me} roleLabels={roleLabels} roleNames={roleNames} onLogout={handleLogout} locationKey={location.pathname}/>
           </div>
         </header>
+        {helpOpen && <div className="ux-page-help" id="ux-page-help" role="status">
+          <strong>Hướng dẫn · {pageName}</strong>
+          <p>{pageHelp[currentPage] || "Chức năng này giúp thao tác trong phạm vi quyền tài khoản đã được cấp."}</p>
+          <button type="button" onClick={() => setHelpOpen(false)}>Đã hiểu</button>
+        </div>}
 
         <main>
           <Routes>
@@ -1791,6 +2186,10 @@ function Portal() {
                     <Engagements me={auth.me} />
                   ) : id === "permissions" ? (
                     <AdminUsers me={auth.me} />
+                  ) : id === "tax-intelligence" ? (
+                    <TaxIntelligence me={auth.me} />
+                  ) : id === "trash" ? (
+                    <Trash me={auth.me} />
                   ) : (
                     <Placeholder title={pages[id]} />
                   )
@@ -1805,6 +2204,7 @@ function Portal() {
             />
           </Routes>
         </main>
+        <AiAssistant />
       </div>
     </div>
   );
@@ -1812,8 +2212,16 @@ function Portal() {
 
 export default function App() {
   return (
-    <BrowserRouter>
-      <Portal />
-    </BrowserRouter>
+    <div
+      style={{ display: "contents" }}
+      onInvalidCapture={showValidationMessage}
+      onChangeCapture={clearValidationMessage}
+      onFocusCapture={showValidationMessage}
+      onPointerDownCapture={prepareValidationMessages}
+    >
+      <BrowserRouter>
+        <Portal />
+      </BrowserRouter>
+    </div>
   );
 }

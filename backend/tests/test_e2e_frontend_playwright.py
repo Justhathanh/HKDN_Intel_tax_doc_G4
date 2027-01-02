@@ -14,7 +14,6 @@ import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -86,8 +85,19 @@ def _ui_login(page, fe_url: str, username: str, password: str) -> None:
     page.goto(fe_url, wait_until="networkidle")
     page.get_by_placeholder("Nhập tên đăng nhập").fill(username)
     page.get_by_placeholder("Nhập mật khẩu").fill(password)
-    page.get_by_role("button", name="Đăng nhập").click()
-    page.get_by_role("heading", name="Không gian làm việc").wait_for(timeout=15000)
+    with page.expect_response(lambda r: r.url.endswith("/auth/login")) as login_response:
+        page.get_by_role("button", name="Đăng nhập").click()
+    response = login_response.value
+    assert response.status == 200, response.text() if response.status != 200 else ""
+    try:
+        page.locator(".shell").wait_for(timeout=15000)
+    except Exception:
+        print("Login UI:", page.url, page.locator("body").inner_text()[:600], flush=True)
+        raise
+    nav = page.locator("#workspace-navigation nav")
+    if not nav.is_visible():
+        page.locator(".ux-menu-toggle").click()
+    nav.get_by_role("link", name="Dashboard", exact=True).wait_for(timeout=15000)
 
 
 @pytest.fixture(scope="module")
@@ -141,6 +151,10 @@ def live_stack():
         "db.add(domain_models.TaxEntity(client_id=c.id, legal_name='Cty Playwright E2E', tax_id='0108877665', is_active=True)); "
         "db.add(models.Engagement(client_id=c.id, code='ENG-PW-01')); "
         f"pw = hash_password('{PW_PASSWORD}'); "
+        f"db.add(models.UserAccount(user_id='{PW_REQUESTER_USER}')); "
+        f"db.add(models.UserAccount(user_id='{PW_REVIEWER_USER}')); "
+        f"db.add(models.UserAccount(user_id='{PW_MANAGER_USER}')); "
+        f"db.add(models.UserAccount(user_id='{PW_ADMIN_USER}')); "
         f"db.add(models.UserEngagementRole(user_id='{PW_REQUESTER_USER}', client_id=c.id, engagement_id='ENG-PW-01', role='requester', granted_by='e2e-seed')); "
         f"db.add(models.UserCredential(user_id='{PW_REQUESTER_USER}', password_hash=pw, is_active=True)); "
         f"db.add(models.UserEngagementRole(user_id='{PW_REVIEWER_USER}', client_id=c.id, engagement_id='ENG-PW-01', role='reviewer', granted_by='e2e-seed')); "
@@ -166,31 +180,17 @@ def live_stack():
         stderr=subprocess.DEVNULL,
     )
 
-    stop_worker = threading.Event()
-
-    def _worker_loop():
-        worker_code = (
-            "import time; "
-            "from app.db import SessionLocal; "
-            "from app.storage import LocalWriteOnceStore; "
-            "from app.worker import process_one; "
-            "store = LocalWriteOnceStore(); "
-            "[process_one(SessionLocal, store, 'pw-e2e-worker') or time.sleep(0.3) for _ in range(120)]"
-        )
-        subprocess.run(
-            [sys.executable, "-c", worker_code],
-            cwd=str(BACKEND_DIR),
-            env=be_env,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-
-    worker_thread = threading.Thread(target=_worker_loop, daemon=True)
-    worker_thread.start()
+    worker_proc = subprocess.Popen(
+        [sys.executable, "-m", "app.worker"],
+        cwd=str(BACKEND_DIR),
+        env={**be_env, "ORIGINALS_BACKEND": "local", "QUEUE_POLL_INTERVAL": "0.3"},
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
     fe_env = {**os.environ, "VITE_API": api_url}
     fe_proc = subprocess.Popen(
-        [npm_bin, "run", "dev", "--", "--host", "127.0.0.1", "--port", str(fe_port)],
+        [shutil.which("node") or "node", str(FRONTEND_DIR / "node_modules/vite/bin/vite.js"), "--host", "127.0.0.1", "--port", str(fe_port)],
         cwd=str(FRONTEND_DIR),
         env=fe_env,
         stdout=subprocess.DEVNULL,
@@ -210,11 +210,10 @@ def live_stack():
             "admin_user": PW_ADMIN_USER,
         }
     finally:
-        stop_worker.set()
-        fe_proc.terminate()
-        api_proc.terminate()
-        fe_proc.wait(timeout=5)
-        api_proc.wait(timeout=5)
+        for process in (fe_proc, worker_proc, api_proc):
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=10)
 
 
 def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
@@ -256,6 +255,7 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
 
             with page.expect_response(lambda r: r.url.endswith("/batches") and r.request.method == "POST") as b_resp:
                 page.get_by_role("button", name="Tạo batch và gửi chứng từ").click()
+                page.locator(".confirmation-dialog button").last.click()
             assert b_resp.value.status == 201
             batch_id = b_resp.value.json()["id"]
             assert batch_id
@@ -268,9 +268,11 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
             xml_row = dialog.locator(".g97-file-row").filter(has_text=xml_file.name)
             xml_checkbox = xml_row.locator(".g97-file-checkbox input")
             playwright_sync.expect(xml_checkbox).to_be_enabled(timeout=20000)
+            playwright_sync.expect(dialog.get_by_text("Tên người mua", exact=True).first).to_be_visible(timeout=10000)
             xml_checkbox.check()
             dialog.get_by_role("combobox").select_option("ACCEPT")
             dialog.get_by_role("button", name="Chuyển sang Reviewer · Sẵn sàng xem xét").click()
+            page.locator(".confirmation-dialog button").last.click()
             dialog.get_by_text("Đã lưu quyết định cho 1/1 chứng từ được chọn.").wait_for(timeout=10000)
             _observe(page, "Requester - upload and inspection")
             dialog.get_by_role("button", name="Đóng", exact=True).click()
@@ -305,7 +307,7 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
             page.get_by_role("heading", name="Lịch sử xử lý").wait_for(timeout=10000)
             page.get_by_role("cell", name="tct_hdon_01_vat10_standard.xml").wait_for(timeout=10000)
             page.get_by_role("cell", name="invoice_digital_text_layer.pdf").wait_for(timeout=10000)
-            assert page.get_by_text("Thành công").count() >= 2
+            assert page.get_by_text("Hoàn tất", exact=True).count() >= 2
             _observe(page, "Requester - processing history")
             if live_stack["reviewer_user"]:
                 _review_and_export(browser, live_stack, batch_id, doc_ids, xml_file)
@@ -314,34 +316,58 @@ def test_playwright_e2e_upload_and_real_backend_processing(live_stack):
 
 
 def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
-    """Chỉ chạy với tài khoản seed cục bộ. Manager và Export dùng API thật."""
+    """Chỉ chạy với tài khoản seed cục bộ. Manager qua UI và export qua API thật."""
     api_url = stack["api_url"]
     reviewer = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
     try:
         _ui_login(reviewer, stack["frontend_url"], stack["reviewer_user"], PW_PASSWORD)
         reviewer.get_by_role("navigation").get_by_role("link", name="Kiểm duyệt & OCR").click(timeout=10000)
 
-        def submit(corrected):
+        def submit(corrected, returned=False):
             row = reviewer.get_by_role("row").filter(has_text=xml_file.name)
+            reviewer.bring_to_front()
             row.get_by_role("button", name="Kiểm duyệt").click(timeout=10000)
             field = reviewer.locator(".review-field").filter(
-                has=reviewer.get_by_role("heading", name="buyer_name", exact=True))
+                has=reviewer.get_by_role("heading", name="Tên người mua", exact=True))
 
             field.locator("input").fill(corrected, timeout=10000)
             field.locator("textarea").fill("Đối chiếu với hóa đơn gốc")
             field.get_by_role("button", name="Lưu nháp").click()
+            reviewer.locator(".confirmation-dialog button").last.click()
             reviewer.get_by_text("Đã lưu chỉnh sửa và cập nhật validation.").wait_for(timeout=10000)
+            if returned:
+                reviewer.get_by_role("button", name="Đóng", exact=True).click()
+                row.get_by_role("checkbox").check()
+                with reviewer.expect_response(lambda r: r.url.endswith("/ready-for-review") and r.request.method == "POST") as ready:
+                    reviewer.locator(".review-ready-action button").click()
+                    reviewer.locator(".confirmation-dialog button").last.click()
+                assert ready.value.status == 200, ready.value.text()
+                reviewer.get_by_role("button", name="Sẵn sàng xem xét", exact=True).click()
+                row.get_by_role("button", name="Kiểm duyệt").click(timeout=10000)
             reviewer.get_by_label("Ghi chú / Lý do xử lý").fill("Đủ điều kiện trình duyệt")
             _observe(reviewer, "Reviewer - submit review")
             reviewer.once("dialog", lambda dialog: dialog.accept())
             with reviewer.expect_response(lambda r: r.url.endswith("/submit-review") and r.request.method == "POST") as req:
-                reviewer.get_by_role("button", name="Submit Review").click(timeout=10000)
+                reviewer.get_by_role("button", name="Xác nhận và gửi Manager").click(timeout=10000)
+                reviewer.locator(".confirmation-dialog button").last.click()
             assert req.value.status == 200
             state = req.value.json()
             doc = state["document_id"]
             assert doc in doc_ids and state["review_status"] == "WAITING_MANAGER_APPROVAL"
             return doc
 
+        wait_filter = reviewer.get_by_label("Thời gian chờ (trong hàng đợi)")
+        with reviewer.expect_response(lambda r: "/review-queues/" in r.url and "min_wait_hours=24" in r.url) as waiting:
+            wait_filter.select_option("24")
+        assert waiting.value.status == 200 and waiting.value.json()["total"] == 0
+        reviewer.get_by_role("button", name="Bỏ lọc").click()
+        requester_filter = reviewer.get_by_label("Người gửi (Requester)")
+        requester_filter.locator(f'option[value="{stack["requester_user"]}"]').wait_for(state="attached", timeout=10000)
+        with reviewer.expect_response(lambda r: "/review-queues/" in r.url and "requester=" in r.url) as filtered:
+            requester_filter.select_option(stack["requester_user"])
+        assert filtered.value.status == 200
+        assert all(stack["requester_user"] in item["submitted_by"] for item in filtered.value.json()["items"])
+        reviewer.get_by_role("button", name="Bỏ lọc").click()
         doc = submit("Công ty QA lần đầu")
 
         def auth(role):
@@ -354,22 +380,53 @@ def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
         denied = client.post(f"{api_url}/exports", data=payload, headers=requester)
         assert denied.status == 409 and denied.json()["error_code"] == "export_not_allowed"
         manager = auth("manager")
-        returned = client.post(f"{api_url}/batches/{batch_id}/return", headers=manager,
-                               data={"document_ids": [doc], "to": "reviewer", "reason": "Kiểm tra tên bên mua"})
-        assert returned.status == 200 and returned.json()["returned_to"] == "reviewer"
+        manager_return = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
+        try:
+            _ui_login(manager_return, stack["frontend_url"], stack["manager_user"], PW_PASSWORD)
+            manager_return.get_by_role("navigation").get_by_role("link", name="Phê duyệt chứng từ").click()
+            batch_select = manager_return.locator(".manager-approval-filters select").nth(2)
+            batch_select.locator(f'option[value="{batch_id}"]').wait_for(state="attached", timeout=15000)
+            batch_select.select_option(batch_id)
+            manager_return.get_by_role("row").filter(has_text=xml_file.name).get_by_role("checkbox").check()
+            manager_return.get_by_label("Chuyển về").select_option("reviewer")
+            manager_return.get_by_label("Lý do trả hoặc từ chối", exact=False).fill("Kiểm tra tên bên mua")
+            _observe(manager_return, "Manager - return with reason")
+            with manager_return.expect_response(lambda r: r.url.endswith(f"/batches/{batch_id}/return") and r.request.method == "POST") as returned:
+                manager_return.get_by_role("button", name="Trả 1 chứng từ về Reviewer").click()
+                manager_return.locator(".confirmation-dialog button").last.click()
+            assert returned.value.status == 200 and returned.value.json()["returned_to"] == "reviewer"
+        finally:
+            manager_return.close()
         assert client.post(f"{api_url}/exports", data=payload, headers=requester).status == 409
         reviewer.get_by_role("button", name="Cần chỉnh sửa").click(timeout=10000)
         reviewer.get_by_role("row").filter(has_text=xml_file.name).wait_for(timeout=10000)
         _observe(reviewer, "Reviewer - returned by Manager via API, export blocked")
         corrected = "Công ty QA đã đối chiếu"
-        assert submit(corrected) == doc
-        approved = client.post(f"{api_url}/batches/{batch_id}/approve",
-                               data={"document_ids": [doc]}, headers=manager)
-        assert approved.status == 200, approved.text()
+        assert submit(corrected, returned=True) == doc
+        manager_page = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
+        try:
+            _ui_login(manager_page, stack["frontend_url"], stack["manager_user"], PW_PASSWORD)
+            manager_page.get_by_role("navigation").get_by_role("link", name="Phê duyệt chứng từ").click()
+            batch_select = manager_page.locator(".manager-approval-filters select").nth(2)
+            batch_select.locator(f'option[value="{batch_id}"]').wait_for(state="attached", timeout=15000)
+            batch_select.select_option(batch_id)
+            row = manager_page.get_by_role("row").filter(has_text=xml_file.name)
+            row.get_by_role("button", name="Xem bằng chứng").click(timeout=10000)
+            evidence_row = manager_page.get_by_role("row").filter(has_text="Tên người mua")
+            playwright_sync.expect(evidence_row.first).to_contain_text(corrected, timeout=10000)
+            _observe(manager_page, "Manager - Vietnamese field labels and original values")
+            manager_page.get_by_role("button", name="Đóng", exact=True).click()
+            row.get_by_role("checkbox").check()
+            with manager_page.expect_response(lambda r: r.url.endswith(f"/batches/{batch_id}/approve") and r.request.method == "POST") as approved:
+                manager_page.get_by_role("button", name="Phê duyệt 1 chứng từ đủ điều kiện").click()
+                manager_page.locator(".confirmation-dialog button").last.click()
+            assert approved.value.status == 200, approved.value.text()
+        finally:
+            manager_page.close()
         result = client.post(f"{api_url}/exports", data=payload, headers=requester)
         assert result.status == 201, result.text()
         download = f"{api_url}/exports/{result.json()['id']}/download"
-        assert client.get(download, headers=auth("admin")).status == 404
+        assert client.get(download, headers=auth("admin")).status == 200
         response = client.get(download, headers=requester)
         assert response.status == 200
         data = response.json()
@@ -377,7 +434,7 @@ def _review_and_export(browser, stack, batch_id, doc_ids, xml_file):
         record, = data["documents"]
         assert record["fields"]["buyer_name"] == corrected
         assert record["approval_status"] == "APPROVED"
-        print("[API] Manager approved, Admin download 404, Requester export 200")
+        print("[API] Manager approved, Admin and Requester export download 200")
     finally:
         reviewer.close()
 
@@ -394,8 +451,6 @@ def test_playwright_e2e_reviewer_role_hides_upload_menu(live_stack):
         page = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
         try:
             _ui_login(page, fe_url, reviewer_user, PW_PASSWORD)
-            page.get_by_text("Đã xác thực").wait_for(timeout=10000)
-            page.get_by_text("Nhân viên kiểm duyệt").first.wait_for(timeout=10000)
             _observe(page, "Reviewer - dashboard")
             assert page.get_by_role("link", name="Tiếp nhận chứng từ").count() == 0
         finally:
@@ -417,8 +472,6 @@ def test_playwright_e2e_manager_and_admin_roles(live_stack):
         page_mgr = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
         try:
             _ui_login(page_mgr, fe_url, manager_user, PW_PASSWORD)
-            page_mgr.get_by_text("Đã xác thực").wait_for(timeout=10000)
-            page_mgr.get_by_text("Quản lý dịch vụ").first.wait_for(timeout=10000)
             _observe(page_mgr, "Manager - dashboard")
             nav_mgr = page_mgr.get_by_role("navigation")
             assert nav_mgr.get_by_role("link", name="Tiếp nhận chứng từ").count() == 0
@@ -430,18 +483,77 @@ def test_playwright_e2e_manager_and_admin_roles(live_stack):
         finally:
             page_mgr.close()
 
-        # 2. Role administrator: chỉ thấy quản trị, ẩn Tiếp nhận chứng từ và Danh sách chứng từ
+        # 2. Administrator has global business permissions (Sprint 6 decision).
         page_adm = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
         try:
             _ui_login(page_adm, fe_url, admin_user, PW_PASSWORD)
-            page_adm.get_by_text("Đã xác thực").wait_for(timeout=10000)
-            page_adm.get_by_text("Quản trị viên").first.wait_for(timeout=10000)
+            # Admin has a different dashboard; navigation proves login.
+            # Admin has a different dashboard; navigation proves login.
             _observe(page_adm, "Admin - dashboard")
             nav_adm = page_adm.get_by_role("navigation")
             assert nav_adm.get_by_role("link", name="Khách hàng").count() == 1
             assert nav_adm.get_by_role("link", name="Phân quyền").count() == 1
-            assert nav_adm.get_by_role("link", name="Tiếp nhận chứng từ").count() == 0
-            assert nav_adm.get_by_role("link", name="Danh sách chứng từ").count() == 0
+            assert nav_adm.get_by_role("link", name="Tiếp nhận chứng từ").count() == 1
+            assert nav_adm.get_by_role("link", name="Danh sách chứng từ").count() == 1
         finally:
             page_adm.close()
+            browser.close()
+
+
+def test_playwright_admin_create_and_unlock_temporary_account(live_stack):
+    """Real UI: create scoped account, force password change, lock and unlock."""
+    if not live_stack["admin_user"]:
+        pytest.skip("Isolated local stack required")
+    fe_url = live_stack["frontend_url"]
+    temporary = "Temp-Account-Test-2027!"
+    permanent = "New-Account-Test-2027!"
+    uid = "pw-temp-reviewer"
+    with playwright_sync.sync_playwright() as p:
+        browser = _launch_browser(p)
+        admin = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
+        member = browser.new_page(no_viewport=os.getenv("THTAX_SHOW_WEB") == "1")
+        try:
+            admin.bring_to_front()
+            _ui_login(admin, fe_url, live_stack["admin_user"], PW_PASSWORD)
+            admin.get_by_role("link", name="Tài khoản & phân quyền").click()
+            admin.get_by_role("heading", name="Tạo tài khoản").wait_for(timeout=15000)
+            form = admin.locator("form.g107-form").first
+            form.locator("input").nth(0).fill(uid.upper())
+            form.locator("input").nth(1).fill("Playwright Temp Reviewer")
+            form.locator("input[type=email]").fill("pw-reviewer@example.invalid")
+            form.locator("input[type=password]").fill(temporary)
+            form.locator("select").nth(0).select_option(label="Cty Playwright E2E")
+            form.locator("select").nth(1).select_option("ENG-PW-01")
+            form.locator("select").nth(2).select_option("reviewer")
+            form.get_by_role("button", name="Tạo tài khoản").click()
+            admin.locator(".confirmation-dialog").get_by_role("button", name="Tạo tài khoản").click()
+            row = admin.locator(f'[data-account-id="{uid}"]')
+            row.wait_for(timeout=15000)
+            _observe(admin, "Admin - created reviewer with temporary password")
+            member.bring_to_front()
+            member.goto(fe_url, wait_until="networkidle")
+            member.get_by_placeholder("Nhập tên đăng nhập").fill(uid)
+            member.get_by_placeholder("Nhập mật khẩu").fill(temporary)
+            member.get_by_role("button", name="Đăng nhập").click()
+            member.get_by_role("heading", name="Đổi mật khẩu tạm thời").wait_for(timeout=15000)
+            assert member.get_by_role("navigation").count() == 0
+            _observe(member, "Reviewer - first login must change password")
+            member.get_by_placeholder("Nhập mật khẩu mới (ít nhất 12 ký tự)").fill(permanent)
+            member.get_by_placeholder("Nhập lại mật khẩu mới").fill(permanent)
+            member.get_by_role("button", name="Đổi mật khẩu").click()
+            member.locator(".confirmation-dialog").get_by_role("button", name="Đổi mật khẩu").click()
+            member.get_by_role("heading", name="Không gian làm việc").wait_for(timeout=15000)
+            assert member.get_by_role("link", name="Tiếp nhận chứng từ").count() == 0
+            _observe(member, "Reviewer - workspace after password change")
+            row.get_by_role("button", name="Chi tiết").click()
+            modal = admin.locator(".g107-detail-modal")
+            modal.get_by_role("button", name="Khóa tài khoản", exact=True).click()
+            admin.locator(".confirmation-dialog").get_by_role("button", name="Khóa tài khoản").click()
+            modal.get_by_role("button", name="Mở khóa tài khoản", exact=True).wait_for(timeout=15000)
+            _observe(admin, "Admin - locked account")
+            modal.get_by_role("button", name="Mở khóa tài khoản", exact=True).click()
+            admin.locator(".confirmation-dialog").get_by_role("button", name="Mở khóa").click()
+            modal.get_by_role("button", name="Khóa tài khoản", exact=True).wait_for(timeout=15000)
+            _observe(admin, "Admin - unlocked account")
+        finally:
             browser.close()

@@ -66,6 +66,21 @@ def _requires_invoice_ownership(document_type: str | None) -> bool:
 
 
 
+def _classification_metadata(classification: dict, parser_type: str) -> dict:
+    """Never display or authorize a mixed document as a single recognized type."""
+    if parser_type == "MIXED":
+        return {**classification, "document_type": "MIXED", "classification_status": "needs_review",
+                "confidence": min(float(classification.get("confidence", 0.3)), 0.3),
+                "reason": "Multiple document types detected by structured parser", "target_state": "needs_review",
+                "allow_extraction": False}
+    if parser_type != classification.get("document_type"):
+        return {**classification, "document_type": parser_type, "classification_status": "needs_review",
+                "confidence": min(float(classification.get("confidence", 0.0)), 0.5),
+                "reason": "Classifier and structured extraction disagree; confirm document type",
+                "target_state": "needs_review", "allow_extraction": False}
+    return classification
+
+
 def _mark_requester_rejection(db: Session, document: Document, reason: str) -> None:
     """Keep the upload visible to its Requester while preventing downstream review routing."""
     document.triage_decision = "IRRELEVANT"
@@ -98,11 +113,13 @@ def _client_tax_id(db: Session, document: Document) -> str:
 
 
 def save_xml_result(db: Session, job: ProcessingJob, document: Document, result: XmlParseResult) -> ExtractionRun:
+    form = result.field("invoice_form")
+    document_type = {"1": "tax_invoice", "2": "sales_invoice"}.get(form.normalized_value if form else None, "unknown")
     run = ExtractionRun(client_id=document.client_id, document_id=document.id, job_id=job.id,
                         extractor_name=PARSER_NAME, extractor_version=PARSER_VERSION, status="succeeded",
                         finished_at=_now(),
                         metadata_json={"mapping_version": result.mapping_version,
-                                       "schema_passed": result.schema_check.passed})
+                                       "schema_passed": result.schema_check.passed, "document_type": document_type})
     db.add(run)
     db.flush()
     for field in result.fields:
@@ -119,6 +136,16 @@ def save_xml_result(db: Session, job: ProcessingJob, document: Document, result:
                                   details={**finding["details"], "extraction_run_id": run.id, "job_id": job.id}))
     db.flush()
     return run
+
+
+def _combined_pdf_ocr_pages(result: PdfTextResult, ocr_results: dict[int, OcrPageResult]) -> list[OcrPageResult]:
+    pages = []
+    for page in result.pages:
+        if page.has_text_layer:
+            pages.append(OcrPageResult(page.page_number, page.raw_text, page.text, page.char_count, None, True))
+        elif page.page_number in ocr_results:
+            pages.append(ocr_results[page.page_number])
+    return pages
 
 
 def save_pdf_text_result(
@@ -228,7 +255,7 @@ def save_pdf_text_result(
     # Trích xuất canonical tax fields từ PDF text-layer (khi không dùng OCR) hoặc từ OCR pages
     structured_parse = None
     if ocr_results and len(unreadable_pages) < result.page_count:
-        ordered_ocr = [ocr_results[p_no] for p_no in sorted(ocr_results)]
+        ordered_ocr = _combined_pdf_ocr_pages(result, ocr_results)
         structured_parse = parse_invoice_ocr_results(ordered_ocr)
     elif not ocr_results and any(p.has_text_layer for p in result.pages):
         structured_parse = parse_invoice_pdf_text_results(result.pages)
@@ -249,6 +276,7 @@ def save_pdf_text_result(
         run.metadata_json = {
             **(run.metadata_json or {}),
             "document_type": structured_parse.document_type,
+            "classification": _classification_metadata((run.metadata_json or {}).get("classification", {}), structured_parse.document_type),
         }
         if structured_parse.document_type in {"unknown", "MIXED"}:
             run.status = "needs_review"
@@ -347,18 +375,12 @@ def _process_pdf(
     ownership_parse = None
     if ocr_results and any(page.has_text for page in ocr_results.values()):
         ownership_parse = parse_invoice_ocr_results(
-            [ocr_results[p] for p in sorted(ocr_results)]
+            _combined_pdf_ocr_pages(result, ocr_results)
         )
     elif any(page.has_text_layer for page in result.pages):
         ownership_parse = parse_invoice_pdf_text_results(result.pages)
 
-    run = save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
-
-    classification = (getattr(run, "metadata_json", None) or {}).get("classification") or {}
-    if classification.get("reason") == "No supported tax document keywords matched":
-        _mark_requester_rejection(db, document, "unrelated_document")
-        return f"{PDF_EXTRACTOR}+{OCR_ENGINE_NAME} {PDF_VERSION}" if ocr_results else f"{PDF_EXTRACTOR} {PDF_VERSION}"
-
+    save_pdf_text_result(db, job, document, result, ocr_results=ocr_results)
     if ownership_parse is not None and ownership_parse.document_type not in {"unknown", "MIXED"}:
         try:
             assert_document_ownership(
@@ -408,12 +430,13 @@ def _process_image(
     is_blurry = bool(prep_meta.get("is_blurry"))
     threshold = low_confidence_threshold()
     ocr_parse = parse_invoice_ocr_results([ocr_page])
-    classification = classify_text(ocr_page.text).to_dict()
+    classification = _classification_metadata(classify_text(ocr_page.text).to_dict(), ocr_parse.document_type)
     needs_review = (
         (ocr_page.confidence is not None and ocr_page.confidence < threshold)
         or is_blurry
         or ocr_parse.has_fields_needing_review
         or ocr_parse.document_type in {"unknown", "MIXED"}
+        or classification.get("classification_status") == "needs_review"
     )
 
     run = ExtractionRun(
@@ -478,7 +501,7 @@ def _process_image(
             document_id=document.id,
             validation_scope="whole_document",
             rule_code="ocr_text_extracted",
-            status="failed" if needs_review else "passed",
+            status="passed",
             details={
                 "page_count": 1,
                 "confidence": ocr_page.confidence,
@@ -488,6 +511,12 @@ def _process_image(
             },
         )
     )
+    if is_blurry or (ocr_page.confidence is not None and ocr_page.confidence < threshold):
+        db.add(DocumentValidation(document_id=document.id, validation_scope="whole_document",
+            rule_code="ocr_image_quality", status="failed",
+            details={"blocking": True, "is_blurry": is_blurry, "confidence": ocr_page.confidence,
+                     "reason": "Image quality or OCR page confidence requires review",
+                     "extraction_run_id": run.id, "job_id": job.id}))
     for finding in ocr_parse.findings:
         db.add(
             DocumentValidation(
@@ -502,9 +531,7 @@ def _process_image(
     save_field_validations(db, run)
     db.flush()
 
-    if classification.get("reason") == "No supported tax document keywords matched":
-        _mark_requester_rejection(db, document, "unrelated_document")
-    else:
+    if ocr_parse.document_type not in {"unknown", "MIXED"}:
         try:
             assert_document_ownership(
                 db, document, ocr_parse.document_type,

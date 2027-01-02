@@ -25,7 +25,7 @@ export default function ClassificationPanel({ classification, unavailable = fals
             </div>
           </div>
           <p className="g56-classification-note">
-            Backend chỉ cung cấp loại chứng từ; chưa cung cấp điểm tin cậy, lý do hoặc trạng thái phân loại.
+            Hệ thống hiện chỉ hiển thị loại chứng từ; chưa có điểm tin cậy, lý do hoặc trạng thái phân loại.
           </p>
         </>
       ) : result.kind === "invalid" ? (

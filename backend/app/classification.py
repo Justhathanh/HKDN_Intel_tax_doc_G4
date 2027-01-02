@@ -17,6 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 import unicodedata
+import re
 
 from .states import State
 
@@ -65,9 +66,11 @@ class ClassificationResult:
 _KEYWORDS: dict[DocumentType, tuple[str, ...]] = {
     DocumentType.ADJUSTMENT_INVOICE: (
         "hoa don dieu chinh", "hóa đơn điều chỉnh", "adjustment invoice",
+        "hoa don gtgt dieu chinh", "hoa don gia tri gia tang dieu chinh", "hoa don ban hang dieu chinh",
     ),
     DocumentType.REPLACEMENT_INVOICE: (
         "hoa don thay the", "hóa đơn thay thế", "replacement invoice",
+        "hoa don gtgt thay the", "hoa don gia tri gia tang thay the", "hoa don ban hang thay the",
     ),
     DocumentType.PIT_WITHHOLDING: (
         "chung tu khau tru thue thu nhap ca nhan",
@@ -84,7 +87,7 @@ _KEYWORDS: dict[DocumentType, tuple[str, ...]] = {
         "state budget payment",
     ),
     DocumentType.TAX_NOTICE: (
-        "thong bao thue", "thông báo thuế",
+        "thong bao thue", "thông báo thuế", "thong bao nghia vu thue",
         "thong bao nop thue", "thông báo nộp thuế",
         "thong bao ve viec nop tien thue", "thông báo về việc nộp tiền thuế",
         "thong bao ve viec nop tien thue va tien cham nop",
@@ -96,6 +99,8 @@ _KEYWORDS: dict[DocumentType, tuple[str, ...]] = {
         "bien lai thu tien phi", "biên lai thu tiền phí",
         "bien lai thu le phi", "biên lai thu lệ phí",
         "bien lai thu phi, le phi", "biên lai thu phí, lệ phí",
+        "bien lai dien tu thu phi, le phi", "bien lai dien tu thu phi le phi",
+        "bien lai dien tu thu tien phi", "bien lai dien tu thu le phi",
         "fee receipt",
     ),
     DocumentType.SALES_INVOICE: (
@@ -110,13 +115,20 @@ _KEYWORDS: dict[DocumentType, tuple[str, ...]] = {
 _GENERIC_INVOICE_KEYWORDS = ("hoa don", "hóa đơn", "invoice", "ky hieu hoa don", "ký hiệu hóa đơn")
 
 
+def normalize_classification_text(raw_text: str | None) -> str:
+    """Fold Vietnamese marks and OCR line breaks without mutating evidence."""
+    text = unicodedata.normalize("NFD", (raw_text or "").lower())
+    text = "".join(c for c in text if not unicodedata.combining(c)).replace("đ", "d")
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def classify_text(raw_text: str | None, min_confidence: float = 0.6) -> ClassificationResult:
     """Classify a tax document into the same eight-type taxonomy as the OCR parser.
 
     Specific document headings take precedence over the generic invoice fallback.
     UNKNOWN / MIXED and low-confidence results never authorize extraction.
     """
-    text = unicodedata.normalize("NFC", raw_text or "").strip().lower()
+    text = normalize_classification_text(raw_text)
     if not text:
         return ClassificationResult(
             document_type=DocumentType.UNKNOWN,
@@ -127,13 +139,20 @@ def classify_text(raw_text: str | None, min_confidence: float = 0.6) -> Classifi
             allow_extraction=False,
         )
 
+    # A heading like "hoa don gtgt dieu chinh" is one subtype, not two types.
+    # Remove matched subtype phrases only for the generic invoice-specific matches.
+    base_invoice_text = text
+    for subtype in (DocumentType.ADJUSTMENT_INVOICE, DocumentType.REPLACEMENT_INVOICE):
+        for phrase in sorted({normalize_classification_text(k) for k in _KEYWORDS[subtype]}, key=len, reverse=True):
+            base_invoice_text = base_invoice_text.replace(phrase, " ")
     matched_types: list[tuple[DocumentType, int]] = []
     for doc_type, keywords in _KEYWORDS.items():
-        hits = sum(1 for keyword in keywords if keyword in text)
+        haystack = base_invoice_text if doc_type in {DocumentType.TAX_INVOICE, DocumentType.SALES_INVOICE} else text
+        hits = sum(1 for keyword in {normalize_classification_text(k) for k in keywords} if keyword in haystack)
         if hits:
             matched_types.append((doc_type, hits))
 
-    if not matched_types and any(keyword in text for keyword in _GENERIC_INVOICE_KEYWORDS):
+    if not matched_types and any(normalize_classification_text(keyword) in text for keyword in _GENERIC_INVOICE_KEYWORDS):
         matched_types = [(DocumentType.TAX_INVOICE, 1)]
 
     if not matched_types:

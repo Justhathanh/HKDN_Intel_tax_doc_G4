@@ -80,3 +80,32 @@ def test_specific_invoice_types_do_not_collapse_to_generic_tax_invoice():
     ]
     for heading, expected_type in cases:
         assert classify_text(heading).document_type == expected_type
+
+
+def test_dataset_electronic_fee_receipt_and_mixed_accent_pit_ocr():
+    cases = [
+        ("BIÊN LAI ĐIỆN TỬ THU PHÍ, LỆ PHÍ", DocumentType.FEE_RECEIPT),
+        ("CHUNG TỪ KHÁU TRỪ THUÉ THU NHAP CÁ NHÂN", DocumentType.PIT_WITHHOLDING),
+    ]
+    for heading, expected in cases:
+        assert classify_text(heading).document_type == expected
+        assert classify_text(heading).allow_extraction
+    assert classify_text("Chào mừng đến khóa học Python").document_type == DocumentType.UNKNOWN
+    assert classify_text(cases[0][0] + "\n" + cases[1][0]).document_type == DocumentType.MIXED
+
+
+def test_mixed_parser_result_cannot_be_reported_as_classified_invoice():
+    from app.extraction import _classification_metadata
+    metadata = _classification_metadata(classify_text("Hoa don GTGT").to_dict(), "MIXED")
+    assert metadata["document_type"] == "MIXED"
+    assert metadata["classification_status"] == "needs_review"
+    assert not metadata["allow_extraction"]
+
+
+def test_dataset_subtype_headings_do_not_collapse_or_become_mixed():
+    adjust = "HÓA ĐƠN GTGT ĐIỀU CHỈNH"
+    replace = "HÓA ĐƠN GTGT THAY THẾ"
+    assert classify_text(adjust).document_type == DocumentType.ADJUSTMENT_INVOICE
+    assert classify_text(replace).document_type == DocumentType.REPLACEMENT_INVOICE
+    assert classify_text(adjust + "\nHÓA ĐƠN GTGT").document_type == DocumentType.MIXED
+    assert classify_text("THÔNG BÁO NGHĨA VỤ THUẾ").document_type == DocumentType.TAX_NOTICE

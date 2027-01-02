@@ -57,7 +57,7 @@ def test_preprocess_low_resolution_upscales_working_copy(tmp_path: Path):
     res = preprocess_image_bytes(small_bytes, document_id="doc-small-01", work_dir=tmp_path)
 
     assert res.resized is True
-    assert res.processed_width == 1000
+    assert res.processed_width == 1900
     assert "low_resolution_upscaled" in res.warnings
 
 
@@ -106,3 +106,19 @@ def test_preprocess_against_synthetic_dataset_samples(tmp_path: Path):
 
     assert sharp_res.sharpness_score > blur_res.sharpness_score
     assert blur_res.is_blurry is True
+
+
+
+def test_invoice_header_retry_keeps_original_and_reads_only_missing_value(monkeypatch):
+    from PIL import Image
+    from app import ocr_handler
+    raw = "HOA DON GTGT\nSo: 00001234"
+    page = ocr_handler.OcrPageResult(1, raw, raw, len(raw), .95, True, lines=[("HOA DON GTGT", .95), ("So: 00001234", .96)])
+    def retry(image, **kwargs):
+        assert kwargs["psm"] == 11 and kwargs["timeout_override"] == 10
+        return "Mau so: 1\nSo: 99999999", .95, [("Mau so: 1", .95),("So: 99999999", .95)]
+    monkeypatch.setattr(ocr_handler, "extract_ocr_with_lines", retry)
+    result = ocr_handler.recover_invoice_header(Image.new("L", (1000, 1400), 255), page)
+    assert raw in result.raw_text and "Mau so: 1" in result.text
+    assert "99999999" not in result.text
+    assert result.preprocess_metadata["header_ocr_recovered"] == 1

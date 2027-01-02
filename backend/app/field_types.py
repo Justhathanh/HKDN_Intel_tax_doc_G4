@@ -75,7 +75,7 @@ def _date(field_name: str, value: str) -> str:
     raise InvalidValue(field_name, "ngày hợp lệ dạng YYYY-MM-DD hoặc DD/MM/YYYY")
 
 
-def normalize_correction(field_name: str, value: str) -> str:
+def normalize_correction(field_name: str, value: str, *, document_type: str | None = None) -> str:
     """Giá trị Reviewer nhập → dạng chuẩn để lưu. Sai kiểu thì ném `InvalidValue`."""
     value = value.strip()
     if not value:
@@ -96,6 +96,13 @@ def normalize_correction(field_name: str, value: str) -> str:
         raise InvalidValue(field_name, "số hóa đơn từ 1 đến 8 chữ số")
     if field_name in ("invoice_series", "related_invoice_series"):
         upper = value.upper()
+        # The canonical field is reused for receipt/certificate identifiers; only invoice types use the HDon pattern.
+        if field_name == "invoice_series" and document_type in {
+            "pit_withholding", "fee_receipt", "state_budget_payment", "tax_notice",
+        }:
+            if re.fullmatch(r"[A-Z0-9][A-Z0-9./-]{1,19}", upper):
+                return upper
+            raise InvalidValue(field_name, "Ký hiệu chứng từ gồm chữ, số, dấu chấm, gạch nối hoặc gạch chéo")
         if INVOICE_SERIES_RE.match(upper):
             return upper
         raise InvalidValue(field_name, "ký hiệu hóa đơn dạng 1C26TAA hoặc C26TAA")

@@ -1,6 +1,14 @@
+import { resolveStatusLabel } from "../../constants/statusLabels.js";
 
 import React, { useEffect, useState } from "react";
+import { resolveFieldLabel, resolveDocumentFieldLabel, isApplicableDocumentField } from "../../constants/fieldLabels.js";
+import { useConfirm } from "../../components/ConfirmationProvider";
 
+import {
+  resolveValidationLabel,
+  resolveValidationStatus,
+  describeValidationDetails,
+} from "../../constants/validationLabels.js";
 import {
   getDocumentReview,
   getDocumentOriginal,
@@ -9,6 +17,7 @@ import {
   submitReview,
   REVIEW_OUTCOMES,
 } from "../../services/reviewService";
+import { changeLabel, collisionText, formatTime, isNote, reviewStatusLabel } from "./workflowLabels";
 
 function errorMessage(error) {
   return error.message || "Không thể thực hiện thao tác.";
@@ -150,8 +159,50 @@ export function OriginalPreview({ document }) {
   );
 }
 
+// Hóa đơn trùng định danh: chỉ báo, không tự chọn hay ghi đè chứng từ nào.
+export function IdentityCollisions({ items }) {
+  if (!items?.length) return null;
+
+  return (
+    <div className="review-warning" role="note">
+      <strong>
+        Trùng MST người bán, ký hiệu và số hóa đơn với {items.length} chứng từ khác:
+      </strong>
+      <ul>
+        {items.map((item, index) => (
+          <li key={item.document_id || index}>{collisionText(item)}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+// Lịch sử: mỗi lần sửa có giá trị cũ/mới, người sửa, lý do và thời điểm; ghi chú thì chỉ có nội dung.
+export function ChangeHistory({ changes }) {
+  if (!changes?.length) return <p>Chưa có lịch sử chỉnh sửa.</p>;
+
+  return changes.map((change) => (
+    <div key={change.id} className="review-field">
+      <strong>{changeLabel(change)}</strong>
+
+      {!isNote(change) && (
+        <p>
+          {change.old_value ?? "—"}
+          {" → "}
+          {change.new_value ?? "—"}
+        </p>
+      )}
+
+      <p>{isNote(change) ? "Nội dung" : "Lý do"}: {change.reason}</p>
+      <p>Người thực hiện: {change.actor}</p>
+      <p>{formatTime(change.created_at)}</p>
+    </div>
+  ));
+}
+
 function FieldEditor({
   field,
+  documentType,
   validations,
   disabled,
   onSave,
@@ -175,6 +226,12 @@ function FieldEditor({
     field.effective_value ?? ""
   ).trim();
 
+  // Trường OCR cần xem lại: cho Reviewer xác nhận giá trị đúng mà không phải sửa khác đi.
+  const needsConfirm =
+    !missing &&
+    field.corrected_value == null &&
+    ["needs_review", "conflict"].includes(field.field_status);
+
   // Ngưỡng cảnh báo UI tạm thời: 80%.
   const lowConfidence =
     field.confidence != null &&
@@ -192,10 +249,10 @@ function FieldEditor({
           : "review-field"
       }
     >
-      <h4>{field.field_name}</h4>
+      <h4 title={field.field_name}>{resolveDocumentFieldLabel(field.field_name, documentType)}</h4>
 
       <p>
-        Trạng thái: {field.field_status}
+        Trạng thái: {resolveStatusLabel(field.field_status)}
       </p>
 
       <p>
@@ -248,11 +305,12 @@ function FieldEditor({
       </label>
 
       <label>
-        Lý do chỉnh sửa
+        <span>Lý do chỉnh sửa<span className="required-marker"> (*)</span></span>
         <textarea
           value={reason}
           maxLength={1000}
           disabled={disabled}
+          required
           placeholder="Nhập lý do..."
           onChange={(event) =>
             setReason(event.target.value)
@@ -265,7 +323,7 @@ function FieldEditor({
           disabled={
             disabled ||
             !reason.trim() ||
-            value === (field.effective_value ?? "")
+            (value === (field.effective_value ?? "") && !needsConfirm)
           }
           onClick={async () => {
             const saved = await onSave(
@@ -301,7 +359,11 @@ function FieldEditor({
 
       {fieldValidations.map((item) => (
         <p key={item.id}>
-          {item.rule_code}: {item.status}
+          <span title={item.rule_code}>
+            {resolveValidationLabel(item.rule_code)}
+          </span>
+          {": "}
+          {resolveValidationStatus(item.status)}
           {" — "}
           {item.message || ""}
         </p>
@@ -315,6 +377,7 @@ export default function ReviewDetail({
   onClose,
   onUpdated,
 }) {
+  const confirmAction = useConfirm();
   const documentId = document.document_id;
 
   const [detail, setDetail] = useState(null);
@@ -373,6 +436,12 @@ export default function ReviewDetail({
 
   async function handleSave(fieldId, value, reason) {
     if (busy || !reason.trim()) return false;
+    const confirmed = await confirmAction({
+      title: "Xác nhận cập nhật dữ liệu",
+      message: "Lưu giá trị chỉnh sửa và cập nhật kết quả kiểm tra cho chứng từ này?",
+      confirmText: "Lưu chỉnh sửa",
+    });
+    if (!confirmed) return false;
 
     setBusy(true);
     setError("");
@@ -420,9 +489,12 @@ export default function ReviewDetail({
       return;
     }
 
-    if (!window.confirm("Xác nhận gửi kết quả kiểm duyệt?")) {
-      return;
-    }
+    const confirmed = await confirmAction({
+      title: "Xác nhận gửi kết quả kiểm duyệt",
+      message: "Bạn có chắc muốn gửi kết quả kiểm duyệt này không?",
+      confirmText: "Gửi kết quả",
+    });
+    if (!confirmed) return;
 
     setBusy(true);
     setError("");
@@ -493,10 +565,18 @@ export default function ReviewDetail({
       {detail && (
         <>
           <p>
-            Queue: {detail.review_queue || "—"}
+            Hàng đợi: {resolveStatusLabel(detail.review_queue, "—")}
             {" | "}
-            Trạng thái: {detail.review_status || "—"}
+            Trạng thái: {reviewStatusLabel(detail.review_status || "NONE")}
+            {detail.data_version && (
+              <>
+                {" | "}
+                Phiên bản dữ liệu:{" "}
+                <code title={detail.data_version}>{detail.data_version.slice(0, 12)}</code>
+              </>
+            )}
           </p>
+          <IdentityCollisions items={detail.identity_collisions} />
           {detail.triage_reason && (
     <div className="review-warning">
         <strong>Ghi chú từ Requester:</strong>
@@ -506,7 +586,7 @@ export default function ReviewDetail({
         <small>
             Người kiểm tra: {detail.triage_by || "—"}
             {" | "}
-            {detail.triage_at || "—"}
+            {formatTime(detail.triage_at)}
         </small>
     </div>
 )}
@@ -526,8 +606,8 @@ export default function ReviewDetail({
               <h3>Dữ liệu trích xuất</h3>
 
               <p>
-                Kết quả validation:{" "}
-                {detail.document_verdict || "—"}
+                Kết quả kiểm tra dữ liệu:{" "}
+                {resolveValidationStatus(detail.document_verdict)}
               </p>
 
               {detail.blocking.map((item, index) => (
@@ -535,7 +615,7 @@ export default function ReviewDetail({
                   key={index}
                   className="review-error"
                 >
-                  Lỗi blocking: {item}
+                  Lỗi cần xử lý: {resolveValidationLabel(item)}
                 </div>
               ))}
 
@@ -544,7 +624,7 @@ export default function ReviewDetail({
                   key={index}
                   className="review-warning"
                 >
-                  Cảnh báo: {item}
+                  Cảnh báo: {resolveValidationLabel(item)}
                 </div>
               ))}
 
@@ -562,8 +642,8 @@ export default function ReviewDetail({
               {jobs?.latest && (
                 <div className="review-field">
                   <h4>Thông tin lỗi xử lý</h4>
-                  <p>Job: {jobs.latest.job_id}</p>
-                  <p>Trạng thái: {jobs.latest.status}</p>
+                  <p>Mã tác vụ: {jobs.latest.job_id}</p>
+                  <p>Trạng thái: {resolveStatusLabel(jobs.latest.status)}</p>
                   <p>
                     Mã lỗi:{" "}
                     {jobs.latest.error?.code || "—"}
@@ -578,17 +658,27 @@ export default function ReviewDetail({
                 <p>Chưa có dữ liệu trích xuất.</p>
               )}
 
-              {detail.fields.map((field) => (
+              {detail.fields.filter((field) => field.field_name !== "page_text" && isApplicableDocumentField(field)).map((field) => (
                 <FieldEditor
                   key={field.id}
                   field={field}
+                  documentType={detail.document_type}
                   validations={detail.validations}
                   disabled={busy || !reviewable}
                   onSave={handleSave}
                 />
               ))}
 
-              <h3>Validation toàn chứng từ</h3>
+              {detail.fields.some((field) => field.field_name === "page_text") && (
+                <details className="review-page-text">
+                  <summary>Nội dung chữ đọc được từ chứng từ</summary>
+                  {detail.fields.filter((field) => field.field_name === "page_text").map((field) => (
+                    <pre key={field.id} className="review-xml">{field.raw_value || "—"}</pre>
+                  ))}
+                </details>
+              )}
+
+              <h3>Kiểm tra toàn chứng từ</h3>
 
               {detail.validations
                 .filter(
@@ -597,9 +687,13 @@ export default function ReviewDetail({
                 )
                 .map((item) => (
                   <p key={item.id}>
-                    {item.rule_code}: {item.status}
+                    <span title={item.rule_code}>
+                      {resolveValidationLabel(item.rule_code)}
+                    </span>
+                    {": "}
+                    {resolveValidationStatus(item.status)}
                     {" — "}
-                    {item.message || ""}
+                    {item.message || describeValidationDetails(item)}
                   </p>
                 ))}
             </div>
@@ -608,34 +702,7 @@ export default function ReviewDetail({
           <div className="review-panel">
             <h3>Lịch sử chỉnh sửa</h3>
 
-            {detail.changes.length === 0 && (
-              <p>Chưa có lịch sử chỉnh sửa.</p>
-            )}
-
-            {detail.changes.map((change) => (
-              <div
-                key={change.id}
-                className="review-field"
-              >
-                <strong>{change.field_name}</strong>
-
-                <p>
-                  {change.old_value ?? "—"}
-                  {" → "}
-                  {change.new_value ?? "—"}
-                </p>
-
-                <p>Lý do: {change.reason}</p>
-                <p>Người sửa: {change.actor}</p>
-                <p>
-                  {change.created_at
-                    ? new Date(
-                        change.created_at
-                      ).toLocaleString("vi-VN")
-                    : "—"}
-                </p>
-              </div>
-            ))}
+            <ChangeHistory changes={detail.changes} />
           </div>
 
           {(reviewable || processingError) && (
@@ -643,11 +710,12 @@ export default function ReviewDetail({
               <h3>Kết quả kiểm duyệt</h3>
 
               <label>
-                Ghi chú / Lý do xử lý
+                <span>Ghi chú / Lý do xử lý<span className="required-marker"> (*)</span></span>
                 <textarea
                   value={note}
                   maxLength={2000}
                   disabled={busy}
+                  required
                   onChange={(event) =>
                     setNote(event.target.value)
                   }
